@@ -3,6 +3,7 @@ export const ADMIN_SESSION_COOKIE_NAME = "laterbox_cc_session";
 const ALLOWED_PROXY_PATHS: ReadonlyArray<RegExp> = [
   /^me$/,
   /^overview$/,
+  /^analytics\/overview$/,
   /^capabilities$/,
   /^published$/,
   /^draft$/,

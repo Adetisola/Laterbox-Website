@@ -173,3 +173,46 @@ export interface AdminPrincipal {
   authTime: number | null;
   admin: boolean;
 }
+
+export type AnalyticsRange = "24h" | "7d" | "30d";
+
+export interface AnalyticsKpis {
+  liveActiveSessions: number;
+  activeInstalls: number;
+  totalSessions: number;
+  totalEvents: number;
+  totalScreenViews: number;
+  totalFeatureUses: number;
+}
+
+export interface AnalyticsTrendPoint {
+  bucketLabel: string;
+  timestampIso: string;
+  eventsCount: number;
+  sessionsStarted: number;
+  screenViews: number;
+  featureUses: number;
+}
+
+export interface AnalyticsRankedItem {
+  id: string;
+  label: string;
+  count: number;
+}
+
+export interface AnalyticsVersionBucket {
+  label: string;
+  count: number;
+  sharePercent: number;
+}
+
+export interface AnalyticsOverview {
+  range: AnalyticsRange;
+  generatedAt: string;
+  liveWindowMinutes: number;
+  kpis: AnalyticsKpis;
+  trend: AnalyticsTrendPoint[];
+  topScreens: AnalyticsRankedItem[];
+  topFeatures: AnalyticsRankedItem[];
+  versionDistribution: AnalyticsVersionBucket[];
+}

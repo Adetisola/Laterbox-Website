@@ -11,6 +11,7 @@ import {
   ValidationSummaryBanner,
 } from "@/components/control-centre/ui/AdminPrimitives";
 import { OverviewSection } from "@/components/control-centre/sections/OverviewSection";
+import { AnalyticsSection } from "@/components/control-centre/sections/AnalyticsSection";
 import { ApplicationConfigSection } from "@/components/control-centre/sections/ApplicationConfigSection";
 import { FeatureManagementSection } from "@/components/control-centre/sections/FeatureManagementSection";
 import { MaintenanceSection } from "@/components/control-centre/sections/MaintenanceSection";
@@ -37,6 +38,8 @@ import { signOutFirebaseClient } from "@/lib/control-centre/firebase-client";
 import type {
   AdminOverview,
   AdminPrincipal,
+  AnalyticsOverview,
+  AnalyticsRange,
   AuditEventRecord,
   CapabilitiesCatalog,
   ConfigPayload,
@@ -70,6 +73,11 @@ const NAV_GROUPS: Array<{
         id: "overview",
         label: "Overview",
         description: "Live revision health, pending draft status, and recent administrative activity.",
+      },
+      {
+        id: "analytics",
+        label: "Live Analytics",
+        description: "Anonymous active sessions, usage trends, feature adoption, and version rollout.",
       },
     ],
   },
@@ -203,6 +211,35 @@ export function ControlCentreShell({
   const [rollingBackRev, setRollingBackRev] = useState<number | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
+  const [analyticsRange, setAnalyticsRange] = useState<AnalyticsRange>("7d");
+  const [analyticsData, setAnalyticsData] = useState<AnalyticsOverview | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+
+  const loadAnalytics = useCallback(
+    async (range: AnalyticsRange, silent = false) => {
+      if (!principal) return;
+      if (!silent) setAnalyticsLoading(true);
+      try {
+        const res = await adminFetch<AnalyticsOverview>(
+          `analytics/overview?range=${encodeURIComponent(range)}`
+        );
+        setAnalyticsData(res);
+        setAnalyticsError(null);
+      } catch (err) {
+        const normalized = normalizeThrownError(err, "Failed loading analytics overview.");
+        if (normalized.isAuthError) {
+          setPrincipal(null);
+        } else {
+          setAnalyticsError(normalized.message);
+        }
+      } finally {
+        if (!silent) setAnalyticsLoading(false);
+      }
+    },
+    [principal]
+  );
+
   const loadWorkspace = useCallback(async (withSpinner = false) => {
     if (withSpinner) setLoadingWorkspace(true);
     try {
@@ -250,6 +287,33 @@ export function ControlCentreShell({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [loadWorkspace]);
+
+  // Fetch & auto-refresh Live Analytics every 45s while visible on the analytics section
+  useEffect(() => {
+    if (!principal || activeSection !== "analytics") return;
+    const initialTimer = window.setTimeout(() => {
+      void loadAnalytics(analyticsRange, false);
+    }, 0);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadAnalytics(analyticsRange, true);
+      }
+    }, 45_000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadAnalytics(analyticsRange, true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [principal, activeSection, analyticsRange, loadAnalytics]);
 
   // Close mobile drawer on Escape
   useEffect(() => {
@@ -763,6 +827,17 @@ export function ControlCentreShell({
                   dirty={dirty}
                   onOpenSection={setActiveSection}
                   onOpenPublish={() => void handleOpenPublishModal()}
+                />
+              )}
+
+              {activeSection === "analytics" && (
+                <AnalyticsSection
+                  data={analyticsData}
+                  range={analyticsRange}
+                  loading={analyticsLoading}
+                  error={analyticsError}
+                  onRangeChange={(next) => setAnalyticsRange(next)}
+                  onRefresh={() => void loadAnalytics(analyticsRange, false)}
                 />
               )}
 
