@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+:root {
+  --bg-primary: #F8F7F3;
+  --surface-primary: #FDFCF9;
+  --surface-secondary: #F1EFEA;
+  --surface-elevated: #FFFFFF;
+  --text-primary: #191919;
+  --text-secondary: #66645E;
+  --text-tertiary: #94918A;
+  --border-subtle: #E6E4DD;
+  --border-strong: #D4D1C7;
+  --accent-primary: #C85A32;
+  --accent-hover: #B24D28;
+  --accent-container: #F9EBE5;
+  --accent-on: #FFFFFF;
+  --status-success: #2E7D32;
+  --status-warning: #8F5200;
+  --status-danger: #B8322A;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg-primary: #141414;
+    --surface-primary: #1C1C1B;
+    --surface-secondary: #242422;
+    --surface-elevated: #222220;
+    --text-primary: #EDEDEA;
+    --text-secondary: #9E9C96;
+    --text-tertiary: #6E6C66;
+    --border-subtle: #282826;
+    --border-strong: #3A3936;
+    --accent-primary: #E07048;
+    --accent-hover: #EB815A;
+    --accent-container: #332019;
+    --accent-on: #FFFFFF;
+    --status-success: #4CAF50;
+    --status-warning: #F59E0B;
+    --status-danger: #E55A50;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg-primary: #141414;
+  --surface-primary: #1C1C1B;
+  --surface-secondary: #242422;
+  --surface-elevated: #222220;
+  --text-primary: #EDEDEA;
+  --text-secondary: #9E9C96;
+  --text-tertiary: #6E6C66;
+  --border-subtle: #282826;
+  --border-strong: #3A3936;
+  --accent-primary: #E07048;
+  --accent-hover: #EB815A;
+  --accent-container: #332019;
+  --accent-on: #FFFFFF;
+  --status-success: #4CAF50;
+  --status-warning: #F59E0B;
+  --status-danger: #E55A50;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-serif: var(--font-newsreader), Georgia, serif;
+  --font-sans: var(--font-inter), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.font-editorial {
+  font-family: var(--font-newsreader), Georgia, serif;
+}
+
+.font-mono-meta {
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+}

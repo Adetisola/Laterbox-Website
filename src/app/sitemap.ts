@@ -1,0 +1,34 @@
+import type { MetadataRoute } from "next";
+import { fetchStableReleases, getSiteBaseUrl } from "@/lib/releases";
+
+export const revalidate = 3600;
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const baseUrl = getSiteBaseUrl();
+  const entries: MetadataRoute.Sitemap = [
+    {
+      url: `${baseUrl}/`,
+      changeFrequency: "daily",
+      priority: 1.0,
+    },
+    {
+      url: `${baseUrl}/changelog`,
+      changeFrequency: "daily",
+      priority: 0.8,
+    },
+  ];
+
+  const result = await fetchStableReleases();
+  if (result.ok) {
+    for (const rel of result.releases) {
+      entries.push({
+        url: `${baseUrl}/releases/${rel.tagName}`,
+        lastModified: rel.publishedAt ? new Date(rel.publishedAt) : undefined,
+        changeFrequency: "monthly",
+        priority: 0.6,
+      });
+    }
+  }
+
+  return entries;
+}

@@ -1,0 +1,241 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { CopyHashButton } from "@/components/CopyHashButton";
+import { ReleaseNotesMarkdown } from "@/components/ReleaseNotesMarkdown";
+import { SiteFooter } from "@/components/SiteFooter";
+import { SiteHeader } from "@/components/SiteHeader";
+import {
+  ANDROID_MIN_VERSION_LABEL,
+  fetchReleaseByTag,
+  SIGNING_CERT_SHA256,
+} from "@/lib/releases";
+
+export const revalidate = 300;
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ tag: string }>;
+}): Promise<Metadata> {
+  const { tag } = await params;
+  const result = await fetchReleaseByTag(tag);
+  if (!result.ok) {
+    return { title: `Release ${tag}` };
+  }
+  return {
+    title: `${result.release.title} — APK Download & Checksums`,
+    description: `Download ${result.release.title} for Android (${ANDROID_MIN_VERSION_LABEL}), read release notes, and verify SHA-256 checksums.`,
+  };
+}
+
+export default async function ReleaseDetailPage({
+  params,
+}: {
+  params: Promise<{ tag: string }>;
+}) {
+  const { tag } = await params;
+  const result = await fetchReleaseByTag(tag);
+
+  if (!result.ok && result.kind === "not_found") {
+    notFound();
+  }
+
+  const latest = result.ok ? result.latest : null;
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <SiteHeader primaryDownloadUrl={latest?.primaryApk?.downloadUrl} />
+
+      <main className="flex-1 py-12 sm:py-16">
+        <div className="mx-auto max-w-4xl px-4 sm:px-6">
+          <div className="mb-6">
+            <Link
+              href="/changelog"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <span aria-hidden="true">←</span>
+              Back to Changelog
+            </Link>
+          </div>
+
+          {!result.ok ? (
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-6 text-sm text-[var(--text-secondary)]">
+              <p className="font-medium text-[var(--text-primary)]">
+                Could not load release {tag}
+              </p>
+              <p className="mt-1">{result.message}</p>
+            </div>
+          ) : (
+            (() => {
+              const { release } = result;
+              const isLatest = latest?.tagName === release.tagName;
+
+              return (
+                <div className="space-y-8">
+                  <header className="border-b border-[var(--border-subtle)] pb-8">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {isLatest ? (
+                        <span className="rounded-md bg-[var(--accent-container)] px-2.5 py-1 font-mono-meta text-xs font-medium text-[var(--accent-primary)]">
+                          Latest Stable Release
+                        </span>
+                      ) : (
+                        <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-2.5 py-1 font-mono-meta text-xs text-[var(--text-secondary)]">
+                          Archived Version
+                        </span>
+                      )}
+                      <time
+                        dateTime={release.publishedAt}
+                        className="font-mono-meta text-xs text-[var(--text-secondary)]"
+                      >
+                        Released {release.publishedDateFormatted}
+                      </time>
+                      <span className="font-mono-meta text-xs text-[var(--text-tertiary)]">
+                        · {ANDROID_MIN_VERSION_LABEL}
+                      </span>
+                    </div>
+
+                    <h1 className="font-editorial mt-4 text-3xl font-medium tracking-tight text-[var(--text-primary)] sm:text-4xl">
+                      {release.title}
+                    </h1>
+
+                    {!isLatest && latest && (
+                      <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-4 py-3 text-sm text-[var(--text-secondary)]">
+                        You are viewing an older version ({release.tagName}). Download links below
+                        point specifically to {release.tagName}.{" "}
+                        <Link
+                          href={`/releases/${latest.tagName}`}
+                          className="font-medium text-[var(--accent-primary)] hover:underline"
+                        >
+                          Switch to latest stable ({latest.tagName}) →
+                        </Link>
+                      </div>
+                    )}
+                  </header>
+
+                  {/* Release Notes */}
+                  <section aria-labelledby="release-notes-heading" className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-6 sm:p-8">
+                    <h2 id="release-notes-heading" className="sr-only">
+                      Release Notes
+                    </h2>
+                    <ReleaseNotesMarkdown markdown={release.notesMarkdown} />
+                  </section>
+
+                  {/* APK Downloads */}
+                  <section aria-labelledby="apk-downloads-heading" className="space-y-4">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h2
+                        id="apk-downloads-heading"
+                        className="font-editorial text-2xl font-medium text-[var(--text-primary)]"
+                      >
+                        APK Downloads ({release.tagName})
+                      </h2>
+                      {release.checksumsUrl && (
+                        <a
+                          href={release.checksumsUrl}
+                          className="font-mono-meta text-xs text-[var(--accent-primary)] hover:underline"
+                        >
+                          Download checksums.sha256
+                        </a>
+                      )}
+                    </div>
+
+                    <div className="space-y-3">
+                      {release.apks.map((apk) => (
+                        <div
+                          key={apk.filename}
+                          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-5"
+                        >
+                          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="text-base font-medium text-[var(--text-primary)]">
+                                  {apk.label}
+                                </h3>
+                                {apk.recommended && (
+                                  <span className="rounded bg-[var(--accent-container)] px-2 py-0.5 text-xs font-medium text-[var(--accent-primary)]">
+                                    Recommended
+                                  </span>
+                                )}
+                                <span className="font-mono-meta text-xs text-[var(--text-secondary)]">
+                                  {apk.sizeFormatted}
+                                </span>
+                              </div>
+                              <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                                {apk.architectureNote}
+                              </p>
+                              <p className="font-mono-meta mt-1 text-xs text-[var(--text-tertiary)]">
+                                {apk.filename}
+                              </p>
+                            </div>
+
+                            <a
+                              href={apk.downloadUrl}
+                              className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-[var(--accent-on)] transition-colors hover:bg-[var(--accent-hover)]"
+                            >
+                              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                                <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                              </svg>
+                              Download APK
+                            </a>
+                          </div>
+
+                          <div className="mt-4 flex flex-col justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 sm:flex-row sm:items-center">
+                            <div className="min-w-0">
+                              <span className="font-mono-meta text-[11px] uppercase tracking-wider text-[var(--text-tertiary)]">
+                                SHA-256:{" "}
+                              </span>
+                              {apk.sha256 ? (
+                                <code className="font-mono-meta break-all text-xs text-[var(--text-secondary)]">
+                                  {apk.sha256}
+                                </code>
+                              ) : (
+                                <span className="text-xs text-[var(--text-tertiary)]">
+                                  Unavailable for this asset
+                                </span>
+                              )}
+                            </div>
+                            {apk.sha256 && <CopyHashButton value={apk.sha256} />}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+
+                  {/* Signing Certificate Verification */}
+                  <section
+                    aria-labelledby="signing-cert-heading"
+                    className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)] p-5 sm:p-6"
+                  >
+                    <h2
+                      id="signing-cert-heading"
+                      className="text-sm font-semibold uppercase tracking-wide text-[var(--text-primary)]"
+                    >
+                      APK Signing Certificate Fingerprint
+                    </h2>
+                    <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+                      Every official Laterbox APK is signed with the same release key. You can
+                      verify the package signing certificate with{" "}
+                      <code className="font-mono-meta text-xs">apksigner verify --print-certs</code>.
+                    </p>
+                    <div className="mt-3 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                      <code className="font-mono-meta break-all text-xs text-[var(--text-primary)]">
+                        {SIGNING_CERT_SHA256}
+                      </code>
+                      <CopyHashButton
+                        value={SIGNING_CERT_SHA256}
+                        label="Copy signing certificate fingerprint"
+                      />
+                    </div>
+                  </section>
+                </div>
+              );
+            })()
+          )}
+        </div>
+      </main>
+
+      <SiteFooter primaryDownloadUrl={latest?.primaryApk?.downloadUrl} />
+    </div>
+  );
+}
