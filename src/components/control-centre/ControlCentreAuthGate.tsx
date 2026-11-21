@@ -1,6 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { LaterboxBrandMark } from "@/components/control-centre/ui/LaterboxBrandMark";
+import { AlertBanner, FormField, inputClassName } from "@/components/control-centre/ui/AdminPrimitives";
+import { normalizeAdminApiError, normalizeThrownError } from "@/lib/control-centre/error-normalization";
 import {
   getFirebaseWebConfigStatus,
   signInWithEmailPasswordForToken,
@@ -30,9 +34,12 @@ export function ControlCentreAuthGate({
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(
-        data.detail || "Your account is not authorized for Control Centre access."
+      const normalized = normalizeAdminApiError(
+        res.status,
+        data,
+        "Your account is not authorized for Control Centre access."
       );
+      throw new Error(normalized.message);
     }
     await onAuthenticated();
   }
@@ -45,7 +52,7 @@ export function ControlCentreAuthGate({
       const idToken = await signInWithEmailPasswordForToken(email, password);
       await exchangeTokenForSession(idToken);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign-in failed.");
+      setError(normalizeThrownError(err, "Sign-in failed.").message);
     } finally {
       setSubmitting(false);
     }
@@ -58,121 +65,108 @@ export function ControlCentreAuthGate({
       const idToken = await signInWithGoogleForToken();
       await exchangeTokenForSession(idToken);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Google Sign-In failed.");
+      setError(normalizeThrownError(err, "Google Sign-In failed.").message);
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-6 py-12 bg-[var(--bg-primary)]">
-      <div className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-8 shadow-sm">
-        <div className="mb-6">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-3 py-1 text-xs font-mono-meta text-[var(--text-secondary)]">
-            <span className="h-2 w-2 rounded-full bg-[var(--accent-primary)]" />
-            RESTRICTED ADMIN PLANE
-          </div>
-          <h1 className="font-editorial text-3xl font-medium tracking-tight mt-4 text-[var(--text-primary)]">
-            Laterbox Control Centre
-          </h1>
-          <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
-            Sign in with an authorized Firebase administrator account (`admin: true` claim) to manage remote configuration and releases.
-          </p>
-        </div>
+    <div className="min-h-screen flex flex-col bg-[var(--bg-primary)]">
+      <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--border-subtle)] bg-[var(--surface-primary)]">
+        <LaterboxBrandMark />
+        <ThemeToggle />
+      </div>
 
-        {!firebaseStatus.configured && (
-          <div className="mb-5 rounded-xl border border-[var(--status-warning)]/40 bg-[var(--accent-container)] p-4 text-xs text-[var(--text-primary)]">
-            <p className="font-semibold">Firebase Web SDK configuration required</p>
-            <p className="mt-1 text-[var(--text-secondary)]">
-              Add the missing environment variables on this Vercel project before signing in:
+      <div className="flex flex-1 items-center justify-center px-4 py-10">
+        <div className="w-full max-w-md rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-6 sm:p-8 shadow-sm">
+          <div className="mb-6">
+            <p className="text-[11px] font-mono-meta uppercase tracking-wider text-[var(--accent-primary)]">
+              Restricted Control Plane
             </p>
-            <ul className="mt-2 list-disc list-inside font-mono-meta text-[11px] space-y-0.5">
-              {firebaseStatus.missingKeys.map((k) => (
-                <li key={k}>{k}</li>
-              ))}
-            </ul>
+            <h1 className="font-editorial text-2xl sm:text-3xl font-medium tracking-tight mt-1.5 text-[var(--text-primary)]">
+              Sign in to Control Centre
+            </h1>
+            <p className="mt-2 text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+              Authenticate with an authorized Firebase administrator account to manage remote configuration, feature flags, and release policies.
+            </p>
           </div>
-        )}
 
-        {(error || externalError) && (
-          <div
-            role="alert"
-            className="mb-5 rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 p-3.5 text-xs text-[var(--status-danger)]"
-          >
-            {error || externalError}
-          </div>
-        )}
+          {!firebaseStatus.configured && (
+            <div className="mb-5">
+              <AlertBanner
+                tone="warning"
+                title="Firebase Web SDK configuration required"
+                message={`Missing environment variables: ${firebaseStatus.missingKeys.join(", ")}`}
+              />
+            </div>
+          )}
 
-        <form onSubmit={handleEmailSignIn} className="space-y-4">
-          <div>
-            <label
-              htmlFor="cc-email"
-              className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
-            >
-              Administrator Email
-            </label>
-            <input
-              id="cc-email"
-              type="email"
-              required
-              autoComplete="username"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+          {(error || externalError) && (
+            <div className="mb-5">
+              <AlertBanner tone="danger" message={error || externalError || "Authentication failed."} />
+            </div>
+          )}
+
+          <form onSubmit={handleEmailSignIn} className="space-y-4">
+            <FormField label="Administrator Email" htmlFor="cc-email" required>
+              <input
+                id="cc-email"
+                type="email"
+                required
+                autoComplete="username"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                disabled={submitting || !firebaseStatus.configured}
+                placeholder="admin@example.com"
+                className={inputClassName(false)}
+              />
+            </FormField>
+
+            <FormField label="Password" htmlFor="cc-password" required>
+              <input
+                id="cc-password"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={submitting || !firebaseStatus.configured}
+                placeholder="••••••••••••"
+                className={inputClassName(false)}
+              />
+            </FormField>
+
+            <button
+              type="submit"
               disabled={submitting || !firebaseStatus.configured}
-              placeholder="admin@example.com"
-              className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] disabled:opacity-50"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="cc-password"
-              className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+              className="w-full rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)] py-2.5 px-4 text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
             >
-              Password
-            </label>
-            <input
-              id="cc-password"
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              disabled={submitting || !firebaseStatus.configured}
-              placeholder="••••••••••••"
-              className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] disabled:opacity-50"
-            />
+              {submitting ? "Verifying administrator claim…" : "Sign in with Email"}
+            </button>
+          </form>
+
+          <div className="my-5 flex items-center gap-3">
+            <div className="h-px flex-1 bg-[var(--border-subtle)]" />
+            <span className="text-[11px] font-mono-meta uppercase tracking-wider text-[var(--text-tertiary)]">
+              or
+            </span>
+            <div className="h-px flex-1 bg-[var(--border-subtle)]" />
           </div>
 
           <button
-            type="submit"
+            type="button"
+            onClick={handleGoogleSignIn}
             disabled={submitting || !firebaseStatus.configured}
-            className="w-full rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)] py-2.5 px-4 text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
+            className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] text-[var(--text-primary)] py-2.5 px-4 text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
           >
-            {submitting ? "Verifying administrator claim…" : "Sign in with Email"}
+            Continue with Google
           </button>
-        </form>
 
-        <div className="my-5 flex items-center gap-3">
-          <div className="h-px flex-1 bg-[var(--border-subtle)]" />
-          <span className="text-[11px] font-mono-meta uppercase tracking-wider text-[var(--text-tertiary)]">
-            or
-          </span>
-          <div className="h-px flex-1 bg-[var(--border-subtle)]" />
+          <p className="mt-6 text-[11px] text-[var(--text-tertiary)] leading-relaxed">
+            Protected by Vercel SSO, server-verified Firebase Admin custom claims, and an HttpOnly session cookie.
+          </p>
         </div>
-
-        <button
-          type="button"
-          onClick={handleGoogleSignIn}
-          disabled={submitting || !firebaseStatus.configured}
-          className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] text-[var(--text-primary)] py-2.5 px-4 text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
-        >
-          Continue with Google
-        </button>
-
-        <p className="mt-6 text-[11px] text-[var(--text-tertiary)] leading-relaxed">
-          Protected by Vercel SSO, server-verified Firebase Admin custom claims, and an `HttpOnly` session cookie. Ordinary app accounts without admin privileges are rejected server-side.
-        </p>
       </div>
     </div>
   );

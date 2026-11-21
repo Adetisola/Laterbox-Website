@@ -2,11 +2,17 @@
 
 import React, { useState } from "react";
 import type { DraftValidationResult } from "@/lib/control-centre/types";
+import {
+  describeValidationIssue,
+  normalizeThrownError,
+} from "@/lib/control-centre/error-normalization";
+import { AlertBanner, StatusBadge, inputClassName } from "@/components/control-centre/ui/AdminPrimitives";
 
 interface PublishDiffModalProps {
   open: boolean;
   baseRevision: number;
   validation: DraftValidationResult | null;
+  compatibilityNotes: string[];
   publishing: boolean;
   onClose: () => void;
   onConfirmPublish: (summary: string) => Promise<void>;
@@ -16,6 +22,7 @@ export function PublishDiffModal({
   open,
   baseRevision,
   validation,
+  compatibilityNotes,
   publishing,
   onClose,
   onConfirmPublish,
@@ -25,72 +32,94 @@ export function PublishDiffModal({
 
   if (!open) return null;
 
-  const canPublish = Boolean(validation?.valid) && !publishing;
+  const isValid = Boolean(validation?.valid);
+  const canPublish = isValid && !publishing && summary.trim().length > 0;
+  const describedIssues = (validation?.errors || []).map(describeValidationIssue);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLocalError(null);
     if (!canPublish) return;
     try {
-      await onConfirmPublish(summary.trim() || "Updated remote configuration");
+      await onConfirmPublish(summary.trim());
       setSummary("");
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to publish configuration.");
+      const normalized = normalizeThrownError(err, "Failed to publish configuration.");
+      setLocalError(normalized.message);
     }
   }
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 py-6"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="publish-modal-title"
     >
-      <div className="w-full max-w-xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-6 shadow-xl">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-mono-meta uppercase tracking-wider text-[var(--accent-primary)]">
+      <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-5 sm:p-6 shadow-xl">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
+          <div className="min-w-0">
+            <p className="text-[11px] font-mono-meta uppercase tracking-wider text-[var(--accent-primary)]">
               Publish Review
             </p>
             <h2
               id="publish-modal-title"
-              className="font-editorial text-2xl font-medium text-[var(--text-primary)] mt-1"
+              className="font-editorial text-xl sm:text-2xl font-medium text-[var(--text-primary)] mt-1"
             >
               Publish Revision #{baseRevision + 1}
             </h2>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">
+              Current live revision: <span className="font-mono-meta font-semibold">#{baseRevision}</span> → Proposed:{" "}
+              <span className="font-mono-meta font-semibold">#{baseRevision + 1}</span>
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={publishing}
-            className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
+            className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] cursor-pointer shrink-0"
           >
             Close
           </button>
         </div>
 
-        <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)] p-4">
-          <div className="flex items-center justify-between text-xs font-mono-meta mb-2">
-            <span className="text-[var(--text-secondary)]">Validation & Diff Preview</span>
-            {validation?.valid ? (
-              <span className="text-[var(--status-success)] font-medium">VALIDATED</span>
+        {/* Validation & Diff Panel */}
+        <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/60 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-mono-meta text-[var(--text-secondary)]">
+              Validation & Diff Summary
+            </span>
+            {isValid ? (
+              <StatusBadge tone="success">VALIDATION PASSED</StatusBadge>
             ) : (
-              <span className="text-[var(--status-danger)] font-medium">VALIDATION ERRORS</span>
+              <StatusBadge tone="danger">VALIDATION FAILED</StatusBadge>
             )}
           </div>
 
-          {validation && !validation.valid ? (
-            <ul className="space-y-1.5 text-xs text-[var(--status-danger)]">
-              {validation.errors.map((err, i) => (
-                <li key={`${err.field}-${i}`}>
-                  <span className="font-mono-meta font-semibold">{err.field}:</span> {err.message}
+          {!isValid && describedIssues.length > 0 ? (
+            <ul className="space-y-2 text-xs">
+              {describedIssues.map((issue, idx) => (
+                <li
+                  key={`${issue.field}-${idx}`}
+                  className="rounded-lg border border-[var(--status-danger)]/30 bg-[var(--status-danger-bg)] p-3 text-[var(--text-primary)]"
+                >
+                  <p className="font-semibold text-[var(--status-danger)]">
+                    {issue.sectionLabel} — {issue.fieldLabel}
+                  </p>
+                  <p className="mt-0.5">{issue.message}</p>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                    Fix: {issue.fixHint}
+                  </p>
                 </li>
               ))}
             </ul>
           ) : validation?.diff && validation.diff.length > 0 ? (
             <ul className="space-y-1.5 text-xs font-mono-meta text-[var(--text-primary)]">
               {validation.diff.map((line, i) => (
-                <li key={i} className="rounded bg-[var(--surface-primary)] px-2.5 py-1.5 border border-[var(--border-subtle)]">
+                <li
+                  key={i}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] px-3 py-2 break-words"
+                >
                   {line}
                 </li>
               ))}
@@ -102,47 +131,69 @@ export function PublishDiffModal({
           )}
         </div>
 
+        {/* Compatibility Warnings */}
+        {compatibilityNotes.length > 0 && (
+          <div className="mt-4 rounded-xl border border-[var(--status-warning)]/35 bg-[var(--status-warning-bg)] p-3.5 text-xs text-[var(--text-primary)] space-y-1">
+            <p className="font-semibold text-[var(--status-warning)]">
+              Android Compatibility Notice
+            </p>
+            <ul className="list-disc list-inside space-y-1 text-[var(--text-secondary)]">
+              {compatibilityNotes.map((note, idx) => (
+                <li key={idx}>{note}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {localError && (
-          <div className="mt-4 rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 p-3 text-xs text-[var(--status-danger)]">
-            {localError}
+          <div className="mt-4">
+            <AlertBanner
+              tone="danger"
+              title="Publish failed (draft preserved)"
+              message={localError}
+            />
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          <div>
+          <div className="space-y-1.5">
             <label
               htmlFor="publish-summary"
-              className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+              className="block text-xs font-medium text-[var(--text-secondary)]"
             >
-              Change Summary (recorded in immutable audit history)
+              Change Summary <span className="text-[var(--status-danger)]">*</span>
             </label>
             <input
               id="publish-summary"
               type="text"
               maxLength={240}
               required
+              disabled={!isValid || publishing}
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               placeholder="e.g. Enable partial MovieBox maintenance banner"
-              className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--text-primary)]"
+              className={inputClassName(false)}
             />
+            <p className="text-[11px] text-[var(--text-tertiary)]">
+              Recorded in immutable revision history and the administrative audit log.
+            </p>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-2">
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
               disabled={publishing}
-              className="rounded-xl border border-[var(--border-strong)] px-4 py-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
+              className="w-full sm:w-auto rounded-lg border border-[var(--border-strong)] px-4 py-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!canPublish}
-              className="rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)] px-5 py-2 text-sm font-medium disabled:opacity-50 cursor-pointer"
+              className="w-full sm:w-auto rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)] px-5 py-2 text-sm font-medium disabled:opacity-50 cursor-pointer"
             >
-              {publishing ? "Publishing…" : "Confirm & Publish Live"}
+              {publishing ? "Publishing…" : `Publish Revision #${baseRevision + 1}`}
             </button>
           </div>
         </form>

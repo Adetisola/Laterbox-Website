@@ -1,0 +1,318 @@
+import type { ValidationErrorItem } from "@/lib/control-centre/types";
+
+export type AdminSectionId =
+  | "overview"
+  | "application"
+  | "features"
+  | "maintenance"
+  | "ui"
+  | "version"
+  | "history"
+  | "audit"
+  | "settings";
+
+export interface NormalizedAdminError {
+  status: number;
+  code: string;
+  message: string;
+  validationErrors: ValidationErrorItem[];
+  isConflict: boolean;
+  isAuthError: boolean;
+}
+
+export interface DescribedValidationIssue {
+  field: string;
+  section: AdminSectionId;
+  sectionLabel: string;
+  fieldLabel: string;
+  message: string;
+  fixHint: string;
+}
+
+function safeStringifyValue(val: unknown): string {
+  if (typeof val === "string") return val.trim();
+  if (typeof val === "number" || typeof val === "boolean") return String(val);
+  if (Array.isArray(val)) {
+    return val.map(safeStringifyValue).filter(Boolean).join("; ");
+  }
+  if (val && typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    if (typeof obj.message === "string" && obj.message.trim()) return obj.message.trim();
+    if (typeof obj.msg === "string" && obj.msg.trim()) return obj.msg.trim();
+    if (typeof obj.detail === "string" && obj.detail.trim()) return obj.detail.trim();
+    if (typeof obj.error === "string" && obj.error.trim()) return obj.error.trim();
+  }
+  return "";
+}
+
+function extractValidationArray(rawErrors: unknown): ValidationErrorItem[] {
+  if (!Array.isArray(rawErrors)) return [];
+  const items: ValidationErrorItem[] = [];
+  for (const entry of rawErrors) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    let field = "$";
+    if (typeof rec.field === "string" && rec.field.trim()) {
+      field = rec.field.trim();
+    } else if (Array.isArray(rec.loc)) {
+      const joined = rec.loc
+        .filter((part) => part !== "body")
+        .map((part) => String(part))
+        .join(".");
+      if (joined) field = joined;
+    }
+    const message =
+      (typeof rec.message === "string" && rec.message.trim()) ||
+      (typeof rec.msg === "string" && rec.msg.trim()) ||
+      "Invalid value.";
+    items.push({ field, message });
+  }
+  return items;
+}
+
+export function normalizeAdminApiError(
+  status: number,
+  payload: unknown,
+  fallbackMessage?: string
+): NormalizedAdminError {
+  let code = `http_${status || 0}`;
+  let message = "";
+  let validationErrors: ValidationErrorItem[] = [];
+
+  if (typeof payload === "string") {
+    message = payload.trim();
+  } else if (payload && typeof payload === "object") {
+    const obj = payload as Record<string, unknown>;
+    const detail = obj.detail;
+
+    if (typeof detail === "string") {
+      message = detail.trim();
+    } else if (Array.isArray(detail)) {
+      validationErrors = extractValidationArray(detail);
+      if (validationErrors.length > 0) {
+        code = "validation_error";
+        message =
+          validationErrors.length === 1
+            ? `${describeValidationIssue(validationErrors[0]).fieldLabel}: ${validationErrors[0].message}`
+            : `Validation failed on ${validationErrors.length} fields. Review the highlighted items below.`;
+      }
+    } else if (detail && typeof detail === "object") {
+      const detailObj = detail as Record<string, unknown>;
+      if (typeof detailObj.code === "string" && detailObj.code.trim()) {
+        code = detailObj.code.trim();
+      }
+      validationErrors = extractValidationArray(detailObj.errors);
+      if (typeof detailObj.message === "string" && detailObj.message.trim()) {
+        message = detailObj.message.trim();
+      } else if (validationErrors.length > 0) {
+        message =
+          validationErrors.length === 1
+            ? `${describeValidationIssue(validationErrors[0]).fieldLabel}: ${validationErrors[0].message}`
+            : `Configuration validation failed with ${validationErrors.length} issues.`;
+      } else {
+        message = safeStringifyValue(detailObj);
+      }
+    }
+
+    if (!message && typeof obj.message === "string") {
+      message = obj.message.trim();
+    }
+    if (!message && Array.isArray(obj.errors)) {
+      validationErrors = extractValidationArray(obj.errors);
+    }
+  }
+
+  if (!message || message === "[object Object]") {
+    if (status === 401) {
+      message = "Your administrator session has expired. Please sign in again.";
+    } else if (status === 403) {
+      message = "Your account does not have administrator permissions for this action.";
+    } else if (status === 409) {
+      message =
+        "Another administrator published a newer revision while you were editing. Reload the latest configuration before publishing.";
+    } else if (status === 422) {
+      message = "The configuration contains invalid fields. Review the highlighted errors below.";
+    } else if (status >= 500) {
+      message = "The Control Plane backend encountered an unexpected server error. Your draft has been preserved locally.";
+    } else if (fallbackMessage) {
+      message = fallbackMessage;
+    } else {
+      message = `Request failed (${status || "network error"}).`;
+    }
+  }
+
+  return {
+    status,
+    code,
+    message,
+    validationErrors,
+    isConflict: status === 409,
+    isAuthError: status === 401 || status === 403,
+  };
+}
+
+export function normalizeThrownError(err: unknown, fallback = "Operation failed."): NormalizedAdminError {
+  if (err && typeof err === "object" && "normalized" in err) {
+    return (err as { normalized: NormalizedAdminError }).normalized;
+  }
+  if (err instanceof Error) {
+    const clean = err.message && err.message !== "[object Object]" ? err.message : fallback;
+    return {
+      status: 0,
+      code: "client_error",
+      message: clean,
+      validationErrors: [],
+      isConflict: false,
+      isAuthError: false,
+    };
+  }
+  return {
+    status: 0,
+    code: "unknown_error",
+    message: safeStringifyValue(err) || fallback,
+    validationErrors: [],
+    isConflict: false,
+    isAuthError: false,
+  };
+}
+
+export function describeValidationIssue(err: ValidationErrorItem): DescribedValidationIssue {
+  const field = (err.field || "$").trim();
+  const msg = err.message || "Invalid value.";
+
+  if (field.startsWith("maintenance")) {
+    let fieldLabel = "Maintenance Controls";
+    let fixHint = "Review maintenance mode, title, and message.";
+    if (field === "maintenance.mode") {
+      fieldLabel = "Maintenance Mode";
+      fixHint = "Select Partial or Full Maintenance to activate, or choose No Maintenance to disable.";
+    } else if (field === "maintenance.title") {
+      fieldLabel = "Maintenance Banner Title";
+      fixHint = "Enter a short, clear title for the maintenance banner (1–120 characters).";
+    } else if (field === "maintenance.message") {
+      fieldLabel = "Maintenance Banner Message";
+      fixHint = "Remove any HTML/script tags and keep the message under 600 characters.";
+    }
+    return {
+      field,
+      section: "maintenance",
+      sectionLabel: "Maintenance & Notices",
+      fieldLabel,
+      message: msg,
+      fixHint,
+    };
+  }
+
+  if (field.startsWith("announcements")) {
+    const match = field.match(/^announcements\[(\d+)\]\.?(.+)?$/);
+    const indexLabel = match ? `Announcement #${Number(match[1]) + 1}` : "Announcements";
+    const subField = match?.[2] || "";
+    const subLabelMap: Record<string, string> = {
+      id: "ID",
+      title: "Title",
+      message: "Message",
+      actionDestination: "Action Destination",
+      minVersionCode: "Minimum Version Code",
+      maxVersionCode: "Maximum Version Code",
+    };
+    const fieldLabel = subLabelMap[subField] ? `${indexLabel} → ${subLabelMap[subField]}` : indexLabel;
+    const fixHint =
+      subField === "actionDestination"
+        ? "Use an allowlisted screen (movies, downloads, collections, inbox, archive, settings) or a valid https:// URL."
+        : subField === "minVersionCode"
+        ? "Ensure Minimum Version Code does not exceed Maximum Version Code."
+        : "Provide a valid plain-text title, message, and unique ID.";
+    return {
+      field,
+      section: "maintenance",
+      sectionLabel: "Maintenance & Notices",
+      fieldLabel,
+      message: msg,
+      fixHint,
+    };
+  }
+
+  if (field.startsWith("versionPolicy")) {
+    const sub = field.replace(/^versionPolicy\.?/, "");
+    const labelMap: Record<string, string> = {
+      minimumSupportedVersionCode: "Minimum Supported Version Code",
+      recommendedVersionCode: "Recommended Version Code",
+      enforcementEnabled: "Enforce Minimum Version",
+      recommendedTag: "Recommended Release Tag",
+      updateMessage: "Update Prompt Message",
+    };
+    const fieldLabel = labelMap[sub] || "Version & Release Policy";
+    const fixHint =
+      sub === "minimumSupportedVersionCode"
+        ? "Set Minimum Supported Version Code > 0 when enforcement is enabled, and keep it ≤ Recommended Version Code."
+        : "Verify version codes are non-negative integers and text contains no HTML/script tags.";
+    return {
+      field,
+      section: "version",
+      sectionLabel: "Version & Compatibility",
+      fieldLabel,
+      message: msg,
+      fixHint,
+    };
+  }
+
+  if (field.startsWith("ui")) {
+    const match = field.match(/^ui\.components\[(\d+)\]\.?(.+)?$/);
+    const compLabel = match ? `UI Component #${Number(match[1]) + 1}` : "UI Configuration";
+    const subField = match?.[2] || "";
+    const subLabelMap: Record<string, string> = {
+      id: "ID",
+      railId: "Rail ID",
+      title: "Title",
+      subtitle: "Subtitle",
+      actionDestination: "Action Destination",
+      minVersionCode: "Minimum Version Code",
+      maxVersionCode: "Maximum Version Code",
+      order: "Display Order",
+      maxItems: "Max Items",
+      autoAdvanceMs: "Auto-Advance Interval",
+    };
+    const fieldLabel = subLabelMap[subField] ? `${compLabel} → ${subLabelMap[subField]}` : compLabel;
+    const fixHint =
+      subField === "actionDestination"
+        ? "Choose an allowlisted screen name or a valid https:// URL."
+        : subField === "title"
+        ? "Provide a non-empty plain-text title for this component."
+        : "Check component ID uniqueness, valid rail selection, and version bounds.";
+    return {
+      field,
+      section: "ui",
+      sectionLabel: "UI Configuration",
+      fieldLabel,
+      message: msg,
+      fixHint,
+    };
+  }
+
+  if (field.startsWith("features")) {
+    return {
+      field,
+      section: "features",
+      sectionLabel: "Feature Management",
+      fieldLabel: "Feature Flags",
+      message: msg,
+      fixHint: "Only allowlisted feature keys supported by Laterbox can be configured.",
+    };
+  }
+
+  return {
+    field,
+    section: "application",
+    sectionLabel: "Application Settings",
+    fieldLabel:
+      field === "general.minRefreshIntervalSeconds"
+        ? "Minimum Refresh Interval"
+        : field === "general.staleCacheMaxAgeSeconds"
+        ? "Stale Cache Max Age"
+        : field === "expiresAt"
+        ? "Expiry Timestamp"
+        : field,
+    message: msg,
+    fixHint: "Use valid numeric bounds (60–86400s refresh, 300–2592000s stale cache) and valid ISO-8601 UTC timestamps.",
+  };
+}

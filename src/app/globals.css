@@ -15,8 +15,11 @@
   --accent-container: #F9EBE5;
   --accent-on: #FFFFFF;
   --status-success: #2E7D32;
-  --status-warning: #8F5200;
+  --status-success-bg: #EDF7EE;
+  --status-warning: #92400E;
+  --status-warning-bg: #FEF3C7;
   --status-danger: #B8322A;
+  --status-danger-bg: #FDECEC;
   color-scheme: light;
 }
 
@@ -36,8 +39,11 @@
     --accent-container: #332019;
     --accent-on: #FFFFFF;
     --status-success: #4CAF50;
+    --status-success-bg: #18291A;
     --status-warning: #F59E0B;
+    --status-warning-bg: #2B2110;
     --status-danger: #E55A50;
+    --status-danger-bg: #2E1817;
     color-scheme: dark;
   }
 }
@@ -57,8 +63,11 @@
   --accent-container: #332019;
   --accent-on: #FFFFFF;
   --status-success: #4CAF50;
+  --status-success-bg: #18291A;
   --status-warning: #F59E0B;
+  --status-warning-bg: #2B2110;
   --status-danger: #E55A50;
+  --status-danger-bg: #2E1817;
   color-scheme: dark;
 }
 
