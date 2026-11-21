@@ -1,0 +1,175 @@
+export type MaintenanceMode = "none" | "partial" | "full";
+export type AnnouncementSeverity = "info" | "warning" | "critical";
+export type UiSurface = "inbox" | "movies";
+export type UiComponentType =
+  | "announcement_banner"
+  | "hero_carousel"
+  | "content_rail"
+  | "featured_callout_card";
+
+export interface GeneralPolicy {
+  minRefreshIntervalSeconds: number;
+  staleCacheMaxAgeSeconds: number;
+}
+
+export interface VersionPolicy {
+  minimumSupportedVersionCode: number;
+  recommendedVersionCode: number;
+  enforcementEnabled: boolean;
+  recommendedTag: string;
+  updateMessage: string;
+}
+
+export interface MaintenanceConfig {
+  enabled: boolean;
+  mode: MaintenanceMode;
+  title: string;
+  message: string;
+  allowLocalOfflineAccess: boolean;
+}
+
+export interface AnnouncementItem {
+  id: string;
+  title: string;
+  message: string;
+  severity: AnnouncementSeverity;
+  surface: UiSurface;
+  dismissible: boolean;
+  actionLabel: string;
+  actionDestination: string;
+  minVersionCode: number;
+  maxVersionCode: number;
+  enabled: boolean;
+}
+
+export interface UiComponentConfig {
+  id: string;
+  type: UiComponentType;
+  surface: UiSurface;
+  visible: boolean;
+  order: number;
+  minVersionCode: number;
+  maxVersionCode: number;
+  railId?: string | null;
+  title: string;
+  subtitle: string;
+  severity: AnnouncementSeverity;
+  dismissible: boolean;
+  maxItems: number;
+  autoAdvanceMs: number;
+  actionLabel: string;
+  actionDestination: string;
+}
+
+export interface UiConfiguration {
+  components: UiComponentConfig[];
+}
+
+export interface ConfigPayload {
+  schemaVersion: number;
+  expiresAt: string | null;
+  general: GeneralPolicy;
+  versionPolicy: VersionPolicy;
+  maintenance: MaintenanceConfig;
+  announcements: AnnouncementItem[];
+  features: Record<string, boolean>;
+  ui: UiConfiguration;
+}
+
+export interface PublishedConfigRecord {
+  schemaVersion: number;
+  revision: number;
+  etag: string;
+  publishedAt: string;
+  publishedByUid: string;
+  publishedByEmail: string;
+  summary: string;
+  rollbackFromRevision: number | null;
+  config: ConfigPayload;
+}
+
+export interface DraftConfigRecord {
+  schemaVersion: number;
+  baseRevision: number;
+  updatedAt: string;
+  updatedByUid: string;
+  updatedByEmail: string;
+  validationStatus: string;
+  config: ConfigPayload;
+}
+
+export interface RevisionRecord {
+  schemaVersion: number;
+  revision: number;
+  publishedAt: string;
+  publishedByUid: string;
+  publishedByEmail: string;
+  summary: string;
+  rollbackFromRevision: number | null;
+  config: ConfigPayload;
+}
+
+export interface AuditEventRecord {
+  id: string;
+  timestamp: string;
+  actorUid: string;
+  actorEmail: string;
+  action: string;
+  revision: number | null;
+  summary: string;
+  diffSummary: string[];
+}
+
+export interface FeatureSpec {
+  key: string;
+  default_enabled: boolean;
+  description: string;
+  min_supported_version_code: number;
+  safe_to_disable: boolean;
+  fallback_behaviour: string;
+}
+
+export interface CapabilitiesCatalog {
+  schemaVersion: number;
+  features: FeatureSpec[];
+  uiComponentTypes: UiComponentType[];
+  railIds: string[];
+  destinations: string[];
+}
+
+export interface AdminOverview {
+  schemaVersion: number;
+  publishedRevision: number;
+  publishedAt: string;
+  publishedByEmail: string;
+  publishedSummary: string;
+  draftBaseRevision: number;
+  draftUpdatedAt: string;
+  draftUpdatedByEmail: string;
+  hasUnpublishedChanges: boolean;
+  pendingDiff: string[];
+  maintenance: MaintenanceConfig;
+  versionPolicy: VersionPolicy;
+  enabledFeatureCount: number;
+  totalFeatureCount: number;
+  recentAudit: AuditEventRecord[];
+}
+
+export interface ValidationErrorItem {
+  field: string;
+  message: string;
+}
+
+export interface DraftValidationResult {
+  valid: boolean;
+  errors: ValidationErrorItem[];
+  diff: string[];
+  normalizedConfig?: ConfigPayload;
+}
+
+export interface AdminPrincipal {
+  uid: string;
+  email: string;
+  authTime: number | null;
+  admin: boolean;
+}

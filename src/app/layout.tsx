@@ -29,24 +29,15 @@ const siteUrl = getSiteBaseUrl();
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "Laterbox — Calm, Local-First Android Link & Media Library",
-    template: "%s | Laterbox",
+    default: "Laterbox Control Centre — Remote Configuration Plane",
+    template: "%s | Laterbox Control Centre",
   },
   description:
-    "Download the official Laterbox Android APK. Save links, read articles distraction-free, organize collections, and keep downloaded media offline with zero accounts or tracking.",
-  openGraph: {
-    type: "website",
-    siteName: "Laterbox",
-    title: "Laterbox — Official Android Download",
-    description:
-      "Save links, read distraction-free, organize collections, and keep downloaded media offline on Android 8.0+.",
-    images: [{ url: "/screenshots/Laterbox_inbox_link_cards.png", width: 720, height: 1530, alt: "Laterbox Android app" }],
-  },
-  twitter: {
-    card: "summary",
-    title: "Laterbox — Official Android Download",
-    description:
-      "A calm, local-first Android app for saving links, reading articles, and keeping media offline.",
+    "Authenticated administrative console for managing Laterbox Android remote configuration, feature flags, version policies, maintenance windows, and audit history.",
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
   },
 };
 

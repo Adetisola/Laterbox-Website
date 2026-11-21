@@ -1,0 +1,116 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  buildClearSessionCookieHeader,
+  extractSessionCookie,
+  getBackendApiBaseUrl,
+  isSameOriginMutationAllowed,
+  resolveAllowedAdminProxyPath,
+} from "@/lib/control-centre/bff-helpers";
+
+async function handleProxy(
+  req: NextRequest,
+  context: { params: Promise<{ path: string[] }> }
+) {
+  const { path } = await context.params;
+  const targetPath = resolveAllowedAdminProxyPath(path);
+  if (!targetPath) {
+    return NextResponse.json({ detail: "Unsupported admin API route." }, { status: 404 });
+  }
+
+  const method = req.method.toUpperCase();
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    if (
+      !isSameOriginMutationAllowed({
+        origin: req.headers.get("origin"),
+        host: req.headers.get("host"),
+        referer: req.headers.get("referer"),
+      })
+    ) {
+      return NextResponse.json(
+        { detail: "Cross-origin mutating request rejected." },
+        { status: 403 }
+      );
+    }
+  }
+
+  const sessionCookie = extractSessionCookie(req.headers.get("cookie"));
+  if (!sessionCookie) {
+    return NextResponse.json(
+      { detail: "Administrator session required." },
+      { status: 401 }
+    );
+  }
+
+  const search = req.nextUrl.search || "";
+  const upstreamUrl = `${getBackendApiBaseUrl()}/config/v1/admin/${targetPath}${search}`;
+
+  const headers: Record<string, string> = {
+    "X-Firebase-Session": sessionCookie,
+    Accept: "application/json",
+  };
+
+  let body: string | undefined;
+  if (method === "POST" || method === "PUT" || method === "PATCH") {
+    headers["Content-Type"] = "application/json";
+    body = await req.text();
+  }
+
+  try {
+    const upstream = await fetch(upstreamUrl, {
+      method,
+      headers,
+      body,
+      cache: "no-store",
+    });
+
+    const text = await upstream.text();
+    let jsonBody: unknown = null;
+    try {
+      jsonBody = text ? JSON.parse(text) : {};
+    } catch {
+      jsonBody = { detail: text || "Unexpected backend response." };
+    }
+
+    const res = NextResponse.json(jsonBody, {
+      status: upstream.status,
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    });
+
+    if (upstream.status === 401) {
+      const proto = req.headers.get("x-forwarded-proto") || req.nextUrl.protocol;
+      res.headers.set(
+        "Set-Cookie",
+        buildClearSessionCookieHeader(proto.includes("https"))
+      );
+    }
+    return res;
+  } catch {
+    return NextResponse.json(
+      { detail: "Unable to reach Laterbox Control Plane API." },
+      { status: 502 }
+    );
+  }
+}
+
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ path: string[] }> }
+) {
+  return handleProxy(req, context);
+}
+
+export async function POST(
+  req: NextRequest,
+  context: { params: Promise<{ path: string[] }> }
+) {
+  return handleProxy(req, context);
+}
+
+export async function PUT(
+  req: NextRequest,
+  context: { params: Promise<{ path: string[] }> }
+) {
+  return handleProxy(req, context);
+}
