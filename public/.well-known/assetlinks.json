@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.laterbox.app",
+      "sha256_cert_fingerprints": [
+        "67:38:8D:12:F9:6D:7B:15:17:9E:F0:23:54:84:2F:AA:BF:AF:F9:44:A4:9C:46:6A:D3:F5:39:D2:A2:06:3E:32"
+      ]
+    }
+  }
+]
