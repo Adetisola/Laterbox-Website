@@ -30,8 +30,9 @@ export default function PrivacyPolicyPage() {
             <p className="mt-4 text-base leading-relaxed text-[var(--text-secondary)]">
               Laterbox is built as a local-first Android application without user accounts,
               advertising SDKs, or third-party ad trackers. This policy explains what stays on your
-              device, what built-in pseudonymous product and reliability analytics Laterbox sends by
-              default, how external services work, and how you can manage your privacy preferences.
+              device, what built-in pseudonymous product and reliability analytics Laterbox collects,
+              how external services work, and how global administrative controls and local
+              identifier rotation operate.
             </p>
           </header>
 
@@ -168,17 +169,20 @@ export default function PrivacyPolicyPage() {
 
           <section className="space-y-3">
             <h2 className="font-editorial text-2xl font-medium text-[var(--text-primary)]">
-              5. Your Privacy Controls &amp; Rights
+              5. Your Privacy Controls &amp; Global Governance
             </h2>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-              You can review or adjust analytics participation and rotate your pseudonymous
-              installation identifier directly inside the app under{" "}
+              Built-in product and reliability analytics are active by default for all app
+              installations, and Laterbox does not provide an individual per-device analytics toggle.
+              Collection can only be paused globally across installations by an authorised
+              administrator via the Laterbox Control Centre during operational incidents or
+              maintenance. You can inspect this policy and rotate your pseudonymous installation
+              identifier at any time inside the app under{" "}
               <strong className="font-medium text-[var(--text-primary)]">
                 Settings → About Laterbox → Privacy &amp; Data Rights
               </strong>
-              . Rotating your installation identifier generates a fresh random UUID locally and
-              clears pending local analytics events. Pausing analytics on your device stops further
-              analytics emission without affecting local link saving, reading, or media playback.
+              , which generates a fresh random UUID locally and clears pending queued events on your
+              device.
             </p>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
               For privacy questions or requests regarding data processed by Laterbox, email{" "}
