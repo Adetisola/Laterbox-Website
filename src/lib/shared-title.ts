@@ -1,3 +1,5 @@
+import type { Metadata } from "next";
+
 export type SharedMediaKind = "movie" | "series";
 
 export interface SharedTitleParams {
@@ -12,8 +14,11 @@ export interface SharedTitleMetadata {
   id: string;
   providerLabel: string;
   title: string;
+  isFallbackTitle: boolean;
   overview: string | null;
   posterUrl: string | null;
+  posterWidth: number | null;
+  posterHeight: number | null;
   year: string | null;
   rating: string | null;
   genres: string[];
@@ -23,6 +28,17 @@ export interface SharedTitleMetadata {
 
 const ALLOWED_PROVIDERS = new Set([
   "moviebox",
+  "catalogue",
+  "ia",
+  "tmdb",
+  "tvmaze",
+  "canonical",
+  "fixture",
+]);
+
+const RESERVED_PROVIDER_SEGMENTS = new Set([
+  "moviebox",
+  "catalogue",
   "ia",
   "tmdb",
   "tvmaze",
@@ -35,6 +51,7 @@ const INVALID_LITERALS = new Set(["0", "null", "none", "undefined", ".", ".."]);
 
 const PROVIDER_LABELS: Record<string, string> = {
   moviebox: "Laterbox Catalogue",
+  catalogue: "Laterbox Catalogue",
   ia: "Internet Archive",
   tmdb: "TMDB",
   tvmaze: "TVmaze",
@@ -42,26 +59,81 @@ const PROVIDER_LABELS: Record<string, string> = {
   fixture: "Sample Catalogue",
 };
 
+const HOTLINK_SENSITIVE_HOST_PATTERNS = [
+  /(^|\.)aoneroom\.com$/i,
+  /(^|\.)hakunaymatata\.com$/i,
+  /(^|\.)moviebox\./i,
+  /pbcdn/i,
+];
+
+function normalizeCanonicalProvider(rawProvider: string): string {
+  const clean = rawProvider.trim().toLowerCase();
+  if (clean === "catalogue") return "moviebox";
+  return clean;
+}
+
+function validateIdSegment(rawId: string): string | null {
+  let id = "";
+  try {
+    id = decodeURIComponent(rawId).trim();
+  } catch {
+    return null;
+  }
+  if (!id || INVALID_LITERALS.has(id.toLowerCase())) return null;
+  if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
+  if (!ID_REGEX.test(id)) return null;
+  return id;
+}
+
+/**
+ * Validates 2-segment neutral routes:
+ * - /movie/{id}
+ * - /series/{id}
+ * Maps unambiguously to the primary Laterbox Catalogue (internal provider "moviebox").
+ */
+export function validateNeutralSharedTitleParams(
+  kind: SharedMediaKind,
+  rawId: string
+): SharedTitleParams | null {
+  const id = validateIdSegment(rawId);
+  if (!id) return null;
+  if (RESERVED_PROVIDER_SEGMENTS.has(id.toLowerCase())) return null;
+  return { kind, provider: "moviebox", id };
+}
+
+/**
+ * Validates 3-segment routes (legacy /movie/moviebox/{id}, neutral alias /movie/catalogue/{id},
+ * and external providers such as /movie/ia/{id} or /series/tvmaze/{id}).
+ */
 export function validateSharedTitleParams(
   kind: SharedMediaKind,
   rawProvider: string,
   rawId: string
 ): SharedTitleParams | null {
   let provider = "";
-  let id = "";
   try {
     provider = decodeURIComponent(rawProvider).trim().toLowerCase();
-    id = decodeURIComponent(rawId).trim();
   } catch {
     return null;
   }
 
   if (!ALLOWED_PROVIDERS.has(provider)) return null;
-  if (!id || INVALID_LITERALS.has(id.toLowerCase())) return null;
-  if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
-  if (!ID_REGEX.test(id)) return null;
+  const id = validateIdSegment(rawId);
+  if (!id) return null;
 
-  return { kind, provider, id };
+  return {
+    kind,
+    provider: normalizeCanonicalProvider(provider),
+    id,
+  };
+}
+
+function buildPublicRelativePath(params: SharedTitleParams): string {
+  const encodedId = encodeURIComponent(params.id);
+  if (params.provider === "moviebox" || params.provider === "catalogue") {
+    return `${params.kind}/${encodedId}`;
+  }
+  return `${params.kind}/${encodeURIComponent(params.provider)}/${encodedId}`;
 }
 
 export function buildCanonicalTitleUrl(
@@ -69,12 +141,22 @@ export function buildCanonicalTitleUrl(
   params: SharedTitleParams
 ): string {
   const origin = siteBaseUrl.replace(/\/+$/, "");
-  return `${origin}/${params.kind}/${encodeURIComponent(params.provider)}/${encodeURIComponent(params.id)}`;
+  return `${origin}/${buildPublicRelativePath(params)}`;
 }
 
 export function buildAndroidIntentUrl(params: SharedTitleParams): string {
-  const path = `${params.kind}/${encodeURIComponent(params.provider)}/${encodeURIComponent(params.id)}`;
+  const path = buildPublicRelativePath(params);
   return `intent://laterbox-website.vercel.app/${path}#Intent;scheme=https;package=com.laterbox.app;end`;
+}
+
+export function buildPosterProxyUrl(
+  siteBaseUrl: string,
+  params: SharedTitleParams
+): string {
+  const origin = siteBaseUrl.replace(/\/+$/, "");
+  const publicProvider =
+    params.provider === "moviebox" ? "catalogue" : params.provider;
+  return `${origin}/api/share-poster/${params.kind}/${encodeURIComponent(publicProvider)}/${encodeURIComponent(params.id)}`;
 }
 
 export function stripHtmlTags(raw: string | null | undefined): string | null {
@@ -98,8 +180,11 @@ function defaultMetadata(
     id: params.id,
     providerLabel: PROVIDER_LABELS[params.provider] || params.provider.toUpperCase(),
     title: defaultTitle,
+    isFallbackTitle: true,
     overview: null,
     posterUrl: null,
+    posterWidth: null,
+    posterHeight: null,
     year: null,
     rating: null,
     genres: [],
@@ -108,11 +193,180 @@ function defaultMetadata(
   };
 }
 
-function safeImageUrl(raw: unknown): string | null {
+export function isPublicHttpsImageUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("https://")) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
+      return false;
+    }
+    if (
+      host === "::1" ||
+      host.startsWith("127.") ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("169.254.") ||
+      host.startsWith("0.") ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function safeImageUrl(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("https://")) return null;
-  return trimmed;
+  if (trimmed.startsWith("http://api.tvmaze.com/") || trimmed.startsWith("http://static.tvmaze.com/")) {
+    const upgraded = `https://${trimmed.slice("http://".length)}`;
+    return isPublicHttpsImageUrl(upgraded) ? upgraded : null;
+  }
+  return isPublicHttpsImageUrl(trimmed) ? trimmed : null;
+}
+
+export function isHotlinkSensitivePosterHost(posterUrl: string): boolean {
+  try {
+    const host = new URL(posterUrl).hostname.toLowerCase();
+    return HOTLINK_SENSITIVE_HOST_PATTERNS.some((pattern) => pattern.test(host));
+  } catch {
+    return false;
+  }
+}
+
+export function resolveSocialImageUrl(
+  meta: SharedTitleMetadata,
+  siteBaseUrl: string
+): string {
+  const origin = siteBaseUrl.replace(/\/+$/, "");
+  const hasUsableOrigin = origin.startsWith("https://") || origin.startsWith("http://");
+  const safeOrigin = hasUsableOrigin ? origin : "https://laterbox-website.vercel.app";
+
+  if (meta.posterUrl && isPublicHttpsImageUrl(meta.posterUrl)) {
+    if (isHotlinkSensitivePosterHost(meta.posterUrl) && safeOrigin.startsWith("https://")) {
+      return buildPosterProxyUrl(safeOrigin, {
+        kind: meta.kind,
+        provider: meta.provider,
+        id: meta.id,
+      });
+    }
+    return meta.posterUrl;
+  }
+
+  return `${safeOrigin}/screenshots/Laterbox_inbox_link_cards.png`;
+}
+
+function truncateDescription(text: string, maxLen = 190): string {
+  if (text.length <= maxLen) return text;
+  const slice = text.slice(0, maxLen - 1);
+  const lastSpace = slice.lastIndexOf(" ");
+  const trimmed = lastSpace > maxLen * 0.6 ? slice.slice(0, lastSpace) : slice;
+  return `${trimmed.trimEnd()}…`;
+}
+
+export function buildSharedTitleMetadataDescription(meta: SharedTitleMetadata): string {
+  const kindLabel = meta.kind === "series" ? "series" : "movie";
+  if (meta.isFallbackTitle) {
+    return `Open this shared ${kindLabel} in Laterbox Movies & TV on Android, or download the latest Laterbox APK.`;
+  }
+
+  const yearSuffix = meta.year ? ` (${meta.year})` : "";
+  const suffix = `Open in Laterbox Movies & TV on Android.`;
+  if (meta.overview) {
+    const cleanedOverview = meta.overview.replace(/\s+/g, " ").trim();
+    const maxOverviewLen = 185 - suffix.length;
+    if (maxOverviewLen >= 60) {
+      return `${truncateDescription(cleanedOverview, maxOverviewLen)} ${suffix}`;
+    }
+    return truncateDescription(cleanedOverview, 185);
+  }
+
+  return `Discover ${meta.title}${yearSuffix} on Laterbox Movies & TV. Explore its details and open it in the Laterbox Android app.`;
+}
+
+export function buildSharedTitlePageTitle(meta: SharedTitleMetadata): string {
+  if (meta.isFallbackTitle) {
+    return meta.kind === "series"
+      ? "Shared Series | Laterbox"
+      : "Shared Movie | Laterbox";
+  }
+  const yearSuffix = meta.year ? ` (${meta.year})` : "";
+  return `${meta.title}${yearSuffix} | Laterbox Movies & TV`;
+}
+
+export function buildSharedTitleNextMetadata(
+  meta: SharedTitleMetadata,
+  siteBaseUrl: string
+): Metadata {
+  const pageTitle = buildSharedTitlePageTitle(meta);
+  const description = buildSharedTitleMetadataDescription(meta);
+  const imageUrl = resolveSocialImageUrl(meta, siteBaseUrl);
+  const imageAlt = meta.isFallbackTitle
+    ? "Laterbox Movies & TV on Android"
+    : `${meta.title} poster`;
+  const hasPoster = Boolean(meta.posterUrl && isPublicHttpsImageUrl(meta.posterUrl));
+
+  const ogImageDescriptor: {
+    url: string;
+    alt: string;
+    width?: number;
+    height?: number;
+  } = {
+    url: imageUrl,
+    alt: imageAlt,
+  };
+  if (hasPoster && meta.posterWidth && meta.posterHeight) {
+    ogImageDescriptor.width = meta.posterWidth;
+    ogImageDescriptor.height = meta.posterHeight;
+  }
+
+  return {
+    title: { absolute: pageTitle },
+    description,
+    alternates: { canonical: meta.canonicalUrl },
+    openGraph: {
+      title: pageTitle,
+      description,
+      type: meta.kind === "movie" ? "video.movie" : "video.tv_show",
+      url: meta.canonicalUrl,
+      siteName: "Laterbox",
+      images: [ogImageDescriptor],
+    },
+    twitter: {
+      card: hasPoster ? "summary_large_image" : "summary",
+      title: pageTitle,
+      description,
+      images: [{ url: imageUrl, alt: imageAlt }],
+    },
+  };
+}
+
+export function buildNotFoundTitleMetadata(kind: SharedMediaKind): Metadata {
+  const label = kind === "series" ? "Series Not Found" : "Title Not Found";
+  return {
+    title: label,
+    description: "This shared Laterbox link is invalid or no longer available.",
+  };
+}
+
+function asPositiveInt(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return Math.round(raw);
+  }
+  return null;
+}
+
+function extractYear(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const match = raw.trim().match(/^(\d{4})/);
+  return match ? match[1] : null;
 }
 
 async function fetchTvMazeFallback(
@@ -132,10 +386,7 @@ async function fetchTvMazeFallback(
     const imageObj = (data.image as Record<string, unknown> | undefined) ?? undefined;
     const ratingObj = (data.rating as Record<string, unknown> | undefined) ?? undefined;
     const avg = typeof ratingObj?.average === "number" ? ratingObj.average.toFixed(1) : null;
-    const premiered =
-      typeof data.premiered === "string" && data.premiered.length >= 4
-        ? data.premiered.slice(0, 4)
-        : null;
+    const premiered = extractYear(data.premiered);
     const genres = Array.isArray(data.genres)
       ? data.genres.filter((g): g is string => typeof g === "string").slice(0, 4)
       : [];
@@ -143,6 +394,7 @@ async function fetchTvMazeFallback(
     return {
       ...base,
       title: name,
+      isFallbackTitle: false,
       overview: stripHtmlTags(typeof data.summary === "string" ? data.summary : null),
       posterUrl: safeImageUrl(imageObj?.original) || safeImageUrl(imageObj?.medium),
       year: premiered,
@@ -152,6 +404,118 @@ async function fetchTvMazeFallback(
   } catch {
     return null;
   }
+}
+
+async function fetchInternetArchiveFallback(
+  params: SharedTitleParams,
+  base: SharedTitleMetadata
+): Promise<SharedTitleMetadata | null> {
+  if (params.provider !== "ia") return null;
+  try {
+    const res = await fetch(
+      `https://archive.org/metadata/${encodeURIComponent(params.id)}`,
+      {
+        next: { revalidate: 3600 },
+        signal: AbortSignal.timeout(2500),
+      }
+    );
+    if (!res.ok) return null;
+    const raw = (await res.json()) as Record<string, unknown>;
+    const meta = (raw.metadata as Record<string, unknown> | undefined) ?? undefined;
+    if (!meta) return null;
+    const rawTitle = Array.isArray(meta.title) ? meta.title[0] : meta.title;
+    const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
+    if (!title) return null;
+    const rawDesc = Array.isArray(meta.description) ? meta.description.join(" ") : meta.description;
+    const rawYear = Array.isArray(meta.year) ? meta.year[0] : (meta.year ?? meta.date);
+    const year = extractYear(rawYear !== undefined && rawYear !== null ? String(rawYear) : null);
+
+    return {
+      ...base,
+      title,
+      isFallbackTitle: false,
+      overview: stripHtmlTags(typeof rawDesc === "string" ? rawDesc : null),
+      posterUrl: safeImageUrl(`https://archive.org/services/img/${encodeURIComponent(params.id)}`),
+      year,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function parseBackendDetailPayload(
+  raw: Record<string, unknown>,
+  base: SharedTitleMetadata
+): SharedTitleMetadata | null {
+  const subject = (raw.subject as Record<string, unknown> | undefined) ?? raw;
+  const title = typeof subject.title === "string" ? subject.title.trim() : "";
+  if (!title) return null;
+
+  const coverObj =
+    subject.cover && typeof subject.cover === "object"
+      ? (subject.cover as Record<string, unknown>)
+      : undefined;
+  const stillsObj =
+    subject.stills && typeof subject.stills === "object"
+      ? (subject.stills as Record<string, unknown>)
+      : undefined;
+
+  const posterUrl =
+    safeImageUrl(subject.cover) ||
+    safeImageUrl(coverObj?.url) ||
+    safeImageUrl(subject.posterUrl) ||
+    safeImageUrl(subject.poster_url) ||
+    safeImageUrl(subject.poster) ||
+    safeImageUrl(stillsObj?.url);
+
+  const posterWidth =
+    asPositiveInt(subject.cover_width) ||
+    asPositiveInt(coverObj?.width) ||
+    null;
+  const posterHeight =
+    asPositiveInt(subject.cover_height) ||
+    asPositiveInt(coverObj?.height) ||
+    null;
+
+  const year =
+    extractYear(subject.release_date) ||
+    extractYear(subject.releaseDate) ||
+    extractYear(subject.year);
+
+  const rawRating = subject.imdb_rating ?? subject.imdbRatingValue ?? subject.rating;
+  const ratingVal =
+    typeof rawRating === "string" && rawRating.trim()
+      ? rawRating.trim()
+      : typeof rawRating === "number" && Number.isFinite(rawRating) && rawRating > 0
+      ? rawRating.toFixed(1)
+      : null;
+
+  const genreRaw = typeof subject.genre === "string" ? subject.genre : "";
+  const genres = genreRaw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 4);
+
+  const rawOverview =
+    typeof subject.description === "string" && subject.description.trim()
+      ? subject.description.trim()
+      : typeof subject.overview === "string" && subject.overview.trim()
+      ? subject.overview.trim()
+      : null;
+
+  return {
+    ...base,
+    title,
+    isFallbackTitle: false,
+    overview: stripHtmlTags(rawOverview),
+    posterUrl,
+    posterWidth,
+    posterHeight,
+    year,
+    rating: ratingVal,
+    genres,
+  };
 }
 
 async function fetchBackendDetailMetadata(
@@ -178,39 +542,7 @@ async function fetchBackendDetailMetadata(
     );
     if (!res.ok) return null;
     const raw = (await res.json()) as Record<string, unknown>;
-    const subject = (raw.subject as Record<string, unknown> | undefined) ?? raw;
-    const title = typeof subject.title === "string" ? subject.title.trim() : "";
-    if (!title) return null;
-    const coverObj = (subject.cover as Record<string, unknown> | undefined) ?? undefined;
-    const posterUrl =
-      safeImageUrl(coverObj?.url) ||
-      safeImageUrl(subject.posterUrl) ||
-      safeImageUrl(subject.poster);
-    const releaseDate =
-      typeof subject.releaseDate === "string" ? subject.releaseDate.slice(0, 4) : null;
-    const ratingVal =
-      typeof subject.imdbRatingValue === "string" && subject.imdbRatingValue.trim()
-        ? subject.imdbRatingValue.trim()
-        : null;
-    const genreRaw = typeof subject.genre === "string" ? subject.genre : "";
-    const genres = genreRaw
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 4);
-
-    return {
-      ...base,
-      title,
-      overview:
-        typeof subject.description === "string" && subject.description.trim()
-          ? subject.description.trim()
-          : null,
-      posterUrl,
-      year: releaseDate,
-      rating: ratingVal,
-      genres,
-    };
+    return parseBackendDetailPayload(raw, base);
   } catch {
     return null;
   }
@@ -223,6 +555,9 @@ export async function resolveSharedTitleMetadata(
   const base = defaultMetadata(params, siteBaseUrl);
   if (params.provider === "tvmaze") {
     return (await fetchTvMazeFallback(params, base)) ?? base;
+  }
+  if (params.provider === "ia") {
+    return (await fetchInternetArchiveFallback(params, base)) ?? base;
   }
   if (params.provider === "moviebox" || params.provider === "canonical") {
     return (await fetchBackendDetailMetadata(params, base)) ?? base;

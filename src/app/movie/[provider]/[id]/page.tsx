@@ -1,11 +1,9 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
-import { SharedTitleFallbackView } from "@/components/SharedTitleFallbackView";
-import { fetchStableReleases, getSiteBaseUrl } from "@/lib/releases";
 import {
-  resolveSharedTitleMetadata,
-  validateSharedTitleParams,
-} from "@/lib/shared-title";
+  generateSharedTitlePageMetadata,
+  renderSharedTitlePage,
+} from "@/components/SharedTitleRouteView";
+import { validateSharedTitleParams } from "@/lib/shared-title";
 
 interface MovieSharePageProps {
   params: Promise<{ provider: string; id: string }>;
@@ -16,17 +14,7 @@ export async function generateMetadata({
 }: MovieSharePageProps): Promise<Metadata> {
   const { provider, id } = await params;
   const validated = validateSharedTitleParams("movie", provider, id);
-  if (!validated) {
-    return { title: "Title Not Found" };
-  }
-  const meta = await resolveSharedTitleMetadata(validated, getSiteBaseUrl());
-  return {
-    title: meta.title,
-    description:
-      meta.overview ??
-      `Open ${meta.title} directly in the Laterbox Android app or download the latest Laterbox APK.`,
-    alternates: { canonical: meta.canonicalUrl },
-  };
+  return generateSharedTitlePageMetadata(validated, "movie");
 }
 
 export default async function MovieShareFallbackPage({
@@ -34,20 +22,5 @@ export default async function MovieShareFallbackPage({
 }: MovieSharePageProps) {
   const { provider, id } = await params;
   const validated = validateSharedTitleParams("movie", provider, id);
-  if (!validated) {
-    notFound();
-  }
-
-  const [metadata, releaseResult] = await Promise.all([
-    resolveSharedTitleMetadata(validated, getSiteBaseUrl()),
-    fetchStableReleases(),
-  ]);
-  const latestRelease = releaseResult.ok ? releaseResult.latest : null;
-
-  return (
-    <SharedTitleFallbackView
-      metadata={metadata}
-      latestRelease={latestRelease}
-    />
-  );
+  return renderSharedTitlePage(validated);
 }

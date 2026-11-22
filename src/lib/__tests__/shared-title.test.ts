@@ -5,16 +5,53 @@ import test from "node:test";
 import {
   buildAndroidIntentUrl,
   buildCanonicalTitleUrl,
+  buildNotFoundTitleMetadata,
+  buildPosterProxyUrl,
+  buildSharedTitleNextMetadata,
+  isPublicHttpsImageUrl,
+  parseBackendDetailPayload,
+  resolveSharedTitleMetadata,
   stripHtmlTags,
+  validateNeutralSharedTitleParams,
   validateSharedTitleParams,
+  type SharedTitleMetadata,
 } from "../shared-title.ts";
 
-test("validateSharedTitleParams accepts valid providers/IDs and rejects traversal or invalid IDs", () => {
-  const okMovie = validateSharedTitleParams("movie", "MovieBox", "tt123456");
-  assert.deepEqual(okMovie, {
+const SITE_ORIGIN = "https://laterbox-website.vercel.app";
+
+test("validateNeutralSharedTitleParams resolves neutral routes and rejects reserved provider names", () => {
+  assert.deepEqual(validateNeutralSharedTitleParams("movie", "tt15239678"), {
+    kind: "movie",
+    provider: "moviebox",
+    id: "tt15239678",
+  });
+  assert.deepEqual(validateNeutralSharedTitleParams("series", "abc_42"), {
+    kind: "series",
+    provider: "moviebox",
+    id: "abc_42",
+  });
+
+  // Bare reserved provider segment must 404 at 2-segment route
+  assert.equal(validateNeutralSharedTitleParams("movie", "moviebox"), null);
+  assert.equal(validateNeutralSharedTitleParams("series", "catalogue"), null);
+  assert.equal(validateNeutralSharedTitleParams("movie", "ia"), null);
+  assert.equal(validateNeutralSharedTitleParams("movie", "null"), null);
+  assert.equal(validateNeutralSharedTitleParams("movie", "..%2Fsecret"), null);
+});
+
+test("validateSharedTitleParams accepts legacy moviebox, neutral catalogue alias, and external providers", () => {
+  const legacyMovie = validateSharedTitleParams("movie", "MovieBox", "tt123456");
+  assert.deepEqual(legacyMovie, {
     kind: "movie",
     provider: "moviebox",
     id: "tt123456",
+  });
+
+  const catalogueSeries = validateSharedTitleParams("series", "catalogue", "show_99");
+  assert.deepEqual(catalogueSeries, {
+    kind: "series",
+    provider: "moviebox",
+    id: "show_99",
   });
 
   const okSeries = validateSharedTitleParams("series", "tmdb", "tv-987_01");
@@ -31,20 +68,183 @@ test("validateSharedTitleParams accepts valid providers/IDs and rejects traversa
   assert.equal(validateSharedTitleParams("series", "tmdb", "bad/id"), null);
 });
 
-test("canonical URL, intent URL, and stripHtmlTags format cleanly", () => {
-  const params = { kind: "series" as const, provider: "moviebox", id: "abc_42" };
+test("neutral canonical URL, intent URL, and proxy URL never expose moviebox", () => {
+  const movieboxParams = { kind: "series" as const, provider: "moviebox", id: "abc_42" };
   assert.equal(
-    buildCanonicalTitleUrl("https://laterbox-website.vercel.app/", params),
-    "https://laterbox-website.vercel.app/series/moviebox/abc_42"
+    buildCanonicalTitleUrl(`${SITE_ORIGIN}/`, movieboxParams),
+    `${SITE_ORIGIN}/series/abc_42`
   );
   assert.equal(
-    buildAndroidIntentUrl(params),
-    "intent://laterbox-website.vercel.app/series/moviebox/abc_42#Intent;scheme=https;package=com.laterbox.app;end"
+    buildAndroidIntentUrl(movieboxParams),
+    "intent://laterbox-website.vercel.app/series/abc_42#Intent;scheme=https;package=com.laterbox.app;end"
+  );
+  assert.equal(
+    buildPosterProxyUrl(SITE_ORIGIN, movieboxParams),
+    `${SITE_ORIGIN}/api/share-poster/series/catalogue/abc_42`
+  );
+  assert.equal(buildCanonicalTitleUrl(SITE_ORIGIN, movieboxParams).toLowerCase().includes("moviebox"), false);
+  assert.equal(buildAndroidIntentUrl(movieboxParams).toLowerCase().includes("moviebox"), false);
+  assert.equal(buildPosterProxyUrl(SITE_ORIGIN, movieboxParams).toLowerCase().includes("moviebox"), false);
+
+  const iaParams = { kind: "movie" as const, provider: "ia", id: "charade-1963" };
+  assert.equal(
+    buildCanonicalTitleUrl(SITE_ORIGIN, iaParams),
+    `${SITE_ORIGIN}/movie/ia/charade-1963`
   );
   assert.equal(
     stripHtmlTags("<p>Hello <b>Laterbox</b> world</p>"),
     "Hello Laterbox world"
   );
+});
+
+test("parseBackendDetailPayload parses flat snake_case backend response and object fallback", () => {
+  const base: SharedTitleMetadata = {
+    kind: "movie",
+    provider: "moviebox",
+    id: "12345",
+    providerLabel: "Laterbox Catalogue",
+    title: "Shared Movie on Laterbox",
+    isFallbackTitle: true,
+    overview: null,
+    posterUrl: null,
+    posterWidth: null,
+    posterHeight: null,
+    year: null,
+    rating: null,
+    genres: [],
+    canonicalUrl: `${SITE_ORIGIN}/movie/12345`,
+    androidIntentUrl: buildAndroidIntentUrl({ kind: "movie", provider: "moviebox", id: "12345" }),
+  };
+
+  const parsedFlat = parseBackendDetailPayload(
+    {
+      title: "Dune: Part Two",
+      description: "Paul Atreides unites with the Fremen.",
+      cover: "https://pbcdnw.aoneroom.com/posters/dune2.jpg",
+      release_date: "2024-03-01",
+      imdb_rating: "8.5",
+      genre: "Sci-Fi, Adventure",
+    },
+    base
+  );
+  assert.ok(parsedFlat);
+  assert.equal(parsedFlat.title, "Dune: Part Two");
+  assert.equal(parsedFlat.isFallbackTitle, false);
+  assert.equal(parsedFlat.year, "2024");
+  assert.equal(parsedFlat.rating, "8.5");
+  assert.equal(parsedFlat.posterUrl, "https://pbcdnw.aoneroom.com/posters/dune2.jpg");
+  assert.deepEqual(parsedFlat.genres, ["Sci-Fi", "Adventure"]);
+});
+
+test("buildSharedTitleNextMetadata emits dynamic OG & Twitter metadata for movies, series, missing fields, and legacy routes", () => {
+  const movieMeta: SharedTitleMetadata = {
+    kind: "movie",
+    provider: "moviebox",
+    id: "9988",
+    providerLabel: "Laterbox Catalogue",
+    title: "Dune: Part Two",
+    isFallbackTitle: false,
+    overview: "Paul Atreides unites with Chani and the Fremen while seeking revenge.",
+    posterUrl: "https://pbcdnw.aoneroom.com/posters/dune2.jpg",
+    posterWidth: 800,
+    posterHeight: 1200,
+    year: "2024",
+    rating: "8.5",
+    genres: ["Sci-Fi"],
+    canonicalUrl: `${SITE_ORIGIN}/movie/9988`,
+    androidIntentUrl: "intent://laterbox-website.vercel.app/movie/9988#Intent;scheme=https;package=com.laterbox.app;end",
+  };
+
+  const movieHead = buildSharedTitleNextMetadata(movieMeta, SITE_ORIGIN);
+  assert.deepEqual(movieHead.title, { absolute: "Dune: Part Two (2024) | Laterbox Movies & TV" });
+  assert.equal(movieHead.alternates?.canonical, `${SITE_ORIGIN}/movie/9988`);
+  const ogMovie = movieHead.openGraph as {
+    type?: string;
+    url?: string;
+    title?: string;
+    images?: Array<{ url: string; alt?: string }>;
+  };
+  assert.equal(ogMovie.type, "video.movie");
+  assert.equal(ogMovie.url, `${SITE_ORIGIN}/movie/9988`);
+  assert.equal(ogMovie.images?.[0]?.url, `${SITE_ORIGIN}/api/share-poster/movie/catalogue/9988`);
+  assert.equal(ogMovie.images?.[0]?.alt, "Dune: Part Two poster");
+
+  const twMovie = movieHead.twitter as {
+    card?: string;
+    images?: Array<{ url: string; alt?: string }>;
+  };
+  assert.equal(twMovie.card, "summary_large_image");
+  assert.equal(twMovie.images?.[0]?.url, `${SITE_ORIGIN}/api/share-poster/movie/catalogue/9988`);
+
+  // Series with public non-hotlink poster & missing overview
+  const seriesMeta: SharedTitleMetadata = {
+    kind: "series",
+    provider: "tvmaze",
+    id: "169",
+    providerLabel: "TVmaze",
+    title: "Breaking Bad",
+    isFallbackTitle: false,
+    overview: null,
+    posterUrl: "https://static.tvmaze.com/uploads/images/original_untouched/501/1253519.jpg",
+    posterWidth: null,
+    posterHeight: null,
+    year: "2008",
+    rating: "9.5",
+    genres: ["Drama", "Crime"],
+    canonicalUrl: `${SITE_ORIGIN}/series/tvmaze/169`,
+    androidIntentUrl: "intent://laterbox-website.vercel.app/series/tvmaze/169#Intent;scheme=https;package=com.laterbox.app;end",
+  };
+  const seriesHead = buildSharedTitleNextMetadata(seriesMeta, SITE_ORIGIN);
+  const ogSeries = seriesHead.openGraph as {
+    type?: string;
+    images?: Array<{ url: string }>;
+  };
+  assert.equal(ogSeries.type, "video.tv_show");
+  assert.equal(ogSeries.images?.[0]?.url, seriesMeta.posterUrl);
+  assert.match(String(seriesHead.description), /Discover Breaking Bad \(2008\) on Laterbox Movies & TV/);
+
+  // Missing poster falls back cleanly to default image + summary card
+  const missingPosterMeta: SharedTitleMetadata = {
+    ...movieMeta,
+    posterUrl: null,
+    overview: null,
+  };
+  const missingPosterHead = buildSharedTitleNextMetadata(missingPosterMeta, SITE_ORIGIN);
+  const ogFallback = missingPosterHead.openGraph as { images?: Array<{ url: string }> };
+  const twFallback = missingPosterHead.twitter as { card?: string };
+  assert.equal(ogFallback.images?.[0]?.url, `${SITE_ORIGIN}/screenshots/Laterbox_inbox_link_cards.png`);
+  assert.equal(twFallback.card, "summary");
+});
+
+test("buildNotFoundTitleMetadata and offline backend fallback remain safe", async () => {
+  const notFound = buildNotFoundTitleMetadata("movie");
+  assert.equal(notFound.title, "Title Not Found");
+
+  const prevUrl = process.env.LATERBOX_MOVIEBOX_API_URL;
+  process.env.LATERBOX_MOVIEBOX_API_URL = "";
+  try {
+    const legacyResolved = await resolveSharedTitleMetadata(
+      { kind: "movie", provider: "moviebox", id: "5511" },
+      SITE_ORIGIN
+    );
+    assert.equal(legacyResolved.isFallbackTitle, true);
+    assert.equal(legacyResolved.canonicalUrl, `${SITE_ORIGIN}/movie/5511`);
+    assert.equal(legacyResolved.canonicalUrl.includes("moviebox"), false);
+  } finally {
+    process.env.LATERBOX_MOVIEBOX_API_URL = prevUrl;
+  }
+});
+
+test("isPublicHttpsImageUrl blocks non-https, localhost, metadata, and private IP SSRF targets", () => {
+  assert.equal(isPublicHttpsImageUrl("https://cdn.example.com/poster.jpg"), true);
+  assert.equal(isPublicHttpsImageUrl("http://cdn.example.com/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://localhost/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://127.0.0.1/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://169.254.169.254/latest/meta-data"), false);
+  assert.equal(isPublicHttpsImageUrl("https://10.0.0.1/internal.png"), false);
+  assert.equal(isPublicHttpsImageUrl("https://172.16.5.4/internal.png"), false);
+  assert.equal(isPublicHttpsImageUrl("https://192.168.1.1/internal.png"), false);
+  assert.equal(isPublicHttpsImageUrl("https://user:pass@cdn.example.com/poster.jpg"), false);
 });
 
 test("assetlinks.json declares com.laterbox.app with production SHA-256 fingerprint", () => {

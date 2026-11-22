@@ -1,6 +1,9 @@
 import Link from "next/link";
 import type { LaterboxRelease } from "@/lib/releases";
-import type { SharedTitleMetadata } from "@/lib/shared-title";
+import {
+  isHotlinkSensitivePosterHost,
+  type SharedTitleMetadata,
+} from "@/lib/shared-title";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 
@@ -16,6 +19,12 @@ export function SharedTitleFallbackView({
   const downloadHref = latestRelease?.primaryApk?.downloadUrl ?? "/#download";
   const kindLabel = metadata.kind === "series" ? "Series" : "Movie";
   const versionLabel = latestRelease ? `v${latestRelease.version}` : "Android App";
+  const displayPosterUrl =
+    metadata.posterUrl && isHotlinkSensitivePosterHost(metadata.posterUrl)
+      ? `/api/share-poster/${metadata.kind}/${encodeURIComponent(
+          metadata.provider === "moviebox" ? "catalogue" : metadata.provider
+        )}/${encodeURIComponent(metadata.id)}`
+      : metadata.posterUrl;
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]">
@@ -24,12 +33,13 @@ export function SharedTitleFallbackView({
       <main className="mx-auto flex w-full max-w-4xl flex-1 items-center px-4 py-12 sm:px-6 sm:py-16">
         <div className="w-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-6 shadow-sm sm:p-8">
           <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
-            {metadata.posterUrl ? (
+            {displayPosterUrl ? (
               <div className="shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)] sm:w-44">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={metadata.posterUrl}
+                  src={displayPosterUrl}
                   alt={metadata.title}
+                  referrerPolicy="no-referrer"
                   className="aspect-[2/3] w-36 object-cover sm:w-44"
                 />
               </div>
