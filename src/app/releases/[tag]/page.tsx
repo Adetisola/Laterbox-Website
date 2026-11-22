@@ -7,6 +7,7 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import {
   ANDROID_MIN_VERSION_LABEL,
+  canDownloadReleaseApks,
   fetchReleaseByTag,
   SIGNING_CERT_SHA256,
 } from "@/lib/releases";
@@ -23,9 +24,14 @@ export async function generateMetadata({
   if (!result.ok) {
     return { title: `Release ${tag}` };
   }
+  const allowDownload = canDownloadReleaseApks(result.release.tagName, result.latest?.tagName);
   return {
-    title: `${result.release.title} — APK Download & Checksums`,
-    description: `Download ${result.release.title} for Android (${ANDROID_MIN_VERSION_LABEL}), read release notes, and verify SHA-256 checksums.`,
+    title: allowDownload
+      ? `${result.release.title} — APK Download & Checksums`
+      : `${result.release.title} — Release Notes & Checksums`,
+    description: allowDownload
+      ? `Download ${result.release.title} for Android (${ANDROID_MIN_VERSION_LABEL}), read release notes, and verify SHA-256 checksums.`
+      : `View release notes, build metadata, and SHA-256 checksums for archived ${result.release.title} (${ANDROID_MIN_VERSION_LABEL}).`,
   };
 }
 
@@ -69,7 +75,7 @@ export default async function ReleaseDetailPage({
           ) : (
             (() => {
               const { release } = result;
-              const isLatest = latest?.tagName === release.tagName;
+              const isLatest = canDownloadReleaseApks(release.tagName, latest?.tagName);
 
               return (
                 <div className="space-y-8">
@@ -101,8 +107,9 @@ export default async function ReleaseDetailPage({
 
                     {!isLatest && latest && (
                       <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-4 py-3 text-sm text-[var(--text-secondary)]">
-                        You are viewing an older version ({release.tagName}). Download links below
-                        point specifically to {release.tagName}.{" "}
+                        You are viewing an archived version ({release.tagName}). Direct APK
+                        downloads are disabled for archived releases; only the latest stable
+                        version is available to download.{" "}
                         <Link
                           href={`/releases/${latest.tagName}`}
                           className="font-medium text-[var(--accent-primary)] hover:underline"
@@ -121,21 +128,23 @@ export default async function ReleaseDetailPage({
                     <ReleaseNotesMarkdown markdown={release.notesMarkdown} />
                   </section>
 
-                  {/* APK Downloads */}
+                  {/* APK Downloads / Verification Metadata */}
                   <section aria-labelledby="apk-downloads-heading" className="space-y-4">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <h2
                         id="apk-downloads-heading"
                         className="font-editorial text-2xl font-medium text-[var(--text-primary)]"
                       >
-                        APK Downloads ({release.tagName})
+                        {isLatest
+                          ? `APK Downloads (${release.tagName})`
+                          : `Archived Builds & Verification (${release.tagName})`}
                       </h2>
                       {release.checksumsUrl && (
                         <a
                           href={release.checksumsUrl}
                           className="font-mono-meta text-xs text-[var(--accent-primary)] hover:underline"
                         >
-                          Download checksums.sha256
+                          View checksums.sha256
                         </a>
                       )}
                     </div>
@@ -169,15 +178,21 @@ export default async function ReleaseDetailPage({
                               </p>
                             </div>
 
-                            <a
-                              href={apk.downloadUrl}
-                              className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-[var(--accent-on)] transition-colors hover:bg-[var(--accent-hover)]"
-                            >
-                              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                                <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-                              </svg>
-                              Download APK
-                            </a>
+                            {isLatest ? (
+                              <a
+                                href={apk.downloadUrl}
+                                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-[var(--accent-on)] transition-colors hover:bg-[var(--accent-hover)]"
+                              >
+                                <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                                  <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                                </svg>
+                                Download APK
+                              </a>
+                            ) : (
+                              <span className="inline-flex h-9 shrink-0 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-3 font-mono-meta text-xs text-[var(--text-tertiary)]">
+                                Archived · Download disabled
+                              </span>
+                            )}
                           </div>
 
                           <div className="mt-4 flex flex-col justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 sm:flex-row sm:items-center">

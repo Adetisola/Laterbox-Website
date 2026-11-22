@@ -521,3 +521,17 @@ export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseRe
     message: listResult.message,
   };
 }
+
+/**
+ * Direct APK downloads on the public website are restricted to the latest
+ * published stable release. Archived versions retain notes and verification
+ * metadata but must not expose APK download buttons.
+ */
+export function canDownloadReleaseApks(
+  releaseTag: string,
+  latestTag: string | null | undefined
+): boolean {
+  if (!releaseTag || !latestTag) return false;
+  return releaseTag.trim().toLowerCase() === latestTag.trim().toLowerCase();
+}
+

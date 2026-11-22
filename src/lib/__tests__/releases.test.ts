@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  canDownloadReleaseApks,
   compareSemverDesc,
   formatBytes,
   normalizeGitHubRelease,
@@ -86,4 +87,12 @@ test("compareSemverDesc and formatBytes work accurately", () => {
   const tags = ["v1.0.9", "v1.0.61", "v1.0.10", "v1.0.59"].sort(compareSemverDesc);
   assert.deepEqual(tags, ["v1.0.61", "v1.0.59", "v1.0.10", "v1.0.9"]);
   assert.equal(formatBytes(105918443), "101.0 MB");
+});
+
+test("canDownloadReleaseApks permits only latest stable release and blocks archived versions", () => {
+  assert.equal(canDownloadReleaseApks("v1.0.65", "v1.0.65"), true);
+  assert.equal(canDownloadReleaseApks("V1.0.65", "v1.0.65"), true);
+  assert.equal(canDownloadReleaseApks("v1.0.64", "v1.0.65"), false);
+  assert.equal(canDownloadReleaseApks("v1.0.0", "v1.0.65"), false);
+  assert.equal(canDownloadReleaseApks("v1.0.65", null), false);
 });

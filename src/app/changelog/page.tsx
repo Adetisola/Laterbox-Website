@@ -2,14 +2,18 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
-import { fetchStableReleases, getPublicDistributionRepoUrl } from "@/lib/releases";
+import {
+  canDownloadReleaseApks,
+  fetchStableReleases,
+  getPublicDistributionRepoUrl,
+} from "@/lib/releases";
 
 export const revalidate = 300;
 
 export const metadata: Metadata = {
   title: "Changelog",
   description:
-    "Full release history, user-facing release notes, and direct APK downloads for every stable version of Laterbox.",
+    "Full release history, user-facing release notes, and SHA-256 verification hashes for Laterbox, plus direct APK downloads for the latest stable release.",
 };
 
 const PAGE_SIZE = 15;
@@ -46,7 +50,8 @@ export default async function ChangelogPage({
             </h1>
             <p className="mt-3 max-w-2xl text-base leading-relaxed text-[var(--text-secondary)]">
               Published stable Android releases in reverse chronological order. Select any version
-              for complete notes, architecture variants, and SHA-256 verification hashes.
+              for complete notes and SHA-256 verification hashes. Direct APK downloads are available
+              for the latest stable release.
             </p>
           </div>
 
@@ -73,7 +78,7 @@ export default async function ChangelogPage({
             <>
               <div className="mt-8 space-y-4">
                 {visibleReleases.map((release) => {
-                  const isLatest = latest?.tagName === release.tagName;
+                  const isLatest = canDownloadReleaseApks(release.tagName, latest?.tagName);
                   return (
                     <article
                       key={release.tagName}
@@ -125,13 +130,17 @@ export default async function ChangelogPage({
                         >
                           Release details &amp; hashes
                         </Link>
-                        {release.primaryApk && (
+                        {isLatest && release.primaryApk ? (
                           <a
                             href={release.primaryApk.downloadUrl}
                             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 text-sm font-medium text-[var(--accent-on)] transition-colors hover:bg-[var(--accent-hover)]"
                           >
                             Download {release.primaryApk.shortLabel} ({release.primaryApk.sizeFormatted})
                           </a>
+                        ) : (
+                          <span className="font-mono-meta text-xs text-[var(--text-tertiary)]">
+                            Archived release · downloads disabled
+                          </span>
                         )}
                       </div>
                     </article>

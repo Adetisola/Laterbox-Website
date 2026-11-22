@@ -145,13 +145,13 @@ export function FaqSection() {
               <span className="font-mono-meta hidden text-lg text-[var(--accent-primary)] group-open:inline">−</span>
             </summary>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
-              Yes. Previous stable releases and their original APKs and SHA-256 hashes are archived
-              in the{" "}
+              No. Previous releases, their changelogs, build metadata, and SHA-256 verification
+              hashes remain documented in the{" "}
               <Link href="/changelog" className="font-medium text-[var(--accent-primary)] hover:underline">
                 Changelog
               </Link>
-              . Each release page links directly to that specific version&apos;s APK assets. Note that
-              Android does not allow downgrading an installed app over a newer version without uninstalling first.
+              , while direct APK downloads are only provided for the latest stable release to ensure
+              compatibility, security fixes, and supported remote configuration behavior.
             </p>
           </details>
 
