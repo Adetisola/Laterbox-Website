@@ -173,7 +173,7 @@ export function summarizePendingConfigChanges(
     items.push({
       category: "Home Layout",
       title: "Movies & TV Home Layout updated",
-      effect: `Hero Carousel ${heroComp?.visible === false ? "hidden" : `active (${slideCount} custom slide${slideCount === 1 ? "" : "s"})`}; Featured Card ${hasFeatured ? "visible" : "hidden"}.`,
+      effect: `Hero Carousel ${heroComp?.visible === false ? "hidden" : `active (default trending + ${slideCount} appended custom slide${slideCount === 1 ? "" : "s"})`}; Featured Card ${hasFeatured ? "visible" : "hidden"}.`,
       tone: "neutral",
     });
   }

@@ -257,7 +257,7 @@ export function UiConfigurationSection({
       {/* 1. Hero Carousel Card */}
       <SectionCard
         title="Hero Carousel (Movies & TV)"
-        description="Manage the rotating spotlight banner at the top of Movies & TV. Upload custom wide graphics or add headings and buttons; if no custom slides are enabled, the app showcases trending catalogue titles automatically."
+        description="Configure the Movies & TV rotating spotlight carousel. Default trending catalogue banners are always preserved; any enabled custom slides you add here are appended to the same rotating carousel at the selected rotation speed."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={hero.visible ? "success" : "neutral"}>
@@ -297,7 +297,7 @@ export function UiConfigurationSection({
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[11px] text-[var(--text-tertiary)]">
-                {slides.filter((s) => s.enabled).length} of {slides.length} slide(s) active
+                {slides.filter((s) => s.enabled).length} of {slides.length} custom slide(s) appended (+ default trending)
               </span>
               <button
                 type="button"
@@ -332,7 +332,7 @@ export function UiConfigurationSection({
                 <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
                 <div className="relative z-10 max-w-xl space-y-1.5">
                   <span className="inline-block rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-medium backdrop-blur">
-                    Custom Spotlight · Slide 1 of {slides.filter((s) => s.enabled).length}
+                    Combined Carousel · Default Trending + {slides.filter((s) => s.enabled).length} Appended Slide(s)
                   </span>
                   {firstActiveSlide.heading ? (
                     <h4 className="text-base font-semibold leading-snug">
@@ -354,9 +354,9 @@ export function UiConfigurationSection({
               </div>
             ) : (
               <div className="rounded-xl border border-[var(--border-subtle)] bg-gradient-to-r from-slate-900 to-slate-800 p-4 text-xs text-white/90">
-                <p className="font-semibold">Automatic Catalogue Carousel</p>
+                <p className="font-semibold">Default Trending Catalogue Carousel</p>
                 <p className="text-white/75 mt-1">
-                  No custom slides added yet. The Movies & TV Hero Carousel automatically rotates featured movies and series from the catalogue every {Math.round(hero.autoAdvanceMs / 1000)} seconds.
+                  No custom slides added yet. The Movies & TV Hero Carousel rotates featured movies and series from the catalogue every {Math.round(hero.autoAdvanceMs / 1000)} seconds; any custom slides you add append to this carousel.
                 </p>
               </div>
             )}
@@ -366,10 +366,10 @@ export function UiConfigurationSection({
           {slides.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-5 text-center space-y-2">
               <p className="text-xs font-medium text-[var(--text-primary)]">
-                Using automatic catalogue spotlight
+                Showing default trending catalogue slides only
               </p>
               <p className="text-xs text-[var(--text-secondary)]">
-                Add a slide whenever you want to upload your own graphic banner, announcement spotlight, or direct deep-link promotion.
+                Add a slide whenever you want to append your own graphic banner, announcement spotlight, or direct deep-link promotion to the trending carousel.
               </p>
               <button
                 type="button"
