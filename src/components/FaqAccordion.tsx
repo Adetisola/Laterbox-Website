@@ -31,9 +31,17 @@ export function FaqSection() {
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
               Laterbox is a calm, local-first Android app for saving and organizing links—articles,
               YouTube videos, discussions, and reference pages—without browser tab clutter,
-              user accounts, or tracking. It includes a distraction-free Article Reader, unified
-              Collections, on-device media and YouTube transcript downloads, Movies &amp; TV
-              discovery, and optional smart reminders.
+              user accounts, ads, or third-party trackers. It includes a distraction-free Article
+              Reader, unified Collections, on-device media and YouTube transcript downloads, Movies
+              &amp; TV discovery, optional smart reminders, and lightweight pseudonymous product
+              analytics covered in our{" "}
+              <Link
+                href="/privacy"
+                className="text-[var(--accent-primary)] underline underline-offset-4"
+              >
+                Privacy Policy
+              </Link>
+              .
             </p>
           </details>
 

@@ -59,6 +59,16 @@ export function SiteFooter({ primaryDownloadUrl }: SiteFooterProps) {
                     FAQ
                   </Link>
                 </li>
+                <li>
+                  <Link href="/privacy" className="hover:text-[var(--text-primary)]">
+                    Privacy Policy
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/terms" className="hover:text-[var(--text-primary)]">
+                    Terms &amp; Conditions
+                  </Link>
+                </li>
               </ul>
             </div>
 

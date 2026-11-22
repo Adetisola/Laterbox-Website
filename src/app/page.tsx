@@ -49,9 +49,9 @@ const INSTALL_STEPS = [
 
 const PRODUCT_PILLARS = [
   {
-    title: "Local-First & Private",
+    title: "Local-First & Ad-Free",
     description:
-      "Saved links, notes, full-text search, and collections live on your device in a local SQLite database—with no accounts, telemetry, or tracking SDKs.",
+      "Saved links, notes, full-text search, and collections live on your device in a local SQLite database—with no user accounts, no advertising SDKs, and no third-party trackers.",
   },
   {
     title: "Distraction-Free Reader",
@@ -111,7 +111,7 @@ export default async function HomePage() {
               <p className="mt-5 max-w-2xl text-base leading-relaxed text-[var(--text-secondary)] sm:text-lg">
                 Laterbox is a local-first Android library for saving links, reading articles
                 without clutter, organizing collections, and keeping downloaded media offline—with
-                no user accounts and no tracking.
+                no user accounts, no ads, and lightweight pseudonymous reliability analytics only.
               </p>
 
               <div className="mt-8">

@@ -33,7 +33,7 @@ export const metadata: Metadata = {
     template: "%s | Laterbox",
   },
   description:
-    "Download the official Laterbox Android APK. Save links, read articles distraction-free, organize collections, and keep downloaded media offline with zero accounts or tracking.",
+    "Download the official Laterbox Android APK. Save links, read articles distraction-free, organize collections, and keep downloaded media offline without user accounts or advertising trackers.",
   openGraph: {
     type: "website",
     siteName: "Laterbox",
