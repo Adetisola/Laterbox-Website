@@ -171,6 +171,22 @@ export interface CapabilitiesCatalog {
   destinations: string[];
 }
 
+export interface ReleaseCatalogueEntry {
+  tagName: string;
+  version: string;
+  versionCode: number;
+  publishedAt: string;
+  htmlUrl: string;
+  isLatest: boolean;
+  supportsRemoteConfig: boolean;
+}
+
+export interface ReleaseCatalogueResponse {
+  repo: string;
+  releases: ReleaseCatalogueEntry[];
+  latest: ReleaseCatalogueEntry | null;
+}
+
 export interface AdminOverview {
   schemaVersion: number;
   publishedRevision: number;

@@ -47,6 +47,8 @@ import type {
   ConfigPayload,
   DraftValidationResult,
   PublishedConfigRecord,
+  ReleaseCatalogueEntry,
+  ReleaseCatalogueResponse,
   RevisionRecord,
   ValidationErrorItem,
 } from "@/lib/control-centre/types";
@@ -202,6 +204,8 @@ export function ControlCentreShell({
   const [draftConfig, setDraftConfig] = useState<ConfigPayload | null>(null);
   const [revisions, setRevisions] = useState<RevisionRecord[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEventRecord[]>([]);
+  const [releases, setReleases] = useState<ReleaseCatalogueEntry[]>([]);
+  const [releasesLoading, setReleasesLoading] = useState(false);
 
   const [pendingLeaveTarget, setPendingLeaveTarget] = useState<
     | { type: "section"; section: AdminSectionId }
@@ -254,16 +258,18 @@ export function ControlCentreShell({
 
   const loadWorkspace = useCallback(async (withSpinner = false) => {
     if (withSpinner) setLoadingWorkspace(true);
+    setReleasesLoading(true);
     try {
       const me = await adminFetch<AdminPrincipal>("me");
       setPrincipal(me);
 
-      const [ov, cat, pub, revRes, audRes] = await Promise.all([
+      const [ov, cat, pub, revRes, audRes, relRes] = await Promise.all([
         adminFetch<AdminOverview>("overview"),
         adminFetch<CapabilitiesCatalog>("capabilities"),
         adminFetch<PublishedConfigRecord>("published"),
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30"),
         adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50"),
+        adminFetch<ReleaseCatalogueResponse>("releases").catch(() => null),
       ]);
 
       setOverview(ov);
@@ -272,6 +278,9 @@ export function ControlCentreShell({
       setDraftConfig(structuredClone(pub.config));
       setRevisions(revRes.revisions || []);
       setAuditEvents(audRes.events || []);
+      if (relRes && Array.isArray(relRes.releases)) {
+        setReleases(relRes.releases);
+      }
       setValidationErrors([]);
       setValidationResult(null);
       setPendingLeaveTarget(null);
@@ -289,6 +298,7 @@ export function ControlCentreShell({
         });
       }
     } finally {
+      setReleasesLoading(false);
       setCheckingAuth(false);
       setLoadingWorkspace(false);
     }
@@ -656,24 +666,40 @@ export function ControlCentreShell({
     }
   }
 
+  const effectiveLatestAndroidRelease = useMemo(() => {
+    const newest = releases[0];
+    if (!newest) {
+      return latestAndroidRelease;
+    }
+    return {
+      tagName: newest.tagName,
+      version: newest.version,
+      versionCode: newest.versionCode,
+      publishedDateFormatted: newest.publishedAt
+        ? newest.publishedAt.slice(0, 10)
+        : latestAndroidRelease.publishedDateFormatted,
+      releaseUrl: newest.htmlUrl || latestAndroidRelease.releaseUrl,
+    };
+  }, [releases, latestAndroidRelease]);
+
   const compatibilityNotes = useMemo(() => {
     const notes: string[] = [];
-    if (latestAndroidRelease.versionCode < REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE) {
+    if (effectiveLatestAndroidRelease.versionCode < REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE) {
       notes.push(
-        `Latest published APK is ${latestAndroidRelease.tagName} (vCode ${latestAndroidRelease.versionCode}). Remote Control Plane capabilities activate on Android vCode ${REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}+.`
+        `Latest published APK is ${effectiveLatestAndroidRelease.tagName} (vCode ${effectiveLatestAndroidRelease.versionCode}). Remote Control Plane capabilities activate on Android vCode ${REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}+.`
       );
     }
     if (
       draftConfig?.versionPolicy.enforcementEnabled &&
       draftConfig.versionPolicy.minimumSupportedVersionCode >
-        latestAndroidRelease.versionCode
+        effectiveLatestAndroidRelease.versionCode
     ) {
       notes.push(
-        `Minimum version enforcement (${draftConfig.versionPolicy.minimumSupportedVersionCode}) exceeds latest public APK (${latestAndroidRelease.versionCode}).`
+        `Minimum version enforcement (${draftConfig.versionPolicy.minimumSupportedVersionCode}) exceeds latest public APK (${effectiveLatestAndroidRelease.versionCode}).`
       );
     }
     return notes;
-  }, [draftConfig, latestAndroidRelease]);
+  }, [draftConfig, effectiveLatestAndroidRelease]);
 
   if (checkingAuth) {
     return (
@@ -915,8 +941,8 @@ export function ControlCentreShell({
                 <OverviewSection
                   overview={overview}
                   published={published}
-                  latestAndroidTag={latestAndroidRelease.tagName}
-                  latestAndroidVersionCode={latestAndroidRelease.versionCode}
+                  latestAndroidTag={effectiveLatestAndroidRelease.tagName}
+                  latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode}
                   dirty={dirty}
                   onOpenSection={requestSectionChange}
                   onOpenPublish={() => void handleOpenPublishModal()}
@@ -947,7 +973,7 @@ export function ControlCentreShell({
                 <FeatureManagementSection
                   config={draftConfig}
                   catalog={catalog}
-                  latestAndroidVersionCode={latestAndroidRelease.versionCode}
+                  latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode}
                   onChange={updateDraft}
                 />
               )}
@@ -965,7 +991,7 @@ export function ControlCentreShell({
                 <UiConfigurationSection
                   config={draftConfig}
                   catalog={catalog}
-                  latestAndroidVersionCode={latestAndroidRelease.versionCode}
+                  latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode}
                   fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
                 />
@@ -974,7 +1000,9 @@ export function ControlCentreShell({
               {activeSection === "version" && draftConfig && (
                 <VersionPolicySection
                   config={draftConfig}
-                  latestAndroidRelease={latestAndroidRelease}
+                  latestAndroidRelease={effectiveLatestAndroidRelease}
+                  releases={releases}
+                  releasesLoading={releasesLoading}
                   fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
                 />

@@ -1,8 +1,10 @@
 "use client";
 
 import React from "react";
-import type { ConfigPayload } from "@/lib/control-centre/types";
-import { REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE } from "@/lib/control-centre/compatibility";
+import type {
+  ConfigPayload,
+  ReleaseCatalogueEntry,
+} from "@/lib/control-centre/types";
 import {
   AlertBanner,
   FormField,
@@ -20,13 +22,30 @@ interface VersionPolicySectionProps {
     publishedDateFormatted: string;
     releaseUrl: string;
   };
+  releases: ReleaseCatalogueEntry[];
+  releasesLoading?: boolean;
   fieldErrors: Record<string, string>;
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
+}
+
+function formatReleaseOptionLabel(release: ReleaseCatalogueEntry): string {
+  const latestSuffix = release.isLatest ? " (Latest)" : "";
+  return `${release.tagName}${latestSuffix} — Build ${release.versionCode}`;
+}
+
+function findReleaseByCode(
+  releases: ReleaseCatalogueEntry[],
+  versionCode: number
+): ReleaseCatalogueEntry | undefined {
+  if (versionCode <= 0) return undefined;
+  return releases.find((r) => r.versionCode === versionCode);
 }
 
 export function VersionPolicySection({
   config,
   latestAndroidRelease,
+  releases,
+  releasesLoading = false,
   fieldErrors,
   onChange,
 }: VersionPolicySectionProps) {
@@ -35,155 +54,190 @@ export function VersionPolicySection({
   const recErr = fieldErrors["versionPolicy.recommendedVersionCode"];
   const msgErr = fieldErrors["versionPolicy.updateMessage"];
 
+  const matchedMinRelease = findReleaseByCode(
+    releases,
+    vp.minimumSupportedVersionCode
+  );
+  const matchedRecRelease = findReleaseByCode(
+    releases,
+    vp.recommendedVersionCode
+  );
+
+  const selectedMinValue =
+    vp.enforcementEnabled && vp.minimumSupportedVersionCode > 0
+      ? String(vp.minimumSupportedVersionCode)
+      : "0";
+
+  const selectedRecValue =
+    vp.recommendedVersionCode > 0 ? String(vp.recommendedVersionCode) : "0";
+
   const wouldBlockLatestPublished =
     vp.enforcementEnabled &&
-    vp.minimumSupportedVersionCode > latestAndroidRelease.versionCode;
+    vp.minimumSupportedVersionCode > latestAndroidRelease.versionCode &&
+    latestAndroidRelease.versionCode > 0;
+
+  const minExceedsRecommended =
+    vp.enforcementEnabled &&
+    vp.minimumSupportedVersionCode > 0 &&
+    vp.recommendedVersionCode > 0 &&
+    vp.minimumSupportedVersionCode > vp.recommendedVersionCode;
 
   return (
     <div className="space-y-6">
-      {/* Grounded Latest Published Release Card */}
+      {/* Latest Published App Summary */}
       <SectionCard
-        title="Published Android Release & Compatibility Baseline"
-        description="Version targeting uses Android versionCode (monotonic integer) and versionName (human-readable tag)."
+        title="Published Android Release"
+        description="Version rules match against verified release builds from the Laterbox distribution catalogue."
         actions={
-          <StatusBadge
-            tone={
-              latestAndroidRelease.versionCode >= REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE
-                ? "success"
-                : "warning"
-            }
-          >
-            {latestAndroidRelease.versionCode >= REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE
-              ? "Remote Config Supported"
-              : `Predates Remote Config (vCode ${REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}+)`}
+          <StatusBadge tone="success">
+            Latest: {latestAndroidRelease.tagName}
           </StatusBadge>
         }
       >
         <div className="grid gap-4 sm:grid-cols-3 text-xs">
           <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5">
-            <p className="font-mono-meta text-[11px] uppercase text-[var(--text-tertiary)]">
-              Latest Public APK
+            <p className="text-[11px] font-medium text-[var(--text-tertiary)]">
+              Latest Public Release
             </p>
-            <p className="mt-1 font-mono-meta text-base font-semibold text-[var(--text-primary)]">
-              {latestAndroidRelease.tagName} (vCode {latestAndroidRelease.versionCode})
+            <p className="mt-1 text-base font-semibold text-[var(--text-primary)]">
+              {latestAndroidRelease.tagName}
             </p>
             <p className="mt-0.5 text-[var(--text-secondary)]">
-              Published {latestAndroidRelease.publishedDateFormatted}
+              Build {latestAndroidRelease.versionCode} ·{" "}
+              {latestAndroidRelease.publishedDateFormatted}
             </p>
           </div>
 
           <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5">
-            <p className="font-mono-meta text-[11px] uppercase text-[var(--text-tertiary)]">
-              Remote Control Plane Support
+            <p className="text-[11px] font-medium text-[var(--text-tertiary)]">
+              Required Minimum
             </p>
-            <p className="mt-1 font-mono-meta text-base font-semibold text-[var(--text-primary)]">
-              vCode {REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}+
-            </p>
-            <p className="mt-0.5 text-[var(--text-secondary)]">
-              Implemented on Android main; older APKs ({latestAndroidRelease.tagName}) ignore remote policies.
-            </p>
-          </div>
-
-          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5">
-            <p className="font-mono-meta text-[11px] uppercase text-[var(--text-tertiary)]">
-              Active Policy Mode
-            </p>
-            <p className="mt-1 font-mono-meta text-base font-semibold text-[var(--text-primary)]">
-              {vp.enforcementEnabled ? "Blocking Enforced" : "Advisory Prompt"}
+            <p className="mt-1 text-base font-semibold text-[var(--text-primary)]">
+              {vp.enforcementEnabled && vp.minimumSupportedVersionCode > 0
+                ? matchedMinRelease?.tagName ||
+                  `Build ${vp.minimumSupportedVersionCode}`
+                : "Off (All allowed)"}
             </p>
             <p className="mt-0.5 text-[var(--text-secondary)]">
               {vp.enforcementEnabled
-                ? "Compatible clients below minimum version show Update Required."
-                : "Shows a dismissible update banner in Inbox."}
+                ? "Older compatible versions see a blocking update dialog."
+                : "Users on older builds are not blocked."}
+            </p>
+          </div>
+
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5">
+            <p className="text-[11px] font-medium text-[var(--text-tertiary)]">
+              Recommended Version
+            </p>
+            <p className="mt-1 text-base font-semibold text-[var(--text-primary)]">
+              {vp.recommendedVersionCode > 0
+                ? matchedRecRelease?.tagName ||
+                  vp.recommendedTag ||
+                  `Build ${vp.recommendedVersionCode}`
+                : "None"}
+            </p>
+            <p className="mt-0.5 text-[var(--text-secondary)]">
+              {vp.recommendedVersionCode > 0
+                ? "Older versions see a dismissible update card across the app."
+                : "No upgrade banner is shown."}
             </p>
           </div>
         </div>
       </SectionCard>
 
-      {/* Version Policy Controls */}
+      {/* Dropdown-Driven Release Policy Controls */}
       <SectionCard
-        title="Version & Release Policy"
-        description="Configure advisory upgrade nudges and optional hard minimum version requirements for compatible Android installs."
+        title="App Update & Version Rules"
+        description="Choose releases directly from the Laterbox release list—no manual build numbers or tags needed."
       >
         <div className="space-y-5">
-          <div className="grid gap-4 sm:grid-cols-3">
+          {releasesLoading && releases.length === 0 ? (
+            <p className="text-xs text-[var(--text-secondary)]">
+              Loading published Laterbox releases…
+            </p>
+          ) : null}
+
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField
-              label="Minimum Supported Version Code"
+              label="Minimum required app version"
               htmlFor="field-versionPolicy.minimumSupportedVersionCode"
-              helperText="Integer versionCode (e.g. 62). Set 0 for unrestricted."
+              helperText="Blocks compatible older versions until they update. Choose 'Off' to allow all versions."
               error={minErr}
             >
-              <input
+              <select
                 id="field-versionPolicy.minimumSupportedVersionCode"
-                type="number"
-                min={0}
-                value={vp.minimumSupportedVersionCode}
+                value={selectedMinValue}
                 onChange={(e) => {
-                  const val = Math.max(0, Number(e.target.value) || 0);
+                  const chosenCode = Number(e.target.value) || 0;
                   onChange((prev) => ({
                     ...prev,
                     versionPolicy: {
                       ...prev.versionPolicy,
-                      minimumSupportedVersionCode: val,
+                      minimumSupportedVersionCode: chosenCode,
+                      enforcementEnabled: chosenCode > 0,
                     },
                   }));
                 }}
-                className={`${inputClassName(Boolean(minErr))} font-mono-meta`}
-              />
+                className={inputClassName(Boolean(minErr))}
+              >
+                <option value="0">Off — all versions allowed</option>
+                {selectedMinValue !== "0" &&
+                !findReleaseByCode(releases, Number(selectedMinValue)) ? (
+                  <option value={selectedMinValue}>
+                    Custom Build {selectedMinValue}
+                  </option>
+                ) : null}
+                {releases.map((rel) => (
+                  <option key={rel.tagName} value={String(rel.versionCode)}>
+                    {formatReleaseOptionLabel(rel)}
+                  </option>
+                ))}
+              </select>
             </FormField>
 
             <FormField
-              label="Recommended Version Code"
+              label="Recommend updating to"
               htmlFor="field-versionPolicy.recommendedVersionCode"
-              helperText="Clients below this receive a dismissible update prompt."
+              helperText="Shows an unobtrusive, dismissible update card to anyone on an earlier version."
               error={recErr}
             >
-              <input
+              <select
                 id="field-versionPolicy.recommendedVersionCode"
-                type="number"
-                min={0}
-                value={vp.recommendedVersionCode}
+                value={selectedRecValue}
                 onChange={(e) => {
-                  const val = Math.max(0, Number(e.target.value) || 0);
+                  const chosenCode = Number(e.target.value) || 0;
+                  const rel = findReleaseByCode(releases, chosenCode);
                   onChange((prev) => ({
                     ...prev,
                     versionPolicy: {
                       ...prev.versionPolicy,
-                      recommendedVersionCode: val,
+                      recommendedVersionCode: chosenCode,
+                      recommendedTag: rel ? rel.tagName : "",
                     },
                   }));
                 }}
-                className={`${inputClassName(Boolean(recErr))} font-mono-meta`}
-              />
-            </FormField>
-
-            <FormField
-              label="Recommended Release Tag"
-              htmlFor="field-versionPolicy.recommendedTag"
-              helperText="Human-readable versionName tag (e.g. v1.0.62)."
-            >
-              <input
-                id="field-versionPolicy.recommendedTag"
-                type="text"
-                placeholder="v1.0.62"
-                maxLength={32}
-                value={vp.recommendedTag}
-                onChange={(e) => {
-                  const recommendedTag = e.target.value;
-                  onChange((prev) => ({
-                    ...prev,
-                    versionPolicy: { ...prev.versionPolicy, recommendedTag },
-                  }));
-                }}
-                className={`${inputClassName(false)} font-mono-meta`}
-              />
+                className={inputClassName(Boolean(recErr))}
+              >
+                <option value="0">None — do not show recommendation</option>
+                {selectedRecValue !== "0" &&
+                !findReleaseByCode(releases, Number(selectedRecValue)) ? (
+                  <option value={selectedRecValue}>
+                    {vp.recommendedTag || `Build ${selectedRecValue}`}
+                  </option>
+                ) : null}
+                {releases.map((rel) => (
+                  <option key={rel.tagName} value={String(rel.versionCode)}>
+                    {formatReleaseOptionLabel(rel)}
+                  </option>
+                ))}
+              </select>
             </FormField>
           </div>
 
           <FormField
-            label="Update Prompt Message"
+            label="Update prompt message (optional)"
             htmlFor="field-versionPolicy.updateMessage"
-            helperText="Plain-text guidance shown in the update banner or blocking update dialog."
+            helperText="Shown inside the floating update card or required-update dialog."
             error={msgErr}
           >
             <textarea
@@ -198,45 +252,47 @@ export function VersionPolicySection({
                   versionPolicy: { ...prev.versionPolicy, updateMessage },
                 }));
               }}
-              placeholder="Please update Laterbox to receive the latest streaming and stability fixes."
+              placeholder="A newer version of Laterbox is available with improvements and fixes."
               className={inputClassName(Boolean(msgErr))}
             />
           </FormField>
 
-          <label className="flex items-start gap-3 rounded-xl border border-[var(--status-warning)]/35 bg-[var(--status-warning-bg)] p-4 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={vp.enforcementEnabled}
-              onChange={(e) => {
-                const enforcementEnabled = e.target.checked;
-                onChange((prev) => ({
-                  ...prev,
-                  versionPolicy: { ...prev.versionPolicy, enforcementEnabled },
-                }));
-              }}
-              className="mt-0.5 h-4 w-4 accent-[var(--accent-primary)]"
+          {minExceedsRecommended && (
+            <AlertBanner
+              tone="warning"
+              title="Minimum version cannot exceed Recommended version"
+              message="Lower the minimum required version or choose a newer recommended release before publishing."
             />
-            <div className="text-xs space-y-1">
-              <p className="font-semibold text-[var(--status-warning)]">
-                Enforce Minimum Version (Blocking Update Required Dialog)
-              </p>
-              <p className="text-[var(--text-secondary)] leading-relaxed">
-                When enabled, compatible Android installs below{" "}
-                <span className="font-mono-meta font-semibold">
-                  vCode {vp.minimumSupportedVersionCode || "?"}
-                </span>{" "}
-                display a non-dismissible Update Required dialog until the user updates.
-              </p>
-            </div>
-          </label>
+          )}
 
           {wouldBlockLatestPublished && (
             <AlertBanner
               tone="warning"
-              title="Warning: Minimum Supported Version exceeds latest published APK"
-              message={`You are enabling blocking enforcement for vCode < ${vp.minimumSupportedVersionCode}, while the latest public APK is ${latestAndroidRelease.tagName} (vCode ${latestAndroidRelease.versionCode}). Ensure a newer APK is published before enforcing this threshold on users.`}
+              title="Warning: Minimum required build is newer than Latest public APK"
+              message={`The latest public APK is ${latestAndroidRelease.tagName} (Build ${latestAndroidRelease.versionCode}). Ensure a newer APK is published before requiring Build ${vp.minimumSupportedVersionCode}.`}
             />
           )}
+
+          <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 px-3.5 py-2.5 text-xs">
+            <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">
+              Technical details
+            </summary>
+            <div className="mt-2.5 grid gap-2 sm:grid-cols-3 text-[11px] font-mono-meta text-[var(--text-secondary)]">
+              <div>
+                <span className="text-[var(--text-tertiary)]">Min Build:</span>{" "}
+                {vp.minimumSupportedVersionCode} (
+                {vp.enforcementEnabled ? "enforced" : "off"})
+              </div>
+              <div>
+                <span className="text-[var(--text-tertiary)]">Rec Build:</span>{" "}
+                {vp.recommendedVersionCode}
+              </div>
+              <div>
+                <span className="text-[var(--text-tertiary)]">Rec Tag:</span>{" "}
+                {vp.recommendedTag || "—"}
+              </div>
+            </div>
+          </details>
         </div>
       </SectionCard>
     </div>

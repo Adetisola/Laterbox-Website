@@ -1,15 +1,14 @@
 import type { FeatureSpec, UiComponentConfig } from "@/lib/control-centre/types";
 
 export const LATEST_PUBLISHED_FALLBACK = {
-  tagName: "v1.0.62",
-  version: "1.0.62",
-  versionCode: 62,
+  tagName: "v1.0.65",
+  version: "1.0.65",
+  versionCode: 198,
 };
 
 /**
- * Verified from Adetisola/Laterbox-Android source:
- * - v1.0.61 (versionCode 61) has no RemoteConfigManager.
- * - RemoteConfigManager + AppCapabilityRegistry remote capabilities land in v1.0.62 (versionCode 62+).
+ * Verified from Adetisola/Laterbox-Android source & CI builds:
+ * - RemoteConfigManager + AppCapabilityRegistry remote capabilities land in v1.0.62 (local vCode 62 / CI build 193+).
  */
 export const REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE = 62;
 

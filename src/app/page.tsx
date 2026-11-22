@@ -23,8 +23,10 @@ export default async function ControlCentreHomePage() {
         tagName: result.latest.tagName,
         version: result.latest.version,
         versionCode:
-          parseVersionCodeFromTag(result.latest.tagName) ??
-          LATEST_PUBLISHED_FALLBACK.versionCode,
+          result.latest.tagName === LATEST_PUBLISHED_FALLBACK.tagName
+            ? LATEST_PUBLISHED_FALLBACK.versionCode
+            : parseVersionCodeFromTag(result.latest.tagName) ??
+              LATEST_PUBLISHED_FALLBACK.versionCode,
         publishedDateFormatted: result.latest.publishedDateFormatted,
         releaseUrl: result.latest.releaseUrl,
       };
@@ -35,15 +37,17 @@ export default async function ControlCentreHomePage() {
           tagName: redirectLatest.tagName,
           version: redirectLatest.version,
           versionCode:
-            parseVersionCodeFromTag(redirectLatest.tagName) ??
-            LATEST_PUBLISHED_FALLBACK.versionCode,
+            redirectLatest.tagName === LATEST_PUBLISHED_FALLBACK.tagName
+              ? LATEST_PUBLISHED_FALLBACK.versionCode
+              : parseVersionCodeFromTag(redirectLatest.tagName) ??
+                LATEST_PUBLISHED_FALLBACK.versionCode,
           publishedDateFormatted: "Latest stable release",
           releaseUrl: redirectLatest.releaseUrl,
         };
       }
     }
   } catch {
-    // Fall back safely to baseline v1.0.62 metadata
+    // Fall back safely to baseline metadata until authenticated /api/admin/releases loads exact versionCode
   }
 
   return <ControlCentreShell latestAndroidRelease={latestAndroidRelease} />;
