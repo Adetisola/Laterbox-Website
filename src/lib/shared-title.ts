@@ -528,12 +528,16 @@ async function fetchBackendDetailMetadata(
 
   try {
     const headers: Record<string, string> = { Accept: "application/json" };
-    const apiKey = (process.env.LATERBOX_MOVIEBOX_API_KEY || "").trim();
-    if (apiKey) {
-      headers["X-Laterbox-Api-Key"] = apiKey;
+    const shareKey = (
+      process.env.LATERBOX_SHARE_METADATA_KEY ||
+      process.env.LATERBOX_MOVIEBOX_API_KEY ||
+      ""
+    ).trim();
+    if (shareKey) {
+      headers["X-Laterbox-Share-Key"] = shareKey;
     }
     const res = await fetch(
-      `${apiBase}/detail/${encodeURIComponent(params.id)}`,
+      `${apiBase}/share/v1/title/${encodeURIComponent(params.id)}`,
       {
         headers,
         next: { revalidate: 1800 },

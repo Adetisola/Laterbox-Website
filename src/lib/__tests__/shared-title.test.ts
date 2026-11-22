@@ -235,6 +235,52 @@ test("buildNotFoundTitleMetadata and offline backend fallback remain safe", asyn
   }
 });
 
+test("resolveSharedTitleMetadata fetches /share/v1/title with X-Laterbox-Share-Key and maps metadata", async () => {
+  const prevUrl = process.env.LATERBOX_MOVIEBOX_API_URL;
+  const prevKey = process.env.LATERBOX_SHARE_METADATA_KEY;
+  const origFetch = globalThis.fetch;
+  let capturedUrl = "";
+  let capturedHeader = "";
+
+  process.env.LATERBOX_MOVIEBOX_API_URL = "https://laterbox-moviebox-api.vercel.app/";
+  process.env.LATERBOX_SHARE_METADATA_KEY = "test-share-key";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    capturedUrl = String(input);
+    const hdrs = (init?.headers ?? {}) as Record<string, string>;
+    capturedHeader = hdrs["X-Laterbox-Share-Key"] ?? "";
+    return new Response(
+      JSON.stringify({
+        subject_id: "7788",
+        subject_type: 1,
+        title: "Interstellar",
+        description: "A team travels through a wormhole in search of a new home.",
+        cover: "https://pbcdnw.aoneroom.com/posters/interstellar.jpg",
+        release_date: "2014-11-07",
+        imdb_rating: "8.7",
+        genre: "Sci-Fi, Drama",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const resolved = await resolveSharedTitleMetadata(
+      { kind: "movie", provider: "moviebox", id: "7788" },
+      SITE_ORIGIN
+    );
+    assert.equal(capturedUrl, "https://laterbox-moviebox-api.vercel.app/share/v1/title/7788");
+    assert.equal(capturedHeader, "test-share-key");
+    assert.equal(resolved.isFallbackTitle, false);
+    assert.equal(resolved.title, "Interstellar");
+    assert.equal(resolved.year, "2014");
+    assert.equal(resolved.posterUrl, "https://pbcdnw.aoneroom.com/posters/interstellar.jpg");
+  } finally {
+    globalThis.fetch = origFetch;
+    process.env.LATERBOX_MOVIEBOX_API_URL = prevUrl;
+    process.env.LATERBOX_SHARE_METADATA_KEY = prevKey;
+  }
+});
+
 test("isPublicHttpsImageUrl blocks non-https, localhost, metadata, and private IP SSRF targets", () => {
   assert.equal(isPublicHttpsImageUrl("https://cdn.example.com/poster.jpg"), true);
   assert.equal(isPublicHttpsImageUrl("http://cdn.example.com/poster.jpg"), false);
