@@ -178,7 +178,11 @@ export type AnalyticsRange = "24h" | "7d" | "30d";
 
 export interface AnalyticsKpis {
   liveActiveSessions: number;
+  liveActiveInstalls?: number;
   activeInstalls: number;
+  dau?: number;
+  wau?: number;
+  mau?: number;
   totalSessions: number;
   totalEvents: number;
   totalScreenViews: number;
@@ -210,6 +214,7 @@ export interface AnalyticsOverview {
   range: AnalyticsRange;
   generatedAt: string;
   liveWindowMinutes: number;
+  retentionDays?: number;
   kpis: AnalyticsKpis;
   trend: AnalyticsTrendPoint[];
   topScreens: AnalyticsRankedItem[];

@@ -106,13 +106,17 @@ export function AnalyticsSection({
             <AnalyticsKpiCard
               label="Live Active Sessions"
               value={formatCount(kpis?.liveActiveSessions ?? 0)}
-              hint={`Distinct non-replay sessions active within ${data?.liveWindowMinutes ?? 5} min`}
+              hint={`${formatCount(kpis?.liveActiveInstalls ?? 0)} unique installs active in ${data?.liveWindowMinutes ?? 5}m (replays excluded)`}
               badge={<StatusBadge tone="success">LIVE</StatusBadge>}
             />
             <AnalyticsKpiCard
               label="Active Installs"
               value={formatCount(kpis?.activeInstalls ?? 0)}
-              hint="Anonymous random installation IDs in selected window"
+              hint={
+                kpis?.dau !== undefined && kpis?.wau !== undefined && kpis?.mau !== undefined
+                  ? `DAU ${formatCount(kpis.dau)} • WAU ${formatCount(kpis.wau)} • MAU ${formatCount(kpis.mau)}`
+                  : "Unique anonymous installation IDs in selected window"
+              }
               badge={<StatusBadge tone="accent">{range.toUpperCase()}</StatusBadge>}
             />
             <AnalyticsKpiCard
@@ -170,7 +174,7 @@ export function AnalyticsSection({
 
       <SectionCard
         title="App Version Distribution"
-        description="Distinct installs segmented by reported Android versionName and versionCode."
+        description="Distinct active installs segmented by reported Android versionName and versionCode."
       >
         {versions.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)]">
@@ -202,8 +206,8 @@ export function AnalyticsSection({
         <p className="mt-5 border-t border-[var(--border-subtle)] pt-4 text-[11px] leading-relaxed text-[var(--text-tertiary)]">
           Privacy guarantee: Telemetry contains only random installation UUIDs, session UUIDs, allowlisted
           screen/feature identifiers, app version metadata, and timestamps. Zero PII, URLs, prompts, media
-          titles, or user-generated content is collected. Raw event retention is automatically bounded to 45
-          days.
+          titles, or user-generated content is collected. Deduplication keys, install records, and aggregated
+          daily rollups carry a {data?.retentionDays ?? 45}-day retention window.
         </p>
       </SectionCard>
     </div>
