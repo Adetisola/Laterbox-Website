@@ -1,16 +1,32 @@
 "use client";
 
 import React, { useState } from "react";
-import type { DraftValidationResult } from "@/lib/control-centre/types";
+import type {
+  CapabilitiesCatalog,
+  ConfigPayload,
+  DraftValidationResult,
+} from "@/lib/control-centre/types";
 import {
   describeValidationIssue,
   normalizeThrownError,
 } from "@/lib/control-centre/error-normalization";
-import { AlertBanner, StatusBadge, inputClassName } from "@/components/control-centre/ui/AdminPrimitives";
+import {
+  buildAutoChangeSummaryText,
+  formatPublishChangeHeadline,
+  summarizePendingConfigChanges,
+} from "@/lib/control-centre/publish-summary";
+import {
+  AlertBanner,
+  StatusBadge,
+  inputClassName,
+} from "@/components/control-centre/ui/AdminPrimitives";
 
 interface PublishDiffModalProps {
   open: boolean;
   baseRevision: number;
+  publishedConfig: ConfigPayload | null;
+  draftConfig: ConfigPayload | null;
+  catalog: CapabilitiesCatalog | null;
   validation: DraftValidationResult | null;
   compatibilityNotes: string[];
   publishing: boolean;
@@ -21,6 +37,9 @@ interface PublishDiffModalProps {
 export function PublishDiffModal({
   open,
   baseRevision,
+  publishedConfig,
+  draftConfig,
+  catalog,
   validation,
   compatibilityNotes,
   publishing,
@@ -40,22 +59,25 @@ export function PublishDiffModal({
   const isValid = Boolean(validation?.valid);
   const canPublish = isValid && !publishing;
   const describedIssues = (validation?.errors || []).map(describeValidationIssue);
-  const fallbackSummary =
-    (validation?.diff && validation.diff.length > 0
-      ? validation.diff.slice(0, 2).join("; ").slice(0, 240)
-      : `Publish revision #${baseRevision + 1}`);
+  const friendlyChanges = summarizePendingConfigChanges(
+    publishedConfig,
+    draftConfig,
+    validation?.diff || [],
+    catalog
+  );
+  const autoSummary = buildAutoChangeSummaryText(friendlyChanges, baseRevision + 1);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!canPublish || submittingRef.current) return;
     submittingRef.current = true;
     setErrorState(null);
-    const effectiveSummary = summary.trim() || fallbackSummary;
+    const effectiveSummary = summary.trim() || autoSummary;
     try {
       await onConfirmPublish(effectiveSummary);
       setSummary("");
     } catch (err) {
-      const normalized = normalizeThrownError(err, "Failed to publish configuration.");
+      const normalized = normalizeThrownError(err, "Failed to publish changes.");
       setErrorState({ baseRevision, message: normalized.message });
     } finally {
       submittingRef.current = false;
@@ -73,17 +95,16 @@ export function PublishDiffModal({
         <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
           <div className="min-w-0">
             <p className="text-[11px] font-mono-meta uppercase tracking-wider text-[var(--accent-primary)]">
-              Publish Review
+              Publish Changes
             </p>
             <h2
               id="publish-modal-title"
               className="font-editorial text-xl sm:text-2xl font-medium text-[var(--text-primary)] mt-1"
             >
-              Publish Revision #{baseRevision + 1}
+              {formatPublishChangeHeadline(friendlyChanges.length)}
             </h2>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Current live revision: <span className="font-mono-meta font-semibold">#{baseRevision}</span> → Proposed:{" "}
-              <span className="font-mono-meta font-semibold">#{baseRevision + 1}</span>
+              Review what will change for Laterbox users before going live.
             </p>
           </div>
           <button
@@ -96,51 +117,68 @@ export function PublishDiffModal({
           </button>
         </div>
 
-        {/* Validation & Diff Panel */}
-        <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/60 p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-mono-meta text-[var(--text-secondary)]">
-              Validation & Diff Summary
-            </span>
-            {isValid ? (
-              <StatusBadge tone="success">VALIDATION PASSED</StatusBadge>
-            ) : (
-              <StatusBadge tone="danger">VALIDATION FAILED</StatusBadge>
-            )}
-          </div>
-
+        {/* Friendly Change Summary */}
+        <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 space-y-3">
           {!isValid && describedIssues.length > 0 ? (
-            <ul className="space-y-2 text-xs">
-              {describedIssues.map((issue, idx) => (
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold text-[var(--status-danger)]">
+                Please fix the items below before publishing:
+              </p>
+              <ul className="space-y-2 text-xs">
+                {describedIssues.map((issue, idx) => (
+                  <li
+                    key={`${issue.field}-${idx}`}
+                    className="rounded-lg border border-[var(--status-danger)]/30 bg-[var(--status-danger-bg)] p-3 text-[var(--text-primary)]"
+                  >
+                    <p className="font-semibold text-[var(--status-danger)]">
+                      {issue.sectionLabel} — {issue.fieldLabel}
+                    </p>
+                    <p className="mt-0.5">{issue.message}</p>
+                    <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                      How to fix: {issue.fixHint}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : friendlyChanges.length > 0 ? (
+            <ul className="space-y-2.5">
+              {friendlyChanges.map((item, idx) => (
                 <li
-                  key={`${issue.field}-${idx}`}
-                  className="rounded-lg border border-[var(--status-danger)]/30 bg-[var(--status-danger-bg)] p-3 text-[var(--text-primary)]"
+                  key={idx}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3"
                 >
-                  <p className="font-semibold text-[var(--status-danger)]">
-                    {issue.sectionLabel} — {issue.fieldLabel}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--text-primary)]">
+                      {item.title}
+                    </span>
+                    <StatusBadge tone={item.tone}>{item.category}</StatusBadge>
+                  </div>
+                  <p className="mt-1 text-xs text-[var(--text-secondary)] leading-relaxed">
+                    {item.effect}
                   </p>
-                  <p className="mt-0.5">{issue.message}</p>
-                  <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                    Fix: {issue.fixHint}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          ) : validation?.diff && validation.diff.length > 0 ? (
-            <ul className="space-y-1.5 text-xs font-mono-meta text-[var(--text-primary)]">
-              {validation.diff.map((line, i) => (
-                <li
-                  key={i}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] px-3 py-2 break-words"
-                >
-                  {line}
                 </li>
               ))}
             </ul>
           ) : (
             <p className="text-xs text-[var(--text-secondary)]">
-              No effective differences from currently published revision #{baseRevision}.
+              No functional differences were detected from the live settings.
             </p>
+          )}
+
+          {isValid && validation?.diff && validation.diff.length > 0 && (
+            <details className="pt-1 text-xs text-[var(--text-tertiary)]">
+              <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+                Technical details (Revision #{baseRevision} → #{baseRevision + 1})
+              </summary>
+              <ul className="mt-2 space-y-1 font-mono-meta text-[11px] text-[var(--text-secondary)]">
+                {validation.diff.map((line, idx) => (
+                  <li key={idx} className="break-words">
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
         </div>
 
@@ -148,7 +186,7 @@ export function PublishDiffModal({
         {compatibilityNotes.length > 0 && (
           <div className="mt-4 rounded-xl border border-[var(--status-warning)]/35 bg-[var(--status-warning-bg)] p-3.5 text-xs text-[var(--text-primary)] space-y-1">
             <p className="font-semibold text-[var(--status-warning)]">
-              Android Compatibility Notice
+              Heads up about Android app compatibility
             </p>
             <ul className="list-disc list-inside space-y-1 text-[var(--text-secondary)]">
               {compatibilityNotes.map((note, idx) => (
@@ -162,7 +200,7 @@ export function PublishDiffModal({
           <div className="mt-4">
             <AlertBanner
               tone="danger"
-              title="Publish failed (draft preserved)"
+              title="Couldn't publish changes (your edits are safe)"
               message={localError}
             />
           </div>
@@ -174,7 +212,7 @@ export function PublishDiffModal({
               htmlFor="publish-summary"
               className="block text-xs font-medium text-[var(--text-secondary)]"
             >
-              Change Summary{" "}
+              Optional note for your history{" "}
               <span className="font-normal text-[var(--text-tertiary)]">(optional)</span>
             </label>
             <input
@@ -184,30 +222,32 @@ export function PublishDiffModal({
               disabled={!isValid || publishing}
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
-              placeholder={`Auto: ${fallbackSummary}`}
+              placeholder={`Default note: ${autoSummary}`}
               className={inputClassName(false)}
             />
-            <p className="text-[11px] text-[var(--text-tertiary)]">
-              Leave blank to auto-summarize from the diff, or enter a custom note for immutable revision history.
-            </p>
           </div>
 
-          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={publishing}
-              className="w-full sm:w-auto rounded-lg border border-[var(--border-strong)] px-4 py-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={!canPublish}
-              className="w-full sm:w-auto rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)] px-5 py-2 text-sm font-medium disabled:opacity-50 cursor-pointer"
-            >
-              {publishing ? "Publishing…" : `Publish Revision #${baseRevision + 1}`}
-            </button>
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-[var(--border-subtle)]">
+            <span className="text-xs font-medium text-[var(--text-primary)]">
+              Publish these changes?
+            </span>
+            <div className="flex flex-col-reverse sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={publishing}
+                className="w-full sm:w-auto rounded-lg border border-[var(--border-strong)] px-4 py-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!canPublish}
+                className="w-full sm:w-auto rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)] px-5 py-2 text-sm font-medium disabled:opacity-50 cursor-pointer"
+              >
+                {publishing ? "Publishing…" : "Publish Changes"}
+              </button>
+            </div>
           </div>
         </form>
       </div>

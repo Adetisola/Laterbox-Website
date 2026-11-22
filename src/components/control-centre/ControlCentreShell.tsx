@@ -67,72 +67,72 @@ const NAV_GROUPS: Array<{
   items: Array<{ id: AdminSectionId; label: string; description: string }>;
 }> = [
   {
-    group: "Monitoring",
+    group: "Monitor",
     items: [
       {
         id: "overview",
         label: "Overview",
-        description: "Live revision health, pending draft status, and recent administrative activity.",
+        description: "See what is currently live, pending changes, and recent updates.",
       },
       {
         id: "analytics",
         label: "Live Analytics",
-        description: "Anonymous active sessions, usage trends, feature adoption, and version rollout.",
+        description: "Anonymous active sessions, usage trends, feature adoption, and app versions.",
       },
     ],
   },
   {
-    group: "Configuration",
+    group: "App Controls",
     items: [
       {
-        id: "application",
-        label: "Application Settings",
-        description: "Client polling intervals, offline cache lifetime, and draft JSON preview.",
-      },
-      {
         id: "features",
-        label: "Feature Management",
-        description: "Enable or disable allowlisted Android capabilities with local-first fallbacks.",
+        label: "Features & Services",
+        description: "Turn online services on or pause them when needed.",
       },
       {
         id: "maintenance",
-        label: "Maintenance & Notices",
-        description: "Manage global maintenance modes and independently targeted announcements.",
+        label: "Notices & Maintenance",
+        description: "Pause online services for maintenance or post notices inside the app.",
       },
       {
         id: "ui",
-        label: "UI Configuration",
-        description: "Configure ordering, visibility, titles, and limits for native Compose components.",
+        label: "Home Layout & UI",
+        description: "Configure ordering, visibility, titles, and limits for home screen cards.",
       },
-    ],
-  },
-  {
-    group: "Release Policy",
-    items: [
       {
         id: "version",
-        label: "Version & Compatibility",
-        description: "Manage minimum supported and recommended Android versionCode policies.",
+        label: "App Version Rules",
+        description: "Set minimum supported or recommended Android app versions.",
       },
     ],
   },
   {
-    group: "Governance",
+    group: "History & Security",
     items: [
       {
         id: "history",
-        label: "Configuration History",
-        description: "Inspect immutable published snapshots and perform atomic rollbacks.",
+        label: "Change History",
+        description: "Review past published versions and restore a previous version if needed.",
       },
       {
         id: "audit",
-        label: "Audit Log",
-        description: "Append-only security trail of draft saves, publishes, and rollbacks.",
+        label: "Activity Log",
+        description: "Security log of saved edits, publishes, and restores.",
       },
       {
         id: "settings",
-        label: "Administrator Settings",
-        description: "Verified admin identity, session controls, and capability allowlists.",
+        label: "Account & Security",
+        description: "Verified administrator account and session controls.",
+      },
+    ],
+  },
+  {
+    group: "Advanced",
+    items: [
+      {
+        id: "application",
+        label: "Advanced & Developer",
+        description: "Background refresh timing, cache limits, and read-only technical inspection.",
       },
     ],
   },
@@ -367,10 +367,10 @@ export function ControlCentreShell({
     }, 80);
   }
 
-  async function handleSaveDraft(): Promise<boolean> {
+  async function handleSaveDraft(silent = false): Promise<boolean> {
     if (!draftConfig) return false;
     setSavingDraft(true);
-    setBannerMessage(null);
+    if (!silent) setBannerMessage(null);
     try {
       const saved = await adminFetch<DraftConfigRecord>("draft", {
         method: "PUT",
@@ -381,19 +381,21 @@ export function ControlCentreShell({
       setValidationErrors([]);
       const ov = await adminFetch<AdminOverview>("overview");
       setOverview(ov);
-      setBannerMessage({
-        kind: "success",
-        text: "Draft saved cleanly to Control Plane storage.",
-      });
+      if (!silent) {
+        setBannerMessage({
+          kind: "success",
+          text: "Changes saved.",
+        });
+      }
       return true;
     } catch (err) {
-      const normalized = normalizeThrownError(err, "Failed saving draft.");
+      const normalized = normalizeThrownError(err, "Failed saving your changes.");
       if (normalized.validationErrors.length > 0) {
         setValidationErrors(normalized.validationErrors);
       }
       setBannerMessage({
         kind: "danger",
-        title: "Save Draft failed",
+        title: "Couldn't save changes",
         text: normalized.message,
       });
       return false;
@@ -402,10 +404,10 @@ export function ControlCentreShell({
     }
   }
 
-  async function handleValidateDraft(): Promise<DraftValidationResult | null> {
+  async function handleValidateDraft(silentSuccess = false): Promise<DraftValidationResult | null> {
     if (!draftConfig) return null;
     setValidating(true);
-    setBannerMessage(null);
+    if (!silentSuccess) setBannerMessage(null);
     try {
       const result = await adminFetch<DraftValidationResult>("draft/validate", {
         method: "POST",
@@ -416,29 +418,20 @@ export function ControlCentreShell({
         setValidationErrors(result.errors);
         setBannerMessage({
           kind: "danger",
-          title: "Validation failed",
-          text: `Review the ${result.errors.length} highlighted configuration ${
-            result.errors.length === 1 ? "issue" : "issues"
+          title: "Some settings need your attention before publishing",
+          text: `Please review the ${result.errors.length} highlighted ${
+            result.errors.length === 1 ? "item" : "items"
           } below.`,
         });
       } else {
         setValidationErrors([]);
-        setBannerMessage({
-          kind: "info",
-          text:
-            result.diff.length > 0
-              ? `Validation passed with ${result.diff.length} pending ${
-                  result.diff.length === 1 ? "change" : "changes"
-                }. Ready to review and publish.`
-              : "Validation passed. Draft matches currently published configuration.",
-        });
       }
       return result;
     } catch (err) {
-      const normalized = normalizeThrownError(err, "Validation request failed.");
+      const normalized = normalizeThrownError(err, "Could not check changes before publishing.");
       setBannerMessage({
         kind: "danger",
-        title: "Validation error",
+        title: "Check failed",
         text: normalized.message,
       });
       return null;
@@ -450,17 +443,17 @@ export function ControlCentreShell({
   async function handleOpenPublishModal() {
     if (!draftConfig) return;
     if (dirty) {
-      const savedOk = await handleSaveDraft();
+      const savedOk = await handleSaveDraft(true);
       if (!savedOk) return;
     }
     const [val, latestPub, latestOv] = await Promise.all([
-      handleValidateDraft(),
+      handleValidateDraft(true),
       adminFetch<PublishedConfigRecord>("published").catch(() => null),
       adminFetch<AdminOverview>("overview").catch(() => null),
     ]);
     if (latestPub) setPublished(latestPub);
     if (latestOv) setOverview(latestOv);
-    if (val) {
+    if (val && val.valid) {
       setPublishModalOpen(true);
     }
   }
@@ -768,15 +761,12 @@ export function ControlCentreShell({
                   <StatusBadge tone="neutral">Live #{published?.revision ?? 0}</StatusBadge>
                   {validationErrors.length > 0 ? (
                     <StatusBadge tone="danger">
-                      {validationErrors.length} Validation{" "}
-                      {validationErrors.length === 1 ? "Error" : "Errors"}
+                      {validationErrors.length} {validationErrors.length === 1 ? "Issue" : "Issues"} to fix
                     </StatusBadge>
-                  ) : dirty ? (
-                    <StatusBadge tone="warning">Unsaved Edits</StatusBadge>
-                  ) : overview?.hasUnpublishedChanges ? (
-                    <StatusBadge tone="accent">Draft Saved (Unpublished)</StatusBadge>
+                  ) : dirty || overview?.hasUnpublishedChanges ? (
+                    <StatusBadge tone="warning">Unpublished changes</StatusBadge>
                   ) : (
-                    <StatusBadge tone="success">Synced</StatusBadge>
+                    <StatusBadge tone="success">All changes live</StatusBadge>
                   )}
                 </div>
                 <p className="mt-0.5 text-xs text-[var(--text-secondary)] truncate">
@@ -785,40 +775,28 @@ export function ControlCentreShell({
               </div>
             </div>
 
-            {/* Contextual Publishing Actions */}
+            {/* Single Primary Publishing Action */}
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {(isConfigSection || dirty || overview?.hasUnpublishedChanges) && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void handleSaveDraft()}
-                    disabled={!dirty || savingDraft || loadingWorkspace}
-                    className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-secondary)] disabled:opacity-45 cursor-pointer"
-                  >
-                    {savingDraft ? "Saving…" : "Save Draft"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleValidateDraft()}
-                    disabled={!draftConfig || validating || loadingWorkspace}
-                    className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-secondary)] disabled:opacity-45 cursor-pointer"
-                  >
-                    {validating ? "Validating…" : "Validate"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleOpenPublishModal()}
-                    disabled={
-                      !draftConfig ||
-                      publishing ||
-                      loadingWorkspace ||
-                      validationErrors.length > 0
-                    }
-                    className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-on)] disabled:opacity-45 cursor-pointer"
-                  >
-                    Review & Publish
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => void handleOpenPublishModal()}
+                  disabled={
+                    !draftConfig ||
+                    savingDraft ||
+                    validating ||
+                    publishing ||
+                    loadingWorkspace ||
+                    validationErrors.length > 0
+                  }
+                  className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-2 text-xs font-medium text-[var(--accent-on)] disabled:opacity-45 cursor-pointer"
+                >
+                  {savingDraft || validating
+                    ? "Checking changes…"
+                    : publishing
+                    ? "Publishing…"
+                    : "Publish Changes"}
+                </button>
               )}
             </div>
           </div>
@@ -954,6 +932,9 @@ export function ControlCentreShell({
       <PublishDiffModal
         open={publishModalOpen}
         baseRevision={published?.revision ?? 0}
+        publishedConfig={published?.config ?? null}
+        draftConfig={draftConfig}
+        catalog={catalog}
         validation={validationResult}
         compatibilityNotes={compatibilityNotes}
         publishing={publishing}

@@ -92,12 +92,17 @@ export function ApplicationConfigSection({
       </SectionCard>
 
       <SectionCard
-        title="Normalized Draft Payload Preview"
-        description="Read-only inspection of the current working draft JSON sent to the validation and publish pipeline."
+        title="Developer Inspection (Advanced)"
+        description="Read-only technical snapshot for troubleshooting. Ordinary app management does not require inspecting JSON."
       >
-        <pre className="max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] p-4 text-[11px] font-mono-meta text-[var(--text-primary)]">
-          {JSON.stringify(config, null, 2)}
-        </pre>
+        <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-3 text-xs">
+          <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+            View read-only technical configuration snapshot
+          </summary>
+          <pre className="mt-3 max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-[11px] font-mono-meta text-[var(--text-primary)]">
+            {JSON.stringify(config, null, 2)}
+          </pre>
+        </details>
       </SectionCard>
     </div>
   );

@@ -23,8 +23,8 @@ export function FeatureManagementSection({
 }: FeatureManagementSectionProps) {
   return (
     <SectionCard
-      title="Feature Management"
-      description="Toggle allowlisted Android capabilities remotely. Local Inbox, Reader, Collections, and offline Downloads always remain accessible."
+      title="Features & Online Services"
+      description="Turn online services on or pause them when needed. Local Inbox, Reader, Collections, and saved Downloads always keep working."
     >
       <div className="divide-y divide-[var(--border-subtle)]">
         {catalog.features.map((spec) => {
@@ -42,16 +42,18 @@ export function FeatureManagementSection({
                   <span className="text-sm font-semibold text-[var(--text-primary)]">
                     {presentation.displayName}
                   </span>
+                  <StatusBadge tone={enabled ? "success" : "warning"}>
+                    {enabled ? "Active" : "Paused"}
+                  </StatusBadge>
                   <StatusBadge
                     tone={
                       compat.tier === "supported_installed"
-                        ? "success"
+                        ? "neutral"
                         : "warning"
                     }
                   >
                     {compat.badgeLabel}
                   </StatusBadge>
-                  <StatusBadge tone="neutral">{presentation.category}</StatusBadge>
                 </div>
 
                 <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
@@ -59,38 +61,30 @@ export function FeatureManagementSection({
                 </p>
 
                 <p className="text-[11px] text-[var(--text-tertiary)] leading-relaxed">
-                  <span className="font-medium text-[var(--text-secondary)]">Fallback when disabled:</span>{" "}
+                  <span className="font-medium text-[var(--text-secondary)]">If paused:</span>{" "}
                   {spec.fallback_behaviour}
-                </p>
-
-                <p className="text-[11px] text-[var(--text-tertiary)] leading-relaxed">
-                  <span className="font-medium text-[var(--text-secondary)]">Compatibility:</span>{" "}
-                  {compat.explanation}{" "}
-                  <span className="font-mono-meta text-[10px] opacity-80">
-                    ({spec.key})
-                  </span>
                 </p>
               </div>
 
-              <div className="flex items-center justify-between md:justify-end gap-3 shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 px-3.5 py-2">
-                <span className="text-xs font-mono-meta text-[var(--text-secondary)]">
-                  {enabled ? "ENABLED" : "DISABLED"}
-                </span>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    aria-label={`Toggle ${presentation.displayName}`}
-                    checked={enabled}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      onChange((prev) => ({
-                        ...prev,
-                        features: { ...prev.features, [spec.key]: checked },
-                      }));
-                    }}
-                    className="h-4 w-4 accent-[var(--accent-primary)] cursor-pointer"
-                  />
-                </label>
+              <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
+                <button
+                  type="button"
+                  aria-pressed={enabled}
+                  onClick={() => {
+                    const nextEnabled = !enabled;
+                    onChange((prev) => ({
+                      ...prev,
+                      features: { ...prev.features, [spec.key]: nextEnabled },
+                    }));
+                  }}
+                  className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                    enabled
+                      ? "border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:bg-[var(--surface-secondary)]"
+                      : "bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)]"
+                  }`}
+                >
+                  {enabled ? "Pause" : "Resume"}
+                </button>
               </div>
             </div>
           );

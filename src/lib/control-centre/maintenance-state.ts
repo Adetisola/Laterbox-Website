@@ -80,31 +80,31 @@ export const MAINTENANCE_MODE_DESCRIPTIONS: Record<
   }
 > = {
   none: {
-    label: "No Maintenance (Normal Operation)",
-    shortLabel: "No Maintenance",
-    summary: "All remote streaming providers, AI Assistant, and online services operate normally.",
+    label: "Everything running",
+    shortLabel: "Everything running",
+    summary: "All streaming providers, AI Assistant, and online services operate normally.",
     impact: [
-      "No maintenance banner is shown in Laterbox Android.",
-      "Movies & TV streaming and Gemini AI Assistant run as configured by feature flags.",
+      "No maintenance notice is shown in Laterbox Android.",
+      "Movies & TV streaming and Gemini AI Assistant run according to your active feature controls.",
     ],
   },
   partial: {
-    label: "Partial Maintenance",
-    shortLabel: "Partial",
-    summary: "Pauses MovieBox streaming and AI Assistant while keeping local library features normal.",
+    label: "Pause selected online services",
+    shortLabel: "Pause selected online services",
+    summary: "Pauses online streaming and AI Assistant while keeping local library features normal.",
     impact: [
       "Shows a warning notice banner in Inbox and Movies & TV.",
-      "Pauses MovieBox streaming lookups and AI Assistant.",
-      "Local Inbox, Reader, Collections, and offline Downloads remain fully usable.",
+      "Pauses online streaming lookups and AI Assistant.",
+      "Local Inbox, Reader, Collections, and offline Downloads remain completely usable.",
     ],
   },
   full: {
-    label: "Full Maintenance",
-    shortLabel: "Full",
-    summary: "Displays a prominent critical maintenance notice across online flows.",
+    label: "Full maintenance mode",
+    shortLabel: "Full maintenance mode",
+    summary: "Displays a prominent maintenance notice across the app and pauses remote streaming and AI.",
     impact: [
-      "Shows a critical maintenance banner in Inbox and Movies & TV.",
-      "Pauses MovieBox streaming lookups and AI Assistant.",
+      "Shows an urgent maintenance banner in Inbox and Movies & TV.",
+      "Pauses all remote catalogue, streaming, and AI Assistant network access.",
       "Offline local Inbox, Reader, Collections, and already-downloaded media remain usable when offline access is preserved.",
     ],
   },

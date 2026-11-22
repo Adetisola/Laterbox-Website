@@ -157,3 +157,76 @@ test("compatibility model distinguishes v1.0.61 from v1.0.62+ and flags partial 
   const heroCompat = assessUiComponentCompatibility(heroComp, 62);
   assert.equal(heroCompat.tier, "partial_client_support");
 });
+
+test("summarizePendingConfigChanges translates feature, maintenance, announcement, and version edits to plain English", async () => {
+  const {
+    buildAutoChangeSummaryText,
+    formatPublishChangeHeadline,
+    summarizePendingConfigChanges,
+  } = await import("../control-centre/publish-summary.ts");
+  const { MAINTENANCE_MODE_DESCRIPTIONS } = await import("../control-centre/maintenance-state.ts");
+
+  assert.equal(MAINTENANCE_MODE_DESCRIPTIONS.none.label, "Everything running");
+  assert.equal(MAINTENANCE_MODE_DESCRIPTIONS.partial.label, "Pause selected online services");
+  assert.equal(MAINTENANCE_MODE_DESCRIPTIONS.full.label, "Full maintenance mode");
+
+  const published: import("../control-centre/types.ts").ConfigPayload = {
+    schemaVersion: 1,
+    general: { minRefreshIntervalSeconds: 900, staleCacheMaxAgeSeconds: 86400 },
+    features: { ai_assistant_enabled: true, movies_catalogue_enabled: true },
+    maintenance: {
+      enabled: false,
+      mode: "none",
+      title: "",
+      message: "",
+      allowLocalOfflineAccess: true,
+    },
+    announcements: [],
+    ui: { components: [] },
+    versionPolicy: {
+      minimumSupportedVersionCode: 62,
+      recommendedVersionCode: 64,
+      enforcementEnabled: false,
+      recommendedTag: "v1.0.64",
+      updateMessage: "",
+    },
+    expiresAt: null,
+  };
+
+  const draft: import("../control-centre/types.ts").ConfigPayload = {
+    ...published,
+    features: { ai_assistant_enabled: false, movies_catalogue_enabled: true },
+    maintenance: {
+      enabled: true,
+      mode: "partial",
+      title: "Scheduled Streaming Maintenance",
+      message: "Local downloads remain available.",
+      allowLocalOfflineAccess: true,
+    },
+    announcements: [
+      {
+        id: "ann_1",
+        title: "Weekend Maintenance",
+        message: "Streaming will resume at 8 PM.",
+        severity: "info",
+        surface: "inbox",
+        dismissible: true,
+        actionLabel: "",
+        actionDestination: "",
+        minVersionCode: 0,
+        maxVersionCode: 0,
+        enabled: true,
+      },
+    ],
+  };
+
+  const changes = summarizePendingConfigChanges(published, draft);
+  assert.equal(changes.length, 3);
+  assert.equal(formatPublishChangeHeadline(changes.length), "You're about to publish 3 changes to Laterbox.");
+  assert.ok(changes.some((c) => c.category === "Features" && !c.title.includes("ai_assistant_enabled")));
+  assert.ok(changes.some((c) => c.category === "Maintenance" && c.title.includes("Pause selected online services")));
+  assert.ok(changes.some((c) => c.category === "Announcements" && c.title.includes("Weekend Maintenance") && !c.title.includes("ann_1")));
+
+  const summary = buildAutoChangeSummaryText(changes, 7);
+  assert.ok(summary.length > 0 && summary.length <= 240);
+});

@@ -206,8 +206,10 @@ export function AnalyticsSection({
         <p className="mt-5 border-t border-[var(--border-subtle)] pt-4 text-[11px] leading-relaxed text-[var(--text-tertiary)]">
           Privacy guarantee: Telemetry contains only random installation UUIDs, session UUIDs, allowlisted
           screen/feature identifiers, app version metadata, and timestamps. Zero PII, URLs, prompts, media
-          titles, or user-generated content is collected. Deduplication keys, install records, and aggregated
-          daily rollups carry a {data?.retentionDays ?? 45}-day retention window.
+          titles, or user-generated content is collected. Deduplication keys, install records, and live
+          session heartbeats are tagged with {data?.retentionDays ?? 45}-day{" "}
+          <span className="font-mono-meta">expireAt</span> timestamps for Firestore TTL policies configured in
+          your Firebase project.
         </p>
       </SectionCard>
     </div>

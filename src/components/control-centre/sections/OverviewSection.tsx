@@ -158,7 +158,7 @@ export function OverviewSection({
             onClick={onOpenPublish}
             className="shrink-0 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-2 text-xs font-medium text-[var(--accent-on)] cursor-pointer"
           >
-            Review & Publish
+            Publish Changes
           </button>
         </div>
       )}

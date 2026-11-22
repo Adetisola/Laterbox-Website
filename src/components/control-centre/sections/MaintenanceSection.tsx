@@ -287,12 +287,12 @@ export function MaintenanceSection({
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 p-4 space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono-meta text-xs font-semibold text-[var(--text-primary)]">
-                        {ann.id}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                        {ann.title.trim() || `Announcement ${idx + 1}`}
                       </span>
                       <StatusBadge tone={ann.enabled ? "success" : "neutral"}>
-                        {ann.enabled ? "Active" : "Disabled"}
+                        {ann.enabled ? "Shown in app" : "Paused"}
                       </StatusBadge>
                     </div>
                     <div className="flex items-center gap-3">
@@ -310,7 +310,7 @@ export function MaintenanceSection({
                           }}
                           className="h-4 w-4 accent-[var(--accent-primary)]"
                         />
-                        Enabled
+                        Enable notice
                       </label>
                       <button
                         type="button"
@@ -351,7 +351,7 @@ export function MaintenanceSection({
                     </FormField>
 
                     <div className="grid grid-cols-2 gap-2">
-                      <FormField label="Severity">
+                      <FormField label="Importance">
                         <select
                           value={ann.severity}
                           onChange={(e) => {
@@ -364,13 +364,13 @@ export function MaintenanceSection({
                           }}
                           className={inputClassName(false)}
                         >
-                          <option value="info">info</option>
-                          <option value="warning">warning</option>
-                          <option value="critical">critical</option>
+                          <option value="info">General info</option>
+                          <option value="warning">Important notice</option>
+                          <option value="critical">Urgent alert</option>
                         </select>
                       </FormField>
 
-                      <FormField label="Target Surface">
+                      <FormField label="Where to show">
                         <select
                           value={ann.surface}
                           onChange={(e) => {
@@ -412,66 +412,71 @@ export function MaintenanceSection({
                     />
                   </FormField>
 
-                  <div className="grid gap-3 sm:grid-cols-3 text-xs">
-                    <FormField label="Action Button Label">
-                      <input
-                        type="text"
-                        placeholder="Optional (e.g. Open)"
-                        value={ann.actionLabel}
-                        onChange={(e) => {
-                          const actionLabel = e.target.value;
-                          onChange((prev) => {
-                            const list = [...prev.announcements];
-                            list[idx] = { ...list[idx], actionLabel };
-                            return { ...prev, announcements: list };
-                          });
-                        }}
-                        className={inputClassName(false)}
-                      />
-                    </FormField>
-
-                    <FormField
-                      label="Action Destination"
-                      htmlFor={`field-announcements[${idx}].actionDestination`}
-                      error={destErr}
-                    >
-                      <input
-                        id={`field-announcements[${idx}].actionDestination`}
-                        type="text"
-                        list="allowed-destinations"
-                        placeholder="Screen or https:// URL"
-                        value={ann.actionDestination}
-                        onChange={(e) => {
-                          const actionDestination = e.target.value;
-                          onChange((prev) => {
-                            const list = [...prev.announcements];
-                            list[idx] = { ...list[idx], actionDestination };
-                            return { ...prev, announcements: list };
-                          });
-                        }}
-                        className={inputClassName(Boolean(destErr))}
-                      />
-                    </FormField>
-
-                    <div className="flex items-end pb-2">
-                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]/70 p-3 text-xs">
+                    <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                      Advanced options (button link, dismiss control, version targeting)
+                    </summary>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                      <FormField label="Action Button Label">
                         <input
-                          type="checkbox"
-                          checked={ann.dismissible}
+                          type="text"
+                          placeholder="Optional (e.g. Open)"
+                          value={ann.actionLabel}
                           onChange={(e) => {
-                            const dismissible = e.target.checked;
+                            const actionLabel = e.target.value;
                             onChange((prev) => {
                               const list = [...prev.announcements];
-                              list[idx] = { ...list[idx], dismissible };
+                              list[idx] = { ...list[idx], actionLabel };
                               return { ...prev, announcements: list };
                             });
                           }}
-                          className="h-4 w-4 accent-[var(--accent-primary)]"
+                          className={inputClassName(false)}
                         />
-                        Dismissible by user
-                      </label>
+                      </FormField>
+
+                      <FormField
+                        label="Action Destination"
+                        htmlFor={`field-announcements[${idx}].actionDestination`}
+                        error={destErr}
+                      >
+                        <input
+                          id={`field-announcements[${idx}].actionDestination`}
+                          type="text"
+                          list="allowed-destinations"
+                          placeholder="Screen or https:// URL"
+                          value={ann.actionDestination}
+                          onChange={(e) => {
+                            const actionDestination = e.target.value;
+                            onChange((prev) => {
+                              const list = [...prev.announcements];
+                              list[idx] = { ...list[idx], actionDestination };
+                              return { ...prev, announcements: list };
+                            });
+                          }}
+                          className={inputClassName(Boolean(destErr))}
+                        />
+                      </FormField>
+
+                      <div className="flex items-end pb-2">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={ann.dismissible}
+                            onChange={(e) => {
+                              const dismissible = e.target.checked;
+                              onChange((prev) => {
+                                const list = [...prev.announcements];
+                                list[idx] = { ...list[idx], dismissible };
+                                return { ...prev, announcements: list };
+                              });
+                            }}
+                            className="h-4 w-4 accent-[var(--accent-primary)]"
+                          />
+                          Allow users to dismiss
+                        </label>
+                      </div>
                     </div>
-                  </div>
+                  </details>
                   {verErr && (
                     <p role="alert" className="text-xs font-medium text-[var(--status-danger)]">
                       {verErr}
