@@ -401,7 +401,7 @@ export async function fetchStableReleases(): Promise<ReleaseListResult> {
   try {
     const resp = await fetch(url, {
       headers: buildGitHubHeaders(),
-      next: { revalidate: 300 },
+      next: { revalidate: 60 },
     });
 
     if (resp.status === 429 || (resp.status === 403 && resp.headers.get("x-ratelimit-remaining") === "0")) {
@@ -473,6 +473,35 @@ export async function fetchStableReleases(): Promise<ReleaseListResult> {
       kind: "network",
       message: "Could not connect to retrieve the latest release details. Please check your connection and try again.",
     };
+  }
+}
+
+export async function fetchLatestReleaseTagFallback(): Promise<{
+  tagName: string;
+  version: string;
+  releaseUrl: string;
+} | null> {
+  const repo = getDistributionRepo();
+  try {
+    const resp = await fetch(`https://github.com/${repo}/releases/latest`, {
+      method: "HEAD",
+      redirect: "manual",
+      cache: "no-store",
+      headers: { "User-Agent": "Laterbox-Website/1.0" },
+    });
+    const location = resp.headers.get("location") || "";
+    const match = /\/releases\/tag\/([^/?#]+)/i.exec(location);
+    if (!match) return null;
+    const tagName = decodeURIComponent(match[1]).trim();
+    const version = cleanVersion(tagName);
+    if (!tagName || !version) return null;
+    return {
+      tagName,
+      version,
+      releaseUrl: `https://github.com/${repo}/releases/tag/${encodeURIComponent(tagName)}`,
+    };
+  } catch {
+    return null;
   }
 }
 

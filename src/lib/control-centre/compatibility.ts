@@ -1,9 +1,9 @@
 import type { FeatureSpec, UiComponentConfig } from "@/lib/control-centre/types";
 
 export const LATEST_PUBLISHED_FALLBACK = {
-  tagName: "v1.0.61",
-  version: "1.0.61",
-  versionCode: 61,
+  tagName: "v1.0.62",
+  version: "1.0.62",
+  versionCode: 62,
 };
 
 /**
@@ -130,7 +130,7 @@ export function assessUiComponentCompatibility(
     return {
       tier: "requires_newer_client",
       badgeLabel: `Requires vCode ${effectiveMin}+`,
-      explanation: `Inactive on v1.0.61 (vCode ${latestPublishedVersionCode}). Applies automatically to Android vCode ${effectiveMin}+.`,
+      explanation: `Inactive on latest published APK (vCode ${latestPublishedVersionCode}). Applies automatically to Android vCode ${effectiveMin}+.`,
     };
   }
 

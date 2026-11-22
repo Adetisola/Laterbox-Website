@@ -33,15 +33,20 @@ export function PublishDiffModal({
   if (!open) return null;
 
   const isValid = Boolean(validation?.valid);
-  const canPublish = isValid && !publishing && summary.trim().length > 0;
+  const canPublish = isValid && !publishing;
   const describedIssues = (validation?.errors || []).map(describeValidationIssue);
+  const fallbackSummary =
+    (validation?.diff && validation.diff.length > 0
+      ? validation.diff.slice(0, 2).join("; ").slice(0, 240)
+      : `Publish revision #${baseRevision + 1}`);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLocalError(null);
     if (!canPublish) return;
+    const effectiveSummary = summary.trim() || fallbackSummary;
     try {
-      await onConfirmPublish(summary.trim());
+      await onConfirmPublish(effectiveSummary);
       setSummary("");
     } catch (err) {
       const normalized = normalizeThrownError(err, "Failed to publish configuration.");
@@ -161,21 +166,21 @@ export function PublishDiffModal({
               htmlFor="publish-summary"
               className="block text-xs font-medium text-[var(--text-secondary)]"
             >
-              Change Summary <span className="text-[var(--status-danger)]">*</span>
+              Change Summary{" "}
+              <span className="font-normal text-[var(--text-tertiary)]">(optional)</span>
             </label>
             <input
               id="publish-summary"
               type="text"
               maxLength={240}
-              required
               disabled={!isValid || publishing}
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
-              placeholder="e.g. Enable partial MovieBox maintenance banner"
+              placeholder={`Auto: ${fallbackSummary}`}
               className={inputClassName(false)}
             />
             <p className="text-[11px] text-[var(--text-tertiary)]">
-              Recorded in immutable revision history and the administrative audit log.
+              Leave blank to auto-summarize from the diff, or enter a custom note for immutable revision history.
             </p>
           </div>
 

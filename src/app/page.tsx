@@ -3,7 +3,7 @@ import {
   LATEST_PUBLISHED_FALLBACK,
   parseVersionCodeFromTag,
 } from "@/lib/control-centre/compatibility";
-import { fetchStableReleases } from "@/lib/releases";
+import { fetchLatestReleaseTagFallback, fetchStableReleases } from "@/lib/releases";
 
 export const dynamic = "force-dynamic";
 
@@ -28,9 +28,22 @@ export default async function ControlCentreHomePage() {
         publishedDateFormatted: result.latest.publishedDateFormatted,
         releaseUrl: result.latest.releaseUrl,
       };
+    } else {
+      const redirectLatest = await fetchLatestReleaseTagFallback();
+      if (redirectLatest) {
+        latestAndroidRelease = {
+          tagName: redirectLatest.tagName,
+          version: redirectLatest.version,
+          versionCode:
+            parseVersionCodeFromTag(redirectLatest.tagName) ??
+            LATEST_PUBLISHED_FALLBACK.versionCode,
+          publishedDateFormatted: "Latest stable release",
+          releaseUrl: redirectLatest.releaseUrl,
+        };
+      }
     }
   } catch {
-    // Fall back safely to baseline v1.0.61 metadata
+    // Fall back safely to baseline v1.0.62 metadata
   }
 
   return <ControlCentreShell latestAndroidRelease={latestAndroidRelease} />;
