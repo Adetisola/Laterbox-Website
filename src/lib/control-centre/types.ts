@@ -1,11 +1,41 @@
 export type MaintenanceMode = "none" | "partial" | "full";
 export type AnnouncementSeverity = "info" | "warning" | "critical";
-export type UiSurface = "inbox" | "movies";
+export type UiSurface =
+  | "inbox"
+  | "collections"
+  | "movies"
+  | "downloads"
+  | "archive"
+  | "assistant";
 export type UiComponentType =
   | "announcement_banner"
   | "hero_carousel"
   | "content_rail"
   | "featured_callout_card";
+
+export interface HeroSlideItem {
+  id: string;
+  imageUrl: string;
+  heading: string;
+  subtitle: string;
+  actionLabel: string;
+  actionDestination: string;
+  enabled: boolean;
+  order: number;
+}
+
+export interface HeroAssetUploadResult {
+  assetId: string;
+  url: string;
+  contentType: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  sha256: string;
+  filename: string;
+  uploadedAt: string;
+  uploadedByEmail?: string;
+}
 
 export interface GeneralPolicy {
   minRefreshIntervalSeconds: number;
@@ -26,6 +56,7 @@ export interface MaintenanceConfig {
   title: string;
   message: string;
   allowLocalOfflineAccess: boolean;
+  showBannerInNormalMode?: boolean;
 }
 
 export interface AnnouncementItem {
@@ -34,6 +65,7 @@ export interface AnnouncementItem {
   message: string;
   severity: AnnouncementSeverity;
   surface: UiSurface;
+  surfaces?: UiSurface[];
   dismissible: boolean;
   actionLabel: string;
   actionDestination: string;
@@ -59,6 +91,7 @@ export interface UiComponentConfig {
   autoAdvanceMs: number;
   actionLabel: string;
   actionDestination: string;
+  slides?: HeroSlideItem[];
 }
 
 export interface UiConfiguration {
@@ -133,6 +166,7 @@ export interface CapabilitiesCatalog {
   schemaVersion: number;
   features: FeatureSpec[];
   uiComponentTypes: UiComponentType[];
+  surfaces?: UiSurface[];
   railIds: string[];
   destinations: string[];
 }

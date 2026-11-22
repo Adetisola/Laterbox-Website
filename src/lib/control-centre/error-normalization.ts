@@ -183,16 +183,13 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
 
   if (field.startsWith("maintenance")) {
     let fieldLabel = "Maintenance Controls";
-    let fixHint = "Review maintenance mode, title, and message.";
+    let fixHint = "Review status mode and notice message.";
     if (field === "maintenance.mode") {
-      fieldLabel = "Maintenance Mode";
-      fixHint = "Select Partial or Full Maintenance to activate, or choose No Maintenance to disable.";
-    } else if (field === "maintenance.title") {
-      fieldLabel = "Maintenance Banner Title";
-      fixHint = "Enter a short, clear title for the maintenance banner (1–120 characters).";
+      fieldLabel = "Service Status Mode";
+      fixHint = "Select Partial or Full Maintenance to activate, or choose Normal Operation to disable.";
     } else if (field === "maintenance.message") {
-      fieldLabel = "Maintenance Banner Message";
-      fixHint = "Remove any HTML/script tags and keep the message under 600 characters.";
+      fieldLabel = "Status Strip Message";
+      fixHint = "Enter plain text under 600 characters with no HTML/script tags.";
     }
     return {
       field,
@@ -206,23 +203,23 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
 
   if (field.startsWith("announcements")) {
     const match = field.match(/^announcements\[(\d+)\]\.?(.+)?$/);
-    const indexLabel = match ? `Announcement #${Number(match[1]) + 1}` : "Announcements";
+    const indexLabel = match ? `Notice #${Number(match[1]) + 1}` : "Notices";
     const subField = match?.[2] || "";
     const subLabelMap: Record<string, string> = {
       id: "ID",
-      title: "Title",
+      title: "Optional Title",
       message: "Message",
-      actionDestination: "Action Destination",
+      actionDestination: "Button Destination",
       minVersionCode: "Minimum Version Code",
       maxVersionCode: "Maximum Version Code",
     };
     const fieldLabel = subLabelMap[subField] ? `${indexLabel} → ${subLabelMap[subField]}` : indexLabel;
     const fixHint =
       subField === "actionDestination"
-        ? "Use an allowlisted screen (movies, downloads, collections, inbox, archive, settings) or a valid https:// URL."
+        ? "Use an allowlisted app screen (movies, downloads, collections, inbox, archive, assistant, settings) or a valid https:// URL."
         : subField === "minVersionCode"
         ? "Ensure Minimum Version Code does not exceed Maximum Version Code."
-        : "Provide a valid plain-text title, message, and unique ID.";
+        : "Provide a valid plain-text message and at least one screen.";
     return {
       field,
       section: "maintenance",
@@ -258,32 +255,51 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
   }
 
   if (field.startsWith("ui")) {
+    const slideMatch = field.match(/^ui\.components\[(\d+)\]\.slides\[(\d+)\]\.?(.+)?$/);
+    if (slideMatch) {
+      const slideLabel = `Hero Slide #${Number(slideMatch[2]) + 1}`;
+      const slideSub = slideMatch[3] || "";
+      const slideMap: Record<string, string> = {
+        imageUrl: "Graphic",
+        heading: "Heading",
+        subtitle: "Subtitle",
+        actionDestination: "Button Destination",
+      };
+      return {
+        field,
+        section: "ui",
+        sectionLabel: "Home Layout",
+        fieldLabel: slideMap[slideSub] ? `${slideLabel} → ${slideMap[slideSub]}` : slideLabel,
+        message: msg,
+        fixHint: "Add an uploaded graphic or heading and use an allowlisted screen or https:// URL.",
+      };
+    }
+
     const match = field.match(/^ui\.components\[(\d+)\]\.?(.+)?$/);
-    const compLabel = match ? `UI Component #${Number(match[1]) + 1}` : "UI Configuration";
+    const compLabel = match ? `Home Block #${Number(match[1]) + 1}` : "Home Layout";
     const subField = match?.[2] || "";
     const subLabelMap: Record<string, string> = {
       id: "ID",
-      railId: "Rail ID",
-      title: "Title",
+      title: "Heading",
       subtitle: "Subtitle",
-      actionDestination: "Action Destination",
+      actionDestination: "Button Destination",
       minVersionCode: "Minimum Version Code",
       maxVersionCode: "Maximum Version Code",
       order: "Display Order",
       maxItems: "Max Items",
-      autoAdvanceMs: "Auto-Advance Interval",
+      autoAdvanceMs: "Slide Timing",
     };
     const fieldLabel = subLabelMap[subField] ? `${compLabel} → ${subLabelMap[subField]}` : compLabel;
     const fixHint =
       subField === "actionDestination"
         ? "Choose an allowlisted screen name or a valid https:// URL."
         : subField === "title"
-        ? "Provide a non-empty plain-text title for this component."
-        : "Check component ID uniqueness, valid rail selection, and version bounds.";
+        ? "Provide a non-empty plain-text heading."
+        : "Check Home Layout settings and keep at most one Featured Card active.";
     return {
       field,
       section: "ui",
-      sectionLabel: "UI Configuration",
+      sectionLabel: "Home Layout",
       fieldLabel,
       message: msg,
       fixHint,

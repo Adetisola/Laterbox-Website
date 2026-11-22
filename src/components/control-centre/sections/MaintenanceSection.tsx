@@ -5,10 +5,13 @@ import type {
   AnnouncementItem,
   ConfigPayload,
   MaintenanceMode,
+  UiSurface,
 } from "@/lib/control-centre/types";
 import {
+  APP_SURFACE_OPTIONS,
   MAINTENANCE_MODE_DESCRIPTIONS,
   applyMaintenanceModeSelection,
+  formatSurfaceList,
   validateMaintenanceInline,
 } from "@/lib/control-centre/maintenance-state";
 import {
@@ -27,6 +30,11 @@ interface MaintenanceSectionProps {
 
 const MODE_OPTIONS: MaintenanceMode[] = ["none", "partial", "full"];
 
+function getNoticeSurfaces(ann: AnnouncementItem): UiSurface[] {
+  if (ann.surfaces && ann.surfaces.length > 0) return ann.surfaces;
+  return [ann.surface || "inbox"];
+}
+
 export function MaintenanceSection({
   config,
   destinations,
@@ -35,7 +43,6 @@ export function MaintenanceSection({
 }: MaintenanceSectionProps) {
   const { maintenance, announcements } = config;
 
-  // Combine inline maintenance checks with server validation errors
   const inlineErrors = validateMaintenanceInline(maintenance);
   const inlineMap: Record<string, string> = {};
   for (const err of inlineErrors) {
@@ -43,8 +50,8 @@ export function MaintenanceSection({
   }
 
   const modeError = fieldErrors["maintenance.mode"] || inlineMap["maintenance.mode"] || null;
-  const titleError = fieldErrors["maintenance.title"] || inlineMap["maintenance.title"] || null;
-  const messageError = fieldErrors["maintenance.message"] || null;
+  const messageError =
+    fieldErrors["maintenance.message"] || inlineMap["maintenance.message"] || null;
 
   function selectMode(mode: MaintenanceMode) {
     onChange((prev) => ({
@@ -61,10 +68,11 @@ export function MaintenanceSection({
     }
     const item: AnnouncementItem = {
       id: `notice-${idx}`,
-      title: "Service Notice",
-      message: "Local-first reading and saved downloads remain available offline.",
+      title: "",
+      message: "New feature tip or service update for Laterbox users.",
       severity: "info",
       surface: "inbox",
+      surfaces: ["inbox"],
       dismissible: true,
       actionLabel: "",
       actionDestination: "",
@@ -76,242 +84,302 @@ export function MaintenanceSection({
   }
 
   const activeModeInfo = MAINTENANCE_MODE_DESCRIPTIONS[maintenance.mode];
+  const stripVisible =
+    maintenance.enabled || Boolean(maintenance.showBannerInNormalMode);
+
+  const stripTheme =
+    maintenance.mode === "full"
+      ? {
+          bg: "bg-[#B71C1C]",
+          badgeLabel: "Urgent maintenance",
+          defaultText: "Laterbox online services are temporarily down for scheduled maintenance.",
+        }
+      : maintenance.mode === "partial"
+      ? {
+          bg: "bg-[#E65100]",
+          badgeLabel: "Partial maintenance",
+          defaultText: "Online streaming and Assistant are paused; saved items work offline.",
+        }
+      : {
+          bg: "bg-[#1B5E20]",
+          badgeLabel: "Announcement banner",
+          defaultText: "All Laterbox services are running smoothly.",
+        };
 
   return (
     <div className="space-y-6">
-      {/* Global Maintenance Controls */}
+      {/* Global Service Status & Top Strip Banner */}
       <SectionCard
-        title="Global Maintenance Controls"
-        description="Control global service maintenance banners and pause remote streaming/AI without disrupting local Inbox, Reader, Collections, or offline Downloads."
+        title="App Status & Top Strip Banner"
+        description="Pause online services during maintenance or display a persistent top status strip across every screen in Laterbox Android."
         actions={
           maintenance.enabled ? (
             <StatusBadge tone={maintenance.mode === "full" ? "danger" : "warning"}>
-              {maintenance.mode === "full" ? "FULL MAINTENANCE" : "PARTIAL MAINTENANCE"}
+              {maintenance.mode === "full" ? "Full Maintenance" : "Partial Maintenance"}
             </StatusBadge>
+          ) : maintenance.showBannerInNormalMode ? (
+            <StatusBadge tone="success">Green Banner Active</StatusBadge>
           ) : (
-            <StatusBadge tone="success">NORMAL OPERATION</StatusBadge>
+            <StatusBadge tone="success">Normal Operation</StatusBadge>
           )
         }
       >
         <div className="space-y-5">
-          {/* Unified 3-option mode selector */}
+          {/* 3-mode selector */}
           <div id="field-maintenance.mode" className="space-y-2">
             <p className="text-xs font-medium text-[var(--text-secondary)]">
-              Maintenance State & Mode
+              Service Status Mode
             </p>
             <div className="grid gap-3 md:grid-cols-3">
-              {MODE_OPTIONS.map((mode) => {
-                const info = MAINTENANCE_MODE_DESCRIPTIONS[mode];
-                const selected = maintenance.mode === mode;
+              {MODE_OPTIONS.map((modeOption) => {
+                const desc = MAINTENANCE_MODE_DESCRIPTIONS[modeOption];
+                const selected = maintenance.mode === modeOption;
+                const swatch =
+                  modeOption === "none"
+                    ? "bg-[#1B5E20]"
+                    : modeOption === "partial"
+                    ? "bg-[#E65100]"
+                    : "bg-[#B71C1C]";
+                const activeBorder =
+                  modeOption === "none"
+                    ? "border-emerald-600 bg-emerald-50/60 dark:border-emerald-500/70 dark:bg-emerald-950/25"
+                    : modeOption === "partial"
+                    ? "border-amber-600 bg-amber-50/70 dark:border-amber-500/70 dark:bg-amber-950/25"
+                    : "border-rose-600 bg-rose-50/70 dark:border-rose-500/70 dark:bg-rose-950/25";
+
                 return (
                   <button
-                    key={mode}
+                    key={modeOption}
                     type="button"
-                    onClick={() => selectMode(mode)}
                     aria-pressed={selected}
-                    className={`rounded-xl border p-4 text-left transition-colors cursor-pointer ${
+                    onClick={() => selectMode(modeOption)}
+                    className={`text-left rounded-xl border p-3.5 transition-all cursor-pointer ${
                       selected
-                        ? "border-[var(--accent-primary)] bg-[var(--accent-container)]/65"
-                        : "border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 hover:border-[var(--border-strong)]"
+                        ? activeBorder
+                        : "border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 hover:border-[var(--border-strong)]"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-[var(--text-primary)]">
-                        {info.shortLabel}
+                      <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                        <span className={`h-2.5 w-2.5 rounded-full ${swatch}`} />
+                        {desc.label}
                       </span>
-                      <StatusBadge
-                        tone={
-                          mode === "none"
-                            ? "success"
-                            : mode === "partial"
-                            ? "warning"
-                            : "danger"
-                        }
+                      <span
+                        className={`h-4 w-4 rounded-full border flex items-center justify-center ${
+                          selected
+                            ? "border-[var(--accent)] bg-[var(--accent)]"
+                            : "border-[var(--border-strong)]"
+                        }`}
                       >
-                        {mode === "none" ? "Inactive" : "Active"}
-                      </StatusBadge>
+                        {selected ? (
+                          <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                        ) : null}
+                      </span>
                     </div>
-                    <p className="mt-1.5 text-xs text-[var(--text-secondary)] leading-relaxed">
-                      {info.summary}
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      {desc.summary}
                     </p>
                   </button>
                 );
               })}
             </div>
-            {modeError && (
-              <p role="alert" className="text-xs font-medium text-[var(--status-danger)]">
+            {modeError ? (
+              <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
                 {modeError}
               </p>
-            )}
+            ) : null}
           </div>
 
-          {/* Contextual explanation of selected mode */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-4 space-y-1.5">
-            <p className="text-xs font-semibold text-[var(--text-primary)]">
-              What {activeModeInfo.shortLabel} affects:
-            </p>
-            <ul className="space-y-1 text-xs text-[var(--text-secondary)]">
-              {activeModeInfo.impact.map((line, i) => (
-                <li key={i}>• {line}</li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Banner Title & Message */}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <FormField
-              label="Maintenance Banner Title"
-              htmlFor="field-maintenance.title"
-              required={maintenance.enabled}
-              helperText="Shown at the top of the banner when maintenance is active."
-              error={titleError}
-            >
+          {/* Normal Mode Banner Toggle */}
+          {!maintenance.enabled ? (
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-3.5 cursor-pointer">
+              <div>
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  Display announcement banner
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                  Show a calm dark-green scrolling strip at the top of the app while services remain fully online.
+                </p>
+              </div>
               <input
-                id="field-maintenance.title"
-                type="text"
-                maxLength={120}
-                value={maintenance.title}
-                onChange={(e) => {
-                  const title = e.target.value;
+                type="checkbox"
+                checked={Boolean(maintenance.showBannerInNormalMode)}
+                onChange={(e) =>
                   onChange((prev) => ({
                     ...prev,
-                    maintenance: { ...prev.maintenance, title },
-                  }));
-                }}
-                placeholder="Scheduled Streaming Maintenance"
-                className={inputClassName(Boolean(titleError))}
+                    maintenance: {
+                      ...prev.maintenance,
+                      showBannerInNormalMode: e.target.checked,
+                    },
+                  }))
+                }
+                className="mt-0.5 h-4 w-4 accent-[#1B5E20] rounded"
               />
-            </FormField>
+            </label>
+          ) : null}
 
+          {/* Notice message & Live Top Strip Preview */}
+          <div className="space-y-3">
             <FormField
-              label="Maintenance Banner Message"
+              label="Top strip message"
               htmlFor="field-maintenance.message"
-              helperText="Plain text explanation shown inside the maintenance notice."
+              required={stripVisible}
               error={messageError}
+              helperText="Scrolls gently across a compact single-line strip at the very top of every screen in Laterbox."
             >
-              <input
+              <textarea
                 id="field-maintenance.message"
-                type="text"
-                maxLength={600}
+                rows={2}
+                placeholder="e.g. Streaming providers are temporarily undergoing maintenance. Saved links and downloads still work offline."
                 value={maintenance.message}
-                onChange={(e) => {
-                  const message = e.target.value;
+                onChange={(e) =>
                   onChange((prev) => ({
                     ...prev,
-                    maintenance: { ...prev.maintenance, message },
-                  }));
-                }}
-                placeholder="Online streaming will return shortly. Local Downloads remain available."
+                    maintenance: { ...prev.maintenance, message: e.target.value },
+                  }))
+                }
                 className={inputClassName(Boolean(messageError))}
               />
             </FormField>
+
+            {/* Live Top Strip Preview */}
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-tertiary)]">
+                App Top Strip Preview
+              </p>
+              {stripVisible ? (
+                <div
+                  className={`${stripTheme.bg} text-white rounded-lg px-3 py-2 flex items-center gap-2.5 shadow-xs overflow-hidden`}
+                >
+                  <span className="shrink-0 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-[11px] font-bold">
+                    !
+                  </span>
+                  <p className="text-xs font-medium truncate">
+                    {maintenance.message.trim() || stripTheme.defaultText}
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-dashed border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-tertiary)]">
+                  Top strip is hidden while running normally.
+                </div>
+              )}
+            </div>
           </div>
 
-          <label className="inline-flex items-center gap-2.5 text-xs text-[var(--text-secondary)] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={maintenance.allowLocalOfflineAccess}
-              onChange={(e) => {
-                const allow = e.target.checked;
-                onChange((prev) => ({
-                  ...prev,
-                  maintenance: { ...prev.maintenance, allowLocalOfflineAccess: allow },
-                }));
-              }}
-              className="h-4 w-4 accent-[var(--accent-primary)]"
-            />
-            Preserve local Inbox, Reader, Collections, and offline Downloads access
-          </label>
+          {/* Local offline setting (only when maintenance is active) */}
+          {maintenance.enabled ? (
+            <label className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 p-3 text-xs text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={maintenance.allowLocalOfflineAccess}
+                onChange={(e) =>
+                  onChange((prev) => ({
+                    ...prev,
+                    maintenance: {
+                      ...prev.maintenance,
+                      allowLocalOfflineAccess: e.target.checked,
+                    },
+                  }))
+                }
+                className="mt-0.5 rounded border-[var(--border-strong)]"
+              />
+              <span>
+                <span className="font-semibold text-[var(--text-primary)]">
+                  Keep local library, Reader, and offline downloads usable
+                </span>{" "}
+                while remote streaming and AI Assistant are paused.
+              </span>
+            </label>
+          ) : null}
 
-          {/* Live Android Notice Preview */}
-          <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
-            <p className="text-[11px] font-mono-meta uppercase tracking-wider text-[var(--text-tertiary)]">
-              Android Banner Preview ({maintenance.enabled ? "Visible in App" : "Hidden in App"})
-            </p>
-            {maintenance.enabled ? (
-              <div
-                className={`rounded-xl border p-4 ${
-                  maintenance.mode === "full"
-                    ? "border-[var(--status-danger)]/40 bg-[var(--status-danger-bg)]"
-                    : "border-[var(--status-warning)]/40 bg-[var(--status-warning-bg)]"
-                }`}
-              >
-                <p className="text-sm font-semibold text-[var(--text-primary)]">
-                  {maintenance.title.trim() || "Title required before saving"}
-                </p>
-                <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  {maintenance.message.trim() ||
-                    "Remote services are temporarily paused. Your local Inbox, Reader, Collections, and Downloads remain available offline."}
-                </p>
-              </div>
-            ) : (
-              <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-3 text-xs text-[var(--text-tertiary)]">
-                No maintenance banner will be displayed while mode is set to No Maintenance.
-              </div>
-            )}
-          </div>
+          <ul className="space-y-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 px-3.5 py-2.5 text-[11px] text-[var(--text-secondary)]">
+            {activeModeInfo.impact.map((line) => (
+              <li key={line}>• {line}</li>
+            ))}
+          </ul>
         </div>
       </SectionCard>
 
-      {/* Independent Targeted Announcements */}
+      {/* Targeted Screen Notices */}
       <SectionCard
-        title={`Targeted Announcements (${announcements.length} / 5)`}
-        description="Independent informational or warning notices rendered on a specific surface (Inbox or Movies & TV). Separate from global maintenance."
+        title={`Screen Notices (${announcements.length} / 5)`}
+        description="Show non-intrusive floating notices anchored near the bottom of specific screens. Select one or more screens for each notice."
         actions={
           <button
             type="button"
             disabled={announcements.length >= 5}
             onClick={addAnnouncement}
-            className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-1.5 text-xs font-medium hover:bg-[var(--surface-secondary)] disabled:opacity-40 cursor-pointer"
+            className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--surface-secondary)] disabled:opacity-40 cursor-pointer"
           >
-            + Add Announcement
+            + Add Notice
           </button>
         }
       >
         {announcements.length === 0 ? (
-          <p className="text-xs text-[var(--text-secondary)]">
-            No announcements configured. Add one to surface a targeted notice in Inbox or Movies & TV.
-          </p>
+          <div className="rounded-xl border border-dashed border-[var(--border-subtle)] p-6 text-center space-y-1.5">
+            <p className="text-xs font-medium text-[var(--text-primary)]">
+              No active screen notices
+            </p>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Add a notice to share helpful tips or targeted updates on Inbox, Collections, Movies & TV, Downloads, Archive, or Assistant.
+            </p>
+          </div>
         ) : (
           <div className="space-y-4">
             {announcements.map((ann, idx) => {
-              const titleErr = fieldErrors[`announcements[${idx}].title`];
+              const targetSurfaces = getNoticeSurfaces(ann);
               const msgErr = fieldErrors[`announcements[${idx}].message`];
               const destErr = fieldErrors[`announcements[${idx}].actionDestination`];
-              const verErr = fieldErrors[`announcements[${idx}].minVersionCode`];
+              const minVerErr = fieldErrors[`announcements[${idx}].minVersionCode`];
+
+              function updateThis(patch: Partial<AnnouncementItem>) {
+                onChange((prev) => {
+                  const next = [...prev.announcements];
+                  next[idx] = { ...next[idx], ...patch };
+                  return { ...prev, announcements: next };
+                });
+              }
+
+              function toggleSurface(surfaceId: UiSurface) {
+                const exists = targetSurfaces.includes(surfaceId);
+                let nextSurfaces: UiSurface[];
+                if (exists) {
+                  if (targetSurfaces.length <= 1) return; // Require at least 1 screen
+                  nextSurfaces = targetSurfaces.filter((s) => s !== surfaceId);
+                } else {
+                  nextSurfaces = [...targetSurfaces, surfaceId];
+                }
+                updateThis({
+                  surfaces: nextSurfaces,
+                  surface: nextSurfaces[0],
+                });
+              }
 
               return (
                 <div
                   key={ann.id}
-                  id={`field-announcements[${idx}]`}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 p-4 space-y-3"
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-4 space-y-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                        {ann.title.trim() || `Announcement ${idx + 1}`}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-[var(--text-primary)]">
+                        Notice #{idx + 1}
                       </span>
                       <StatusBadge tone={ann.enabled ? "success" : "neutral"}>
-                        {ann.enabled ? "Shown in app" : "Paused"}
+                        {ann.enabled ? "Active" : "Paused"}
                       </StatusBadge>
+                      <span className="text-[11px] text-[var(--text-tertiary)]">
+                        {formatSurfaceList(targetSurfaces)}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={ann.enabled}
-                          onChange={(e) => {
-                            const enabled = e.target.checked;
-                            onChange((prev) => {
-                              const list = [...prev.announcements];
-                              list[idx] = { ...list[idx], enabled };
-                              return { ...prev, announcements: list };
-                            });
-                          }}
-                          className="h-4 w-4 accent-[var(--accent-primary)]"
-                        />
-                        Enable notice
-                      </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => updateThis({ enabled: !ann.enabled })}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                      >
+                        {ann.enabled ? "Pause" : "Activate"}
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -320,175 +388,204 @@ export function MaintenanceSection({
                             announcements: prev.announcements.filter((_, i) => i !== idx),
                           }))
                         }
-                        className="text-xs text-[var(--status-danger)] hover:underline cursor-pointer"
+                        className="rounded-lg border border-rose-300 px-2.5 py-1 text-[11px] text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/30 cursor-pointer"
                       >
-                        Remove
+                        Delete
                       </button>
                     </div>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <FormField
-                      label="Title"
-                      htmlFor={`field-announcements[${idx}].title`}
-                      required
-                      error={titleErr}
-                    >
-                      <input
-                        id={`field-announcements[${idx}].title`}
-                        type="text"
-                        value={ann.title}
-                        onChange={(e) => {
-                          const title = e.target.value;
-                          onChange((prev) => {
-                            const list = [...prev.announcements];
-                            list[idx] = { ...list[idx], title };
-                            return { ...prev, announcements: list };
-                          });
-                        }}
-                        className={inputClassName(Boolean(titleErr))}
-                      />
-                    </FormField>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <FormField label="Importance">
-                        <select
-                          value={ann.severity}
-                          onChange={(e) => {
-                            const severity = e.target.value as AnnouncementItem["severity"];
-                            onChange((prev) => {
-                              const list = [...prev.announcements];
-                              list[idx] = { ...list[idx], severity };
-                              return { ...prev, announcements: list };
-                            });
-                          }}
-                          className={inputClassName(false)}
-                        >
-                          <option value="info">General info</option>
-                          <option value="warning">Important notice</option>
-                          <option value="critical">Urgent alert</option>
-                        </select>
-                      </FormField>
-
-                      <FormField label="Where to show">
-                        <select
-                          value={ann.surface}
-                          onChange={(e) => {
-                            const surface = e.target.value as AnnouncementItem["surface"];
-                            onChange((prev) => {
-                              const list = [...prev.announcements];
-                              list[idx] = { ...list[idx], surface };
-                              return { ...prev, announcements: list };
-                            });
-                          }}
-                          className={inputClassName(false)}
-                        >
-                          <option value="inbox">Inbox</option>
-                          <option value="movies">Movies & TV</option>
-                        </select>
-                      </FormField>
+                  {/* Multi-surface selector */}
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-[var(--text-secondary)]">
+                      Show on screens
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {APP_SURFACE_OPTIONS.map((surfaceOpt) => {
+                        const checked = targetSurfaces.includes(surfaceOpt.id);
+                        return (
+                          <label
+                            key={surfaceOpt.id}
+                            className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs cursor-pointer transition-colors ${
+                              checked
+                                ? "border-[var(--accent)] bg-[var(--surface-primary)] font-medium text-[var(--text-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleSurface(surfaceOpt.id)}
+                              className="h-3.5 w-3.5 accent-[var(--accent)] rounded"
+                            />
+                            <span>{surfaceOpt.label}</span>
+                          </label>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  <FormField
-                    label="Message"
-                    htmlFor={`field-announcements[${idx}].message`}
-                    required
-                    error={msgErr}
-                  >
-                    <textarea
-                      id={`field-announcements[${idx}].message`}
-                      rows={2}
-                      value={ann.message}
-                      onChange={(e) => {
-                        const message = e.target.value;
-                        onChange((prev) => {
-                          const list = [...prev.announcements];
-                          list[idx] = { ...list[idx], message };
-                          return { ...prev, announcements: list };
-                        });
-                      }}
-                      className={inputClassName(Boolean(msgErr))}
-                    />
-                  </FormField>
+                  {/* Message + Priority */}
+                  <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_180px]">
+                    <FormField
+                      label="Notice text"
+                      htmlFor={`field-announcements[${idx}].message`}
+                      required
+                      error={msgErr}
+                    >
+                      <textarea
+                        id={`field-announcements[${idx}].message`}
+                        rows={2}
+                        placeholder="Write a concise notice shown near the bottom of the chosen screen(s)."
+                        value={ann.message}
+                        onChange={(e) => updateThis({ message: e.target.value })}
+                        className={inputClassName(Boolean(msgErr))}
+                      />
+                    </FormField>
 
-                  <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]/70 p-3 text-xs">
-                    <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-                      Advanced options (button link, dismiss control, version targeting)
-                    </summary>
-                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                      <FormField label="Action Button Label">
-                        <input
-                          type="text"
-                          placeholder="Optional (e.g. Open)"
-                          value={ann.actionLabel}
-                          onChange={(e) => {
-                            const actionLabel = e.target.value;
-                            onChange((prev) => {
-                              const list = [...prev.announcements];
-                              list[idx] = { ...list[idx], actionLabel };
-                              return { ...prev, announcements: list };
-                            });
-                          }}
-                          className={inputClassName(false)}
-                        />
-                      </FormField>
-
-                      <FormField
-                        label="Action Destination"
-                        htmlFor={`field-announcements[${idx}].actionDestination`}
-                        error={destErr}
+                    <FormField label="Importance">
+                      <select
+                        value={ann.severity}
+                        onChange={(e) =>
+                          updateThis({
+                            severity: e.target.value as AnnouncementItem["severity"],
+                          })
+                        }
+                        className={inputClassName(false)}
                       >
-                        <input
-                          id={`field-announcements[${idx}].actionDestination`}
-                          type="text"
-                          list="allowed-destinations"
-                          placeholder="Screen or https:// URL"
-                          value={ann.actionDestination}
-                          onChange={(e) => {
-                            const actionDestination = e.target.value;
-                            onChange((prev) => {
-                              const list = [...prev.announcements];
-                              list[idx] = { ...list[idx], actionDestination };
-                              return { ...prev, announcements: list };
-                            });
-                          }}
-                          className={inputClassName(Boolean(destErr))}
-                        />
-                      </FormField>
+                        <option value="info">Info (Calm)</option>
+                        <option value="warning">Warning (Amber)</option>
+                        <option value="critical">Important (Red)</option>
+                      </select>
+                    </FormField>
+                  </div>
 
-                      <div className="flex items-end pb-2">
-                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                  {/* Floating Notice Preview */}
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shadow-xs ${
+                      ann.severity === "critical"
+                        ? "border-rose-300 bg-rose-50 text-rose-950 dark:border-rose-800/80 dark:bg-rose-950/40 dark:text-rose-100"
+                        : ann.severity === "warning"
+                        ? "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800/80 dark:bg-amber-950/40 dark:text-amber-100"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-primary)] text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      {ann.title.trim() ? (
+                        <p className="font-semibold">{ann.title.trim()}</p>
+                      ) : null}
+                      <p className="opacity-90 break-words">
+                        {ann.message.trim() || "Notice preview text"}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {ann.actionDestination.trim() ? (
+                        <span className="rounded-md border border-current/25 px-2.5 py-1 text-[11px] font-semibold">
+                          {ann.actionLabel.trim() || "View"}
+                        </span>
+                      ) : null}
+                      {ann.dismissible ? (
+                        <span className="text-[11px] opacity-65">Dismiss ✕</span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {/* Optional title, button, dismissal & version filter */}
+                  <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]/70 px-3 py-2 text-xs">
+                    <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">
+                      Optional title, action button & version limits
+                    </summary>
+                    <div className="mt-3 space-y-3">
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <FormField label="Optional Title">
+                          <input
+                            type="text"
+                            placeholder="Leave blank for compact notice"
+                            value={ann.title}
+                            onChange={(e) => updateThis({ title: e.target.value })}
+                            className={inputClassName(false)}
+                          />
+                        </FormField>
+                        <FormField label="Button Label">
+                          <input
+                            type="text"
+                            placeholder="e.g. Open, Learn more"
+                            value={ann.actionLabel}
+                            onChange={(e) => updateThis({ actionLabel: e.target.value })}
+                            className={inputClassName(false)}
+                          />
+                        </FormField>
+                        <FormField
+                          label="Button Destination"
+                          htmlFor={`field-announcements[${idx}].actionDestination`}
+                          error={destErr}
+                        >
+                          <input
+                            id={`field-announcements[${idx}].actionDestination`}
+                            type="text"
+                            list="maintenance-destinations"
+                            placeholder="Screen name or https:// URL"
+                            value={ann.actionDestination}
+                            onChange={(e) =>
+                              updateThis({ actionDestination: e.target.value })
+                            }
+                            className={inputClassName(Boolean(destErr))}
+                          />
+                        </FormField>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-4">
+                        <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                           <input
                             type="checkbox"
                             checked={ann.dismissible}
-                            onChange={(e) => {
-                              const dismissible = e.target.checked;
-                              onChange((prev) => {
-                                const list = [...prev.announcements];
-                                list[idx] = { ...list[idx], dismissible };
-                                return { ...prev, announcements: list };
-                              });
-                            }}
-                            className="h-4 w-4 accent-[var(--accent-primary)]"
+                            onChange={(e) => updateThis({ dismissible: e.target.checked })}
+                            className="rounded border-[var(--border-strong)]"
                           />
-                          Allow users to dismiss
+                          Allow users to dismiss this notice
                         </label>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <FormField
+                          label="Only show from build (0 = all)"
+                          error={minVerErr}
+                        >
+                          <input
+                            type="number"
+                            min={0}
+                            value={ann.minVersionCode}
+                            onChange={(e) =>
+                              updateThis({
+                                minVersionCode: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className={`${inputClassName(Boolean(minVerErr))} font-mono-meta`}
+                          />
+                        </FormField>
+                        <FormField label="Stop showing after build (0 = no cap)">
+                          <input
+                            type="number"
+                            min={0}
+                            value={ann.maxVersionCode}
+                            onChange={(e) =>
+                              updateThis({
+                                maxVersionCode: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className={`${inputClassName(false)} font-mono-meta`}
+                          />
+                        </FormField>
                       </div>
                     </div>
                   </details>
-                  {verErr && (
-                    <p role="alert" className="text-xs font-medium text-[var(--status-danger)]">
-                      {verErr}
-                    </p>
-                  )}
                 </div>
               );
             })}
           </div>
         )}
 
-        <datalist id="allowed-destinations">
+        <datalist id="maintenance-destinations">
           {destinations.map((dest) => (
             <option key={dest} value={dest} />
           ))}

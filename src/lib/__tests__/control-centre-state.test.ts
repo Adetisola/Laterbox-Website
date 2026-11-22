@@ -48,23 +48,35 @@ test("maintenance mode transitions keep enabled and mode consistent without eras
   assert.equal(toggledOff.mode, "none");
 });
 
-test("validateMaintenanceInline catches missing title and enabled/mode mismatches", () => {
-  const missingTitle: MaintenanceConfig = {
+test("validateMaintenanceInline catches missing message when active and enabled/mode mismatches", () => {
+  const missingMsg: MaintenanceConfig = {
     enabled: true,
     mode: "partial",
-    title: "   ",
-    message: "",
+    title: "",
+    message: "   ",
     allowLocalOfflineAccess: true,
   };
-  const errs1 = validateMaintenanceInline(missingTitle);
+  const errs1 = validateMaintenanceInline(missingMsg);
   assert.equal(errs1.length, 1);
-  assert.equal(errs1[0].field, "maintenance.title");
+  assert.equal(errs1[0].field, "maintenance.message");
+
+  const normalBannerMissingMsg: MaintenanceConfig = {
+    enabled: false,
+    mode: "none",
+    title: "",
+    message: "",
+    allowLocalOfflineAccess: true,
+    showBannerInNormalMode: true,
+  };
+  const errsNormal = validateMaintenanceInline(normalBannerMissingMsg);
+  assert.equal(errsNormal.length, 1);
+  assert.equal(errsNormal[0].field, "maintenance.message");
 
   const mismatch: MaintenanceConfig = {
     enabled: false,
     mode: "full",
-    title: "Maintenance",
-    message: "",
+    title: "",
+    message: "Maint",
     allowLocalOfflineAccess: true,
   };
   const errs2 = validateMaintenanceInline(mismatch);
@@ -87,7 +99,7 @@ test("normalizeAdminApiError handles object-valued FastAPI detail, Pydantic arra
   assert.equal(structured422.code, "invalid_configuration");
   assert.equal(structured422.validationErrors.length, 1);
   assert.ok(!structured422.message.includes("[object Object]"));
-  assert.ok(structured422.message.includes("Maintenance Mode"));
+  assert.ok(structured422.message.includes("Service Status Mode"));
 
   const pydantic422 = normalizeAdminApiError(422, {
     detail: [
@@ -110,16 +122,16 @@ test("normalizeAdminApiError handles object-valued FastAPI detail, Pydantic arra
 
 test("describeValidationIssue maps backend fields to human-readable sections and fix hints", () => {
   const issue = describeValidationIssue({
-    field: "maintenance.title",
-    message: "Maintenance title is required when enabled.",
+    field: "maintenance.message",
+    message: "Status message is required.",
   });
   assert.equal(issue.section, "maintenance");
   assert.equal(issue.sectionLabel, "Maintenance & Notices");
-  assert.equal(issue.fieldLabel, "Maintenance Banner Title");
+  assert.equal(issue.fieldLabel, "Status Strip Message");
   assert.ok(issue.fixHint.length > 0);
 });
 
-test("compatibility model distinguishes v1.0.61 from v1.0.62+ and flags partial hero_carousel support", () => {
+test("compatibility model distinguishes v1.0.61 from v1.0.62+ and reports full hero_carousel support", () => {
   assert.equal(parseVersionCodeFromTag("v1.0.61"), 61);
 
   const spec: FeatureSpec = {
@@ -155,10 +167,10 @@ test("compatibility model distinguishes v1.0.61 from v1.0.62+ and flags partial 
     actionDestination: "",
   };
   const heroCompat = assessUiComponentCompatibility(heroComp, 62);
-  assert.equal(heroCompat.tier, "partial_client_support");
+  assert.equal(heroCompat.tier, "supported_installed");
 });
 
-test("summarizePendingConfigChanges translates feature, maintenance, announcement, and version edits to plain English", async () => {
+test("summarizePendingConfigChanges translates feature, maintenance, multi-surface notice, and version edits to plain English", async () => {
   const {
     buildAutoChangeSummaryText,
     formatPublishChangeHeadline,
@@ -166,9 +178,9 @@ test("summarizePendingConfigChanges translates feature, maintenance, announcemen
   } = await import("../control-centre/publish-summary.ts");
   const { MAINTENANCE_MODE_DESCRIPTIONS } = await import("../control-centre/maintenance-state.ts");
 
-  assert.equal(MAINTENANCE_MODE_DESCRIPTIONS.none.label, "Everything running");
-  assert.equal(MAINTENANCE_MODE_DESCRIPTIONS.partial.label, "Pause selected online services");
-  assert.equal(MAINTENANCE_MODE_DESCRIPTIONS.full.label, "Full maintenance mode");
+  assert.equal(MAINTENANCE_MODE_DESCRIPTIONS.none.label, "Normal Operation");
+  assert.equal(MAINTENANCE_MODE_DESCRIPTIONS.partial.label, "Partial Maintenance");
+  assert.equal(MAINTENANCE_MODE_DESCRIPTIONS.full.label, "Full Maintenance");
 
   const published: import("../control-centre/types.ts").ConfigPayload = {
     schemaVersion: 1,
@@ -180,6 +192,7 @@ test("summarizePendingConfigChanges translates feature, maintenance, announcemen
       title: "",
       message: "",
       allowLocalOfflineAccess: true,
+      showBannerInNormalMode: false,
     },
     announcements: [],
     ui: { components: [] },
@@ -199,17 +212,19 @@ test("summarizePendingConfigChanges translates feature, maintenance, announcemen
     maintenance: {
       enabled: true,
       mode: "partial",
-      title: "Scheduled Streaming Maintenance",
+      title: "",
       message: "Local downloads remain available.",
       allowLocalOfflineAccess: true,
+      showBannerInNormalMode: false,
     },
     announcements: [
       {
         id: "ann_1",
-        title: "Weekend Maintenance",
+        title: "",
         message: "Streaming will resume at 8 PM.",
         severity: "info",
-        surface: "inbox",
+        surface: "collections",
+        surfaces: ["collections", "downloads"],
         dismissible: true,
         actionLabel: "",
         actionDestination: "",
@@ -224,8 +239,15 @@ test("summarizePendingConfigChanges translates feature, maintenance, announcemen
   assert.equal(changes.length, 3);
   assert.equal(formatPublishChangeHeadline(changes.length), "You're about to publish 3 changes to Laterbox.");
   assert.ok(changes.some((c) => c.category === "Features" && !c.title.includes("ai_assistant_enabled")));
-  assert.ok(changes.some((c) => c.category === "Maintenance" && c.title.includes("Pause selected online services")));
-  assert.ok(changes.some((c) => c.category === "Announcements" && c.title.includes("Weekend Maintenance") && !c.title.includes("ann_1")));
+  assert.ok(changes.some((c) => c.category === "Maintenance" && c.title.includes("Partial Maintenance")));
+  assert.ok(
+    changes.some(
+      (c) =>
+        c.category === "Announcements" &&
+        c.effect.includes("Collections, Downloads") &&
+        !c.title.includes("ann_1")
+    )
+  );
 
   const summary = buildAutoChangeSummaryText(changes, 7);
   assert.ok(summary.length > 0 && summary.length <= 240);

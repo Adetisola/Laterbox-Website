@@ -1,12 +1,35 @@
 import type {
   MaintenanceConfig,
   MaintenanceMode,
+  UiSurface,
   ValidationErrorItem,
 } from "@/lib/control-centre/types";
 
+export const APP_SURFACE_OPTIONS: Array<{
+  id: UiSurface;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: "inbox", label: "Inbox", shortLabel: "Inbox" },
+  { id: "collections", label: "Collections", shortLabel: "Collections" },
+  { id: "movies", label: "Movies & TV", shortLabel: "Movies & TV" },
+  { id: "downloads", label: "Downloads", shortLabel: "Downloads" },
+  { id: "archive", label: "Archive", shortLabel: "Archive" },
+  { id: "assistant", label: "Assistant screen", shortLabel: "Assistant" },
+];
+
+export function getSurfaceLabel(surface: UiSurface): string {
+  return APP_SURFACE_OPTIONS.find((item) => item.id === surface)?.label || surface;
+}
+
+export function formatSurfaceList(surfaces: UiSurface[]): string {
+  if (!surfaces.length) return "No screens selected";
+  return surfaces.map(getSurfaceLabel).join(", ");
+}
+
 /**
  * Atomically applies a maintenance mode selection so `enabled` and `mode`
- * can never drift out of sync, while preserving title, message, and offline preference.
+ * can never drift out of sync, while preserving message, banner toggle, and offline preference.
  */
 export function applyMaintenanceModeSelection(
   current: MaintenanceConfig,
@@ -20,7 +43,7 @@ export function applyMaintenanceModeSelection(
 }
 
 /**
- * Synchronizes a legacy toggle change cleanly with `mode`.
+ * Synchronizes a toggle change cleanly with `mode`.
  */
 export function applyMaintenanceEnabledToggle(
   current: MaintenanceConfig,
@@ -42,8 +65,7 @@ export function applyMaintenanceEnabledToggle(
 }
 
 /**
- * Validates maintenance configuration inline using the exact backend rules
- * (`config/validation.py`) so administrators get immediate field-level feedback.
+ * Validates maintenance configuration inline so administrators get immediate field-level feedback.
  */
 export function validateMaintenanceInline(
   maintenance: MaintenanceConfig
@@ -61,10 +83,15 @@ export function validateMaintenanceInline(
       message: "Maintenance mode is set while maintenance is disabled.",
     });
   }
-  if (maintenance.enabled && !maintenance.title.trim()) {
+  if (
+    (maintenance.enabled || maintenance.showBannerInNormalMode) &&
+    !maintenance.message.trim()
+  ) {
     errors.push({
-      field: "maintenance.title",
-      message: "Maintenance banner title is required when maintenance is active.",
+      field: "maintenance.message",
+      message: maintenance.enabled
+        ? "Enter the notice message shown in the top app bar during maintenance."
+        : "Enter the announcement message to display in the top app bar.",
     });
   }
   return errors;
@@ -75,37 +102,41 @@ export const MAINTENANCE_MODE_DESCRIPTIONS: Record<
   {
     label: string;
     shortLabel: string;
+    stripColorLabel: string;
     summary: string;
     impact: string[];
   }
 > = {
   none: {
-    label: "Everything running",
-    shortLabel: "Everything running",
+    label: "Normal Operation",
+    shortLabel: "Normal",
+    stripColorLabel: "Dark Green top strip when enabled",
     summary: "All streaming providers, AI Assistant, and online services operate normally.",
     impact: [
-      "No maintenance notice is shown in Laterbox Android.",
-      "Movies & TV streaming and Gemini AI Assistant run according to your active feature controls.",
+      "Top app bar stays clear unless 'Display announcement banner' is turned on.",
+      "Movies & TV streaming and Laterbox Assistant run according to your active feature controls.",
     ],
   },
   partial: {
-    label: "Pause selected online services",
-    shortLabel: "Pause selected online services",
+    label: "Partial Maintenance",
+    shortLabel: "Partial Maintenance",
+    stripColorLabel: "Dark Orange top strip",
     summary: "Pauses online streaming and AI Assistant while keeping local library features normal.",
     impact: [
-      "Shows a warning notice banner in Inbox and Movies & TV.",
-      "Pauses online streaming lookups and AI Assistant.",
-      "Local Inbox, Reader, Collections, and offline Downloads remain completely usable.",
+      "Shows a dark orange scrolling status strip across the top of the app.",
+      "Pauses online catalogue, streaming lookups, and AI Assistant.",
+      "Local Inbox, Reader, Collections, and already-downloaded media remain completely usable.",
     ],
   },
   full: {
-    label: "Full maintenance mode",
-    shortLabel: "Full maintenance mode",
-    summary: "Displays a prominent maintenance notice across the app and pauses remote streaming and AI.",
+    label: "Full Maintenance",
+    shortLabel: "Full Maintenance",
+    stripColorLabel: "Dark Red top strip",
+    summary: "Shows an urgent dark red strip across the app and pauses all online services.",
     impact: [
-      "Shows an urgent maintenance banner in Inbox and Movies & TV.",
+      "Shows a dark red scrolling maintenance strip across the top of every screen.",
       "Pauses all remote catalogue, streaming, and AI Assistant network access.",
-      "Offline local Inbox, Reader, Collections, and already-downloaded media remain usable when offline access is preserved.",
+      "Offline local Inbox, Reader, Collections, and already-downloaded media remain usable when offline access is allowed.",
     ],
   },
 };

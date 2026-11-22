@@ -117,12 +117,10 @@ export function assessUiComponentCompatibility(
 
   if (comp.type === "hero_carousel") {
     return {
-      tier: "partial_client_support",
-      badgeLabel: `vCode ${effectiveMin}+ (autoAdvanceMs inactive)`,
+      tier: latestPublishedVersionCode < effectiveMin ? "requires_newer_client" : "supported_installed",
+      badgeLabel: `Supported (vCode ${effectiveMin}+)`,
       explanation:
-        latestPublishedVersionCode < effectiveMin
-          ? `Requires Android vCode ${effectiveMin}+ (latest APK is vCode ${latestPublishedVersionCode}). Visibility, order, and maxItems are supported; autoAdvanceMs is stored in schema but not yet wired in MoviesHeroCarousel.`
-          : "Visibility, order, and maxItems are active; autoAdvanceMs is stored in schema but not yet wired in MoviesHeroCarousel.",
+        "Controls visibility, custom slide graphics, captions, action buttons, and auto-advance timing for the Movies & TV Hero Carousel.",
     };
   }
 
@@ -148,23 +146,23 @@ export function getUiComponentTypeLabel(type: UiComponentConfig["type"]): {
   switch (type) {
     case "announcement_banner":
       return {
-        label: "Announcement Banner",
-        description: "Displays an inline notice card at the top of Inbox or Movies & TV.",
+        label: "Legacy Inline Notice",
+        description: "Legacy notice block replaced by Multi-Surface Notices.",
       };
     case "hero_carousel":
       return {
         label: "Hero Carousel",
-        description: "Controls visibility, ordering, and banner item cap for the Movies & TV hero carousel.",
+        description: "Controls custom banner graphics, captions, actions, and rotation timing on Movies & TV.",
       };
     case "content_rail":
       return {
-        label: "Content Rail",
-        description: "Controls ordering, visibility, custom heading, and item limit for an existing Movies rail.",
+        label: "Legacy Content Rail",
+        description: "Legacy rail block replaced by built-in Movies & TV shelves.",
       };
     case "featured_callout_card":
       return {
-        label: "Featured Callout Card",
-        description: "Renders a native promotional card routing to an allowlisted screen or HTTPS URL.",
+        label: "Featured Card",
+        description: "Single highlighted promotional card on Movies & TV with a button to open an app screen or web page.",
       };
   }
 }

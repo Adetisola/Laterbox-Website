@@ -1,4 +1,5 @@
 import { getFeaturePresentation } from "./compatibility.ts";
+import { formatSurfaceList } from "./maintenance-state.ts";
 import type {
   CapabilitiesCatalog,
   ConfigPayload,
@@ -24,11 +25,11 @@ export function formatPublishChangeHeadline(count: number): string {
 function describeMaintenanceModeLabel(mode: ConfigPayload["maintenance"]["mode"]): string {
   switch (mode) {
     case "none":
-      return "Everything running";
+      return "Normal Operation";
     case "partial":
-      return "Pause selected online services";
+      return "Partial Maintenance";
     case "full":
-      return "Full maintenance mode";
+      return "Full Maintenance";
   }
 }
 
@@ -71,7 +72,7 @@ export function summarizePendingConfigChanges(
     }
   }
 
-  // 2. Maintenance changes
+  // 2. Maintenance & status strip changes
   const prevMaint = published.maintenance;
   const nextMaint = draft.maintenance;
   if (
@@ -83,39 +84,47 @@ export function summarizePendingConfigChanges(
       title: `Service status → ${describeMaintenanceModeLabel(nextMaint.mode)}`,
       effect:
         nextMaint.mode === "none"
-          ? "Removes the maintenance banner and restores online streaming and AI."
+          ? nextMaint.showBannerInNormalMode
+            ? "Restores online services and displays a green announcement strip at the top."
+            : "Removes the maintenance strip and restores online streaming and AI."
           : nextMaint.mode === "partial"
-          ? "Shows a notice banner and pauses streaming & AI while keeping local reading and Downloads active."
-          : "Displays an app-wide maintenance notice and pauses all remote streaming and AI services.",
+          ? "Displays an orange maintenance strip and pauses online streaming & AI while keeping local library features active."
+          : "Displays a red maintenance strip across every screen and pauses all online services.",
       tone: nextMaint.mode === "none" ? "success" : nextMaint.mode === "partial" ? "warning" : "danger",
     });
   } else if (
-    prevMaint.title !== nextMaint.title ||
+    Boolean(prevMaint.showBannerInNormalMode) !== Boolean(nextMaint.showBannerInNormalMode) ||
     prevMaint.message !== nextMaint.message ||
     prevMaint.allowLocalOfflineAccess !== nextMaint.allowLocalOfflineAccess
   ) {
     items.push({
       category: "Maintenance",
-      title: "Maintenance banner details updated",
-      effect: nextMaint.title.trim()
-        ? `Banner reads "${nextMaint.title.trim()}".`
-        : "Updated maintenance message and offline preferences.",
+      title: "Top status strip updated",
+      effect: nextMaint.message.trim()
+        ? `Strip message updated: "${nextMaint.message.trim().slice(0, 60)}${nextMaint.message.trim().length > 60 ? "…" : ""}".`
+        : "Updated top status banner display settings.",
       tone: "neutral",
     });
   }
 
-  // 3. Announcements changes
+  // 3. Multi-surface notice changes
   const prevAnns = new Map(published.announcements.map((a) => [a.id, a]));
   const nextAnns = new Map(draft.announcements.map((a) => [a.id, a]));
   for (const [id, nextAnn] of nextAnns) {
-    const label = nextAnn.title.trim() || "Untitled notice";
+    const label =
+      nextAnn.title.trim() ||
+      nextAnn.message.trim().slice(0, 44) ||
+      "Untitled notice";
+    const surfacesLabel = formatSurfaceList(
+      nextAnn.surfaces && nextAnn.surfaces.length > 0 ? nextAnn.surfaces : [nextAnn.surface]
+    );
     const prevAnn = prevAnns.get(id);
     if (!prevAnn) {
       items.push({
         category: "Announcements",
-        title: `New announcement: ${label}`,
+        title: `New notice: ${label}`,
         effect: nextAnn.enabled
-          ? `Will be shown in ${nextAnn.surface === "movies" ? "Movies & TV" : "Inbox"}.`
+          ? `Will appear on: ${surfacesLabel}.`
           : "Saved as paused (hidden until enabled).",
         tone: nextAnn.enabled ? "success" : "neutral",
       });
@@ -123,17 +132,17 @@ export function summarizePendingConfigChanges(
       if (prevAnn.enabled !== nextAnn.enabled) {
         items.push({
           category: "Announcements",
-          title: `Announcement "${label}"`,
+          title: `Notice "${label}"`,
           effect: nextAnn.enabled
-            ? `Will now be displayed in ${nextAnn.surface === "movies" ? "Movies & TV" : "Inbox"}.`
+            ? `Will now be displayed on: ${surfacesLabel}.`
             : "Will be hidden from the app.",
           tone: nextAnn.enabled ? "success" : "warning",
         });
       } else {
         items.push({
           category: "Announcements",
-          title: `Updated announcement "${label}"`,
-          effect: `Message or display settings updated for ${nextAnn.surface === "movies" ? "Movies & TV" : "Inbox"}.`,
+          title: `Updated notice "${label}"`,
+          effect: `Notice message or screen targeting updated for: ${surfacesLabel}.`,
           tone: "neutral",
         });
       }
@@ -141,26 +150,30 @@ export function summarizePendingConfigChanges(
   }
   for (const [id, prevAnn] of prevAnns) {
     if (!nextAnns.has(id)) {
+      const label =
+        prevAnn.title.trim() ||
+        prevAnn.message.trim().slice(0, 44) ||
+        "Untitled notice";
       items.push({
         category: "Announcements",
-        title: `Removed announcement "${prevAnn.title.trim() || "Untitled notice"}"`,
+        title: `Removed notice "${label}"`,
         effect: "This notice will no longer appear in Laterbox Android.",
         tone: "warning",
       });
     }
   }
 
-  // 4. UI Components changes
+  // 4. Home Layout changes
   if (JSON.stringify(published.ui) !== JSON.stringify(draft.ui)) {
-    const prevCount = published.ui.components.filter((c) => c.visible).length;
-    const nextCount = draft.ui.components.filter((c) => c.visible).length;
+    const heroComp = draft.ui.components.find((c) => c.type === "hero_carousel");
+    const slideCount = heroComp?.slides?.filter((s) => s.enabled).length ?? 0;
+    const hasFeatured = draft.ui.components.some(
+      (c) => c.type === "featured_callout_card" && c.visible
+    );
     items.push({
       category: "Home Layout",
-      title: "App layout and cards updated",
-      effect:
-        prevCount !== nextCount
-          ? `Visible layout blocks changed from ${prevCount} to ${nextCount}.`
-          : "Updated ordering, labels, or visibility for home screen blocks.",
+      title: "Movies & TV Home Layout updated",
+      effect: `Hero Carousel ${heroComp?.visible === false ? "hidden" : `active (${slideCount} custom slide${slideCount === 1 ? "" : "s"})`}; Featured Card ${hasFeatured ? "visible" : "hidden"}.`,
       tone: "neutral",
     });
   }
