@@ -23,12 +23,12 @@ export function HistorySection({
 }) {
   return (
     <SectionCard
-      title="Configuration Revision History"
-      description="Every published snapshot is stored immutably. Roll back safely in a single atomic transaction."
+      title="Published Changes"
+      description="Every published update is saved as a permanent snapshot so you can review what changed or restore previous settings."
     >
       {revisions.length === 0 ? (
         <p className="text-xs text-[var(--text-secondary)]">
-          No published revisions recorded yet.
+          No published changes recorded yet.
         </p>
       ) : (
         <div className="divide-y divide-[var(--border-subtle)]">
@@ -39,26 +39,35 @@ export function HistorySection({
                 key={rev.revision}
                 className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
               >
-                <div className="space-y-1 min-w-0">
+                <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono-meta text-sm font-semibold text-[var(--text-primary)]">
-                      Revision #{rev.revision}
-                    </span>
                     {isCurrent ? (
-                      <StatusBadge tone="success">CURRENTLY LIVE</StatusBadge>
+                      <StatusBadge tone="success">Currently Live</StatusBadge>
                     ) : (
-                      <StatusBadge tone="neutral">Historical Snapshot</StatusBadge>
+                      <StatusBadge tone="neutral">Previous Update</StatusBadge>
                     )}
                     {rev.rollbackFromRevision != null && (
-                      <StatusBadge tone="accent">
-                        Rollback from #{rev.rollbackFromRevision}
-                      </StatusBadge>
+                      <StatusBadge tone="accent">Rollback</StatusBadge>
                     )}
                   </div>
-                  <p className="text-xs text-[var(--text-primary)] break-words">{rev.summary}</p>
-                  <p className="text-[11px] font-mono-meta text-[var(--text-tertiary)]">
-                    {rev.publishedByEmail} • {formatUtcTimestamp(rev.publishedAt)}
+                  <p className="text-sm font-medium text-[var(--text-primary)] break-words">
+                    {rev.summary || "Published settings update"}
                   </p>
+                  <p className="text-xs text-[var(--text-tertiary)] break-words">
+                    Published by {rev.publishedByEmail || "Administrator"} on{" "}
+                    {formatUtcTimestamp(rev.publishedAt)}
+                  </p>
+                  <details className="text-[11px] text-[var(--text-tertiary)]">
+                    <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+                      Technical details
+                    </summary>
+                    <p className="mt-1 font-mono-meta">
+                      Snapshot revision #{rev.revision}
+                      {rev.rollbackFromRevision != null
+                        ? ` (restored from snapshot #${rev.rollbackFromRevision})`
+                        : ""}
+                    </p>
+                  </details>
                 </div>
 
                 {!isCurrent && (
@@ -68,9 +77,7 @@ export function HistorySection({
                     onClick={() => onRollback(rev.revision)}
                     className="shrink-0 self-start sm:self-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-1.5 text-xs font-medium hover:bg-[var(--surface-secondary)] disabled:opacity-45 cursor-pointer"
                   >
-                    {rollingBackRev === rev.revision
-                      ? "Rolling back…"
-                      : `Roll Back to #${rev.revision}`}
+                    {rollingBackRev === rev.revision ? "Restoring…" : "Restore these settings"}
                   </button>
                 )}
               </div>
@@ -82,58 +89,66 @@ export function HistorySection({
   );
 }
 
+function formatAuditBadge(action: string): {
+  label: string;
+  tone: "success" | "warning" | "neutral";
+} {
+  const clean = action.toLowerCase();
+  if (clean === "publish") return { label: "Published", tone: "success" };
+  if (clean === "rollback") return { label: "Rollback", tone: "warning" };
+  return { label: "Updated", tone: "neutral" };
+}
+
 export function AuditSection({ events }: { events: AuditEventRecord[] }) {
   return (
     <SectionCard
-      title="Administrative Audit Log"
-      description="Append-only security record of all draft saves, live publishes, and revision rollbacks."
+      title="Activity Log"
+      description="Chronological record of published updates, service changes, and restored settings."
     >
       {events.length === 0 ? (
-        <p className="text-xs text-[var(--text-secondary)]">No audit records recorded yet.</p>
+        <p className="text-xs text-[var(--text-secondary)]">No activity recorded yet.</p>
       ) : (
         <div className="space-y-3">
-          {events.map((ev) => (
-            <div
-              key={ev.id}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 p-4 space-y-2 text-xs"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <StatusBadge
-                    tone={
-                      ev.action === "publish"
-                        ? "success"
-                        : ev.action === "rollback"
-                        ? "warning"
-                        : "neutral"
-                    }
-                  >
-                    {ev.action.toUpperCase()}
-                  </StatusBadge>
-                  {ev.revision != null && (
-                    <span className="font-mono-meta text-[11px] text-[var(--text-secondary)]">
-                      Rev #{ev.revision}
+          {events.map((ev) => {
+            const badge = formatAuditBadge(ev.action);
+            return (
+              <div
+                key={ev.id}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 p-4 space-y-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                    <span className="font-medium text-[var(--text-primary)] break-words">
+                      {ev.summary}
                     </span>
-                  )}
-                  <span className="font-medium text-[var(--text-primary)] break-words">
-                    {ev.summary}
+                  </div>
+                  <span className="text-[11px] text-[var(--text-tertiary)] break-words">
+                    {ev.actorEmail} • {formatUtcTimestamp(ev.timestamp)}
                   </span>
                 </div>
-                <span className="font-mono-meta text-[11px] text-[var(--text-tertiary)]">
-                  {ev.actorEmail} • {formatUtcTimestamp(ev.timestamp)}
-                </span>
+                {(ev.diffSummary.length > 0 || ev.revision != null) && (
+                  <details className="text-[11px] text-[var(--text-tertiary)]">
+                    <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+                      Technical details
+                    </summary>
+                    <div className="mt-1.5 space-y-1 font-mono-meta text-[var(--text-secondary)]">
+                      {ev.revision != null && <p>Snapshot revision #{ev.revision}</p>}
+                      {ev.diffSummary.length > 0 && (
+                        <ul className="space-y-0.5">
+                          {ev.diffSummary.map((line, i) => (
+                            <li key={i} className="break-words">
+                              • {line}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </details>
+                )}
               </div>
-              {ev.diffSummary.length > 0 && (
-                <ul className="space-y-1 font-mono-meta text-[11px] text-[var(--text-secondary)]">
-                  {ev.diffSummary.map((line, i) => (
-                    <li key={i} className="break-words">
-                      • {line}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </SectionCard>

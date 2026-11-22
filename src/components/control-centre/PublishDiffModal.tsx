@@ -104,7 +104,7 @@ export function PublishDiffModal({
               {formatPublishChangeHeadline(friendlyChanges.length)}
             </h2>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Review what will change for Laterbox users before going live.
+              Review what will change in Laterbox before confirming.
             </p>
           </div>
           <button
@@ -169,7 +169,7 @@ export function PublishDiffModal({
           {isValid && validation?.diff && validation.diff.length > 0 && (
             <details className="pt-1 text-xs text-[var(--text-tertiary)]">
               <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
-                Technical details (Revision #{baseRevision} → #{baseRevision + 1})
+                Technical details (for developers)
               </summary>
               <ul className="mt-2 space-y-1 font-mono-meta text-[11px] text-[var(--text-secondary)]">
                 {validation.diff.map((line, idx) => (

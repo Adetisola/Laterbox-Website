@@ -230,3 +230,53 @@ test("summarizePendingConfigChanges translates feature, maintenance, announcemen
   const summary = buildAutoChangeSummaryText(changes, 7);
   assert.ok(summary.length > 0 && summary.length <= 240);
 });
+
+test("areConfigsEqual ignores key ordering and returns true when edits are reverted back to published values", async () => {
+  const { areConfigsEqual } = await import("../control-centre/editing-state.ts");
+  const base: import("../control-centre/types.ts").ConfigPayload = {
+    schemaVersion: 1,
+    expiresAt: null,
+    general: { minRefreshIntervalSeconds: 900, staleCacheMaxAgeSeconds: 86400 },
+    versionPolicy: {
+      minimumSupportedVersionCode: 0,
+      recommendedVersionCode: 0,
+      enforcementEnabled: false,
+      recommendedTag: "",
+      updateMessage: "",
+    },
+    maintenance: {
+      enabled: false,
+      mode: "none",
+      title: "",
+      message: "",
+      allowLocalOfflineAccess: true,
+    },
+    announcements: [],
+    features: { movies_tv_enabled: true, ai_assistant_enabled: true },
+    ui: { components: [] },
+  };
+
+  const edited = {
+    ...base,
+    features: { ai_assistant_enabled: false, movies_tv_enabled: true },
+  };
+  assert.equal(areConfigsEqual(base, edited), false);
+
+  const reverted = {
+    ...edited,
+    features: { ai_assistant_enabled: true, movies_tv_enabled: true },
+  };
+  assert.equal(areConfigsEqual(base, reverted), true);
+
+  const structuredConflict = normalizeAdminApiError(409, {
+    detail: {
+      code: "revision_conflict",
+      message: "Another administrator published newer live settings while you were editing.",
+      currentRevision: 5,
+    },
+  });
+  assert.equal(structuredConflict.isConflict, true);
+  assert.equal(structuredConflict.code, "revision_conflict");
+  assert.ok(structuredConflict.message.includes("Another administrator published newer live settings"));
+});
+

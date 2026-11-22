@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ControlCentreAuthGate } from "@/components/control-centre/ControlCentreAuthGate";
 import { PublishDiffModal } from "@/components/control-centre/PublishDiffModal";
+import { UnsavedChangesBottomSheet } from "@/components/control-centre/UnsavedChangesBottomSheet";
 import { LaterboxBrandMark } from "@/components/control-centre/ui/LaterboxBrandMark";
 import {
   AlertBanner,
@@ -34,6 +35,7 @@ import {
   LATEST_PUBLISHED_FALLBACK,
   REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE,
 } from "@/lib/control-centre/compatibility";
+import { areConfigsEqual } from "@/lib/control-centre/editing-state";
 import { signOutFirebaseClient } from "@/lib/control-centre/firebase-client";
 import type {
   AdminOverview,
@@ -43,7 +45,6 @@ import type {
   AuditEventRecord,
   CapabilitiesCatalog,
   ConfigPayload,
-  DraftConfigRecord,
   DraftValidationResult,
   PublishedConfigRecord,
   RevisionRecord,
@@ -201,9 +202,15 @@ export function ControlCentreShell({
   const [draftConfig, setDraftConfig] = useState<ConfigPayload | null>(null);
   const [revisions, setRevisions] = useState<RevisionRecord[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEventRecord[]>([]);
-  const [dirty, setDirty] = useState(false);
 
-  const [savingDraft, setSavingDraft] = useState(false);
+  const [pendingLeaveTarget, setPendingLeaveTarget] = useState<
+    | { type: "section"; section: AdminSectionId }
+    | { type: "back" }
+    | null
+  >(null);
+  const [pendingSectionAfterPublish, setPendingSectionAfterPublish] =
+    useState<AdminSectionId | null>(null);
+
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState<DraftValidationResult | null>(null);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
@@ -215,6 +222,11 @@ export function ControlCentreShell({
   const [analyticsData, setAnalyticsData] = useState<AnalyticsOverview | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+
+  const dirty = useMemo(
+    () => Boolean(published && draftConfig && !areConfigsEqual(published.config, draftConfig)),
+    [published, draftConfig]
+  );
 
   const loadAnalytics = useCallback(
     async (range: AnalyticsRange, silent = false) => {
@@ -246,11 +258,10 @@ export function ControlCentreShell({
       const me = await adminFetch<AdminPrincipal>("me");
       setPrincipal(me);
 
-      const [ov, cat, pub, drf, revRes, audRes] = await Promise.all([
+      const [ov, cat, pub, revRes, audRes] = await Promise.all([
         adminFetch<AdminOverview>("overview"),
         adminFetch<CapabilitiesCatalog>("capabilities"),
         adminFetch<PublishedConfigRecord>("published"),
-        adminFetch<DraftConfigRecord>("draft"),
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30"),
         adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50"),
       ]);
@@ -258,11 +269,13 @@ export function ControlCentreShell({
       setOverview(ov);
       setCatalog(cat);
       setPublished(pub);
-      setDraftConfig(structuredClone(drf.config));
+      setDraftConfig(structuredClone(pub.config));
       setRevisions(revRes.revisions || []);
       setAuditEvents(audRes.events || []);
-      setDirty(false);
       setValidationErrors([]);
+      setValidationResult(null);
+      setPendingLeaveTarget(null);
+      setPendingSectionAfterPublish(null);
       setAuthError(null);
     } catch (err) {
       const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
@@ -271,7 +284,7 @@ export function ControlCentreShell({
       } else {
         setBannerMessage({
           kind: "danger",
-          title: "Unable to load Control Plane state",
+          title: "Unable to load Control Centre settings",
           text: normalized.message,
         });
       }
@@ -330,6 +343,50 @@ export function ControlCentreShell({
     };
   }, [mobileNavOpen]);
 
+  // Warn on browser refresh/tab close when there are unpublished local changes
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  // Intercept browser Back navigation when there are unpublished local changes
+  const backGuardActiveRef = React.useRef(false);
+  const allowNextPopRef = React.useRef(false);
+
+  useEffect(() => {
+    if (dirty && !backGuardActiveRef.current) {
+      window.history.pushState({ laterboxUnsavedGuard: true }, "");
+      backGuardActiveRef.current = true;
+    } else if (!dirty) {
+      backGuardActiveRef.current = false;
+    }
+  }, [dirty]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (allowNextPopRef.current) {
+        allowNextPopRef.current = false;
+        backGuardActiveRef.current = false;
+        return;
+      }
+      if (!dirty) {
+        backGuardActiveRef.current = false;
+        return;
+      }
+      window.history.pushState({ laterboxUnsavedGuard: true }, "");
+      backGuardActiveRef.current = true;
+      setMobileNavOpen(false);
+      setPendingLeaveTarget({ type: "back" });
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [dirty]);
+
   const describedValidationIssues = useMemo(
     () => validationErrors.map(describeValidationIssue),
     [validationErrors]
@@ -349,11 +406,38 @@ export function ControlCentreShell({
     setDraftConfig((prev) => {
       if (!prev) return prev;
       const next = mutator(structuredClone(prev));
-      setDirty(true);
       setValidationResult(null);
       setValidationErrors([]);
       return next;
     });
+  }
+
+  function requestSectionChange(nextSection: AdminSectionId) {
+    setMobileNavOpen(false);
+    if (nextSection === activeSection) return;
+    if (dirty) {
+      setPendingLeaveTarget({ type: "section", section: nextSection });
+      return;
+    }
+    setActiveSection(nextSection);
+  }
+
+  function handleDiscardLocalChanges() {
+    if (published) {
+      setDraftConfig(structuredClone(published.config));
+    }
+    setValidationErrors([]);
+    setValidationResult(null);
+    const target = pendingLeaveTarget;
+    setPendingLeaveTarget(null);
+    setPendingSectionAfterPublish(null);
+    if (target?.type === "section") {
+      setActiveSection(target.section);
+    } else if (target?.type === "back") {
+      allowNextPopRef.current = true;
+      backGuardActiveRef.current = false;
+      window.history.back();
+    }
   }
 
   function handleJumpToIssue(issue: DescribedValidationIssue) {
@@ -372,43 +456,6 @@ export function ControlCentreShell({
     }, 80);
   }
 
-  async function handleSaveDraft(silent = false): Promise<boolean> {
-    if (!draftConfig) return false;
-    setSavingDraft(true);
-    if (!silent) setBannerMessage(null);
-    try {
-      const saved = await adminFetch<DraftConfigRecord>("draft", {
-        method: "PUT",
-        body: JSON.stringify({ config: draftConfig }),
-      });
-      setDraftConfig(structuredClone(saved.config));
-      setDirty(false);
-      setValidationErrors([]);
-      const ov = await adminFetch<AdminOverview>("overview");
-      setOverview(ov);
-      if (!silent) {
-        setBannerMessage({
-          kind: "success",
-          text: "Changes saved.",
-        });
-      }
-      return true;
-    } catch (err) {
-      const normalized = normalizeThrownError(err, "Failed saving your changes.");
-      if (normalized.validationErrors.length > 0) {
-        setValidationErrors(normalized.validationErrors);
-      }
-      setBannerMessage({
-        kind: "danger",
-        title: "Couldn't save changes",
-        text: normalized.message,
-      });
-      return false;
-    } finally {
-      setSavingDraft(false);
-    }
-  }
-
   async function handleValidateDraft(silentSuccess = false): Promise<DraftValidationResult | null> {
     if (!draftConfig) return null;
     setValidating(true);
@@ -423,20 +470,20 @@ export function ControlCentreShell({
         setValidationErrors(result.errors);
         setBannerMessage({
           kind: "danger",
-          title: "Some settings need your attention before publishing",
-          text: `Please review the ${result.errors.length} highlighted ${
+          title: "Some settings need attention before publishing",
+          text: `Please fix the ${result.errors.length} highlighted ${
             result.errors.length === 1 ? "item" : "items"
-          } below.`,
+          } below. Your edits have been kept.`,
         });
       } else {
         setValidationErrors([]);
       }
       return result;
     } catch (err) {
-      const normalized = normalizeThrownError(err, "Could not check changes before publishing.");
+      const normalized = normalizeThrownError(err, "Could not validate changes before publishing.");
       setBannerMessage({
         kind: "danger",
-        title: "Check failed",
+        title: "Validation check failed",
         text: normalized.message,
       });
       return null;
@@ -446,25 +493,33 @@ export function ControlCentreShell({
   }
 
   async function handleOpenPublishModal() {
-    if (!draftConfig) return;
-    if (dirty) {
-      const savedOk = await handleSaveDraft(true);
-      if (!savedOk) return;
-    }
+    if (!draftConfig || !dirty) return;
     const [val, latestPub, latestOv] = await Promise.all([
       handleValidateDraft(true),
       adminFetch<PublishedConfigRecord>("published").catch(() => null),
       adminFetch<AdminOverview>("overview").catch(() => null),
     ]);
-    if (latestPub) setPublished(latestPub);
     if (latestOv) setOverview(latestOv);
+    if (latestPub) {
+      if (published && latestPub.revision !== published.revision) {
+        setPublished(latestPub);
+        setBannerMessage({
+          kind: "warning",
+          title: "Live settings changed while you were editing",
+          text: `Another administrator (${latestPub.publishedByEmail || "team member"}) published newer settings while you were editing. Your local edits are still safe — review the updated summary below before confirming.`,
+          showReload: true,
+        });
+      } else {
+        setPublished(latestPub);
+      }
+    }
     if (val && val.valid) {
       setPublishModalOpen(true);
     }
   }
 
   async function handleConfirmPublish(summary: string) {
-    if (!published || publishing) return;
+    if (!published || !draftConfig || publishing) return;
     setPublishing(true);
     try {
       const latestPubBeforePublish = await adminFetch<PublishedConfigRecord>("published").catch(
@@ -476,8 +531,9 @@ export function ControlCentreShell({
         if (latestOv) setOverview(latestOv);
         throw new AdminApiError({
           status: 409,
-          code: "http_409",
-          message: `Live configuration updated to revision #${latestPubBeforePublish.revision}. Review the updated revision number and tap Publish again.`,
+          code: "revision_conflict",
+          message:
+            "Another administrator published newer live settings while you were reviewing. Your local edits are preserved — review the updated changes and confirm again.",
           validationErrors: [],
           isConflict: true,
           isAuthError: false,
@@ -490,17 +546,35 @@ export function ControlCentreShell({
           expectedBaseRevision: published.revision,
           summary,
           confirm: true,
+          config: draftConfig,
         }),
       });
       setPublishModalOpen(false);
-      await loadWorkspace(false);
+      const nextTarget = pendingSectionAfterPublish;
+      setPendingSectionAfterPublish(null);
+      setPendingLeaveTarget(null);
+
+      setPublished(nextPub);
+      setDraftConfig(structuredClone(nextPub.config));
+      const [ov, revRes, audRes] = await Promise.all([
+        adminFetch<AdminOverview>("overview").catch(() => null),
+        adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
+        adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
+      ]);
+      if (ov) setOverview(ov);
+      if (revRes) setRevisions(revRes.revisions || []);
+      if (audRes) setAuditEvents(audRes.events || []);
+      if (nextTarget) {
+        setActiveSection(nextTarget);
+      }
+
       setBannerMessage({
         kind: "success",
-        title: `Published Revision #${nextPub.revision}`,
-        text: "Configuration is now live for compatible Laterbox Android clients.",
+        title: "Changes published",
+        text: "Your updates are now live in Laterbox.",
       });
     } catch (err) {
-      const normalized = normalizeThrownError(err, "Failed publishing configuration.");
+      const normalized = normalizeThrownError(err, "Could not publish your changes.");
       if (normalized.isConflict) {
         const [latestPub, latestOv, revRes, audRes] = await Promise.all([
           adminFetch<PublishedConfigRecord>("published").catch(() => null),
@@ -521,8 +595,8 @@ export function ControlCentreShell({
         }
         setBannerMessage({
           kind: "warning",
-          title: "Revision updated while reviewing (your draft is preserved)",
-          text: normalized.message,
+          title: "Live settings changed while you were editing",
+          text: "Your local edits are still safe. Review them against the updated live settings before publishing again, or reload the latest settings.",
           showReload: true,
         });
       }
@@ -535,32 +609,32 @@ export function ControlCentreShell({
   async function handleRollback(targetRevision: number) {
     if (!published) return;
     const confirmed = window.confirm(
-      `Roll back live configuration from revision #${published.revision} to revision #${targetRevision}?`
+      "Restore these previously published settings so they become live in Laterbox?"
     );
     if (!confirmed) return;
 
     setRollingBackRev(targetRevision);
     setBannerMessage(null);
     try {
-      const nextPub = await adminFetch<PublishedConfigRecord>("rollback", {
+      await adminFetch<PublishedConfigRecord>("rollback", {
         method: "POST",
         body: JSON.stringify({
           targetRevision,
           expectedCurrentRevision: published.revision,
-          summary: `Rolled back to revision #${targetRevision}`,
+          summary: "Restored earlier published settings",
         }),
       });
       await loadWorkspace(false);
       setBannerMessage({
         kind: "success",
-        title: `Rolled Back to Revision #${targetRevision}`,
-        text: `Live configuration is now revision #${nextPub.revision}.`,
+        title: "Previous settings restored",
+        text: "The selected settings have been published back to live Laterbox.",
       });
     } catch (err) {
-      const normalized = normalizeThrownError(err, "Rollback failed.");
+      const normalized = normalizeThrownError(err, "Could not restore those settings.");
       setBannerMessage({
         kind: "danger",
-        title: "Rollback failed",
+        title: "Restore failed",
         text: normalized.message,
         showReload: normalized.isConflict,
       });
@@ -659,10 +733,7 @@ export function ControlCentreShell({
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => {
-                        setActiveSection(item.id);
-                        setMobileNavOpen(false);
-                      }}
+                      onClick={() => requestSectionChange(item.id)}
                       className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors cursor-pointer ${
                         active
                           ? "bg-[var(--accent-container)] text-[var(--accent-primary)] font-semibold"
@@ -787,15 +858,15 @@ export function ControlCentreShell({
                   onClick={() => void handleOpenPublishModal()}
                   disabled={
                     !draftConfig ||
-                    savingDraft ||
+                    !dirty ||
                     validating ||
                     publishing ||
                     loadingWorkspace ||
                     validationErrors.length > 0
                   }
-                  className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-2 text-xs font-medium text-[var(--accent-on)] disabled:opacity-45 cursor-pointer"
+                  className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-2 text-xs font-medium text-[var(--accent-on)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
                 >
-                  {savingDraft || validating
+                  {validating
                     ? "Checking changes…"
                     : publishing
                     ? "Publishing…"
@@ -821,7 +892,7 @@ export function ControlCentreShell({
                     onClick={() => void loadWorkspace(true)}
                     className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1 text-xs font-medium cursor-pointer"
                   >
-                    Reload Latest
+                    Discard Local Edits &amp; Reload Latest
                   </button>
                 ) : undefined
               }
@@ -847,7 +918,7 @@ export function ControlCentreShell({
                   latestAndroidTag={latestAndroidRelease.tagName}
                   latestAndroidVersionCode={latestAndroidRelease.versionCode}
                   dirty={dirty}
-                  onOpenSection={setActiveSection}
+                  onOpenSection={requestSectionChange}
                   onOpenPublish={() => void handleOpenPublishModal()}
                 />
               )}
@@ -943,8 +1014,31 @@ export function ControlCentreShell({
         validation={validationResult}
         compatibilityNotes={compatibilityNotes}
         publishing={publishing}
-        onClose={() => setPublishModalOpen(false)}
+        onClose={() => {
+          setPublishModalOpen(false);
+          setPendingSectionAfterPublish(null);
+        }}
         onConfirmPublish={handleConfirmPublish}
+      />
+
+      <UnsavedChangesBottomSheet
+        open={pendingLeaveTarget !== null}
+        publishing={publishing || validating}
+        targetLabel={
+          pendingLeaveTarget?.type === "section"
+            ? ALL_NAV_ITEMS.find((i) => i.id === pendingLeaveTarget.section)?.label
+            : undefined
+        }
+        onPublishChanges={() => {
+          const target = pendingLeaveTarget;
+          if (target?.type === "section") {
+            setPendingSectionAfterPublish(target.section);
+          }
+          setPendingLeaveTarget(null);
+          void handleOpenPublishModal();
+        }}
+        onDiscardChanges={handleDiscardLocalChanges}
+        onContinueEditing={() => setPendingLeaveTarget(null)}
       />
     </div>
   );
