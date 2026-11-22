@@ -366,3 +366,44 @@ test("formatUtcTimestamp formats timestamps in UTC and publish summaries cover m
   });
   assert.equal(analyticsErr.section, "analytics");
 });
+
+test("resolveAnalyticsControlPresentation separates published status from unpublished draft edits", async () => {
+  const { resolveAnalyticsControlPresentation } = await import(
+    "../control-centre/analytics-status.ts"
+  );
+
+  // Active live + local unpublished pause -> MUST stay Collecting live and NEVER say Paused globally
+  const unpublishedPause = resolveAnalyticsControlPresentation({
+    publishedCollectionEnabled: true,
+    draftCollectionEnabled: false,
+    publishedPausedReason: "",
+    draftPausedReason: "Incident check",
+  });
+  assert.equal(unpublishedPause.liveBadge.label, "Live: Collecting by default");
+  assert.equal(unpublishedPause.liveBadge.tone, "success");
+  assert.ok(!unpublishedPause.liveBadge.label.includes("Paused globally"));
+  assert.equal(unpublishedPause.draftBadge?.label, "Unpublished draft: Pause queued");
+  assert.equal(unpublishedPause.isDirty, true);
+
+  // Published pause -> shows Live: Paused globally and no draft badge when clean
+  const publishedPause = resolveAnalyticsControlPresentation({
+    publishedCollectionEnabled: false,
+    draftCollectionEnabled: false,
+    publishedPausedReason: "Incident check",
+    draftPausedReason: "Incident check",
+  });
+  assert.equal(publishedPause.liveBadge.label, "Live: Paused globally");
+  assert.equal(publishedPause.liveBadge.tone, "warning");
+  assert.equal(publishedPause.draftBadge, null);
+  assert.equal(publishedPause.isDirty, false);
+
+  // Paused live + local unpublished resume -> still shows Live: Paused globally until published
+  const unpublishedResume = resolveAnalyticsControlPresentation({
+    publishedCollectionEnabled: false,
+    draftCollectionEnabled: true,
+    publishedPausedReason: "Incident check",
+    draftPausedReason: "",
+  });
+  assert.equal(unpublishedResume.liveBadge.label, "Live: Paused globally");
+  assert.equal(unpublishedResume.draftBadge?.label, "Unpublished draft: Resume queued");
+});

@@ -577,6 +577,7 @@ export function ControlCentreShell({
         adminFetch<AdminOverview>("overview").catch(() => null),
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
         adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
+        loadAnalytics(analyticsRange, true),
       ]);
       if (ov) setOverview(ov);
       if (revRes) setRevisions(revRes.revisions || []);
@@ -598,6 +599,7 @@ export function ControlCentreShell({
           adminFetch<AdminOverview>("overview").catch(() => null),
           adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
           adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
+          loadAnalytics(analyticsRange, true),
         ]);
         if (latestPub) setPublished(latestPub);
         if (latestOv) setOverview(latestOv);
@@ -641,7 +643,7 @@ export function ControlCentreShell({
           summary: "Restored earlier published settings",
         }),
       });
-      await loadWorkspace(false);
+      await Promise.all([loadWorkspace(false), loadAnalytics(analyticsRange, true)]);
       setBannerMessage({
         kind: "success",
         title: "Previous settings restored",

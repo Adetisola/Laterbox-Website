@@ -9,6 +9,7 @@ import type {
   ConfigPayload,
 } from "@/lib/control-centre/types";
 import { formatUtcTimestamp } from "@/lib/control-centre/bff-helpers";
+import { resolveAnalyticsControlPresentation } from "@/lib/control-centre/analytics-status";
 import {
   AlertBanner,
   FormField,
@@ -63,28 +64,35 @@ export function AnalyticsSection({
 
   const publishedCollectionEnabled =
     publishedConfig?.analytics?.collectionEnabled ?? data?.collectionEnabled ?? true;
+  const publishedPausedReason =
+    publishedConfig?.analytics?.pausedReason ?? data?.pausedReason ?? "";
   const draftCollectionEnabled =
     draftConfig?.analytics?.collectionEnabled ?? publishedCollectionEnabled;
-  const draftPausedReason = draftConfig?.analytics?.pausedReason ?? data?.pausedReason ?? "";
-  const analyticsControlDirty =
-    Boolean(draftConfig && publishedConfig) &&
-    (Boolean(publishedConfig?.analytics?.collectionEnabled ?? true) !== Boolean(draftCollectionEnabled) ||
-      (publishedConfig?.analytics?.pausedReason ?? "") !== draftPausedReason);
+  const draftPausedReason = draftConfig?.analytics?.pausedReason ?? publishedPausedReason;
+
+  const controlPresentation = resolveAnalyticsControlPresentation({
+    publishedCollectionEnabled,
+    draftCollectionEnabled,
+    publishedPausedReason,
+    draftPausedReason,
+  });
 
   return (
     <div className="space-y-6 min-w-0">
-      {/* Global Analytics Data Collection Switch */}
+      {/* Administrative Emergency Control for Built-in Product Analytics */}
       {draftConfig && onChange && (
         <SectionCard
-          title="Analytics Data Collection"
-          description="Built-in, default-enabled product and reliability analytics across Laterbox Android installations."
+          title="Administrative Emergency Control"
+          description="Built-in, default-enabled product and reliability analytics across Laterbox Android installations. Pause only during incidents or maintenance."
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge tone={draftCollectionEnabled ? "success" : "warning"}>
-                {draftCollectionEnabled ? "Collecting by default" : "Paused globally"}
+              <StatusBadge tone={controlPresentation.liveBadge.tone}>
+                {controlPresentation.liveBadge.label}
               </StatusBadge>
-              {analyticsControlDirty && (
-                <StatusBadge tone="accent">Pending publish</StatusBadge>
+              {controlPresentation.draftBadge && (
+                <StatusBadge tone={controlPresentation.draftBadge.tone}>
+                  {controlPresentation.draftBadge.label}
+                </StatusBadge>
               )}
             </div>
           }
@@ -93,10 +101,10 @@ export function AnalyticsSection({
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4">
               <div className="min-w-0 space-y-1">
                 <p className="text-xs font-semibold text-[var(--text-primary)]">
-                  Collect built-in product &amp; reliability analytics
+                  Built-in product &amp; reliability analytics collection
                 </p>
                 <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                  When paused, the backend analytics endpoint rejects new event writes cleanly without interrupting app features. Publish Changes after toggling to apply live.
+                  When paused live, the backend rejects new event writes cleanly without interrupting app features. Changes apply only after you Publish Changes.
                 </p>
               </div>
               <button
@@ -119,9 +127,17 @@ export function AnalyticsSection({
                     : "border-[var(--status-warning)]/40 bg-[var(--status-warning-bg)] text-[var(--status-warning)] hover:opacity-90"
                 }`}
               >
-                {draftCollectionEnabled ? "Active — Pause collection" : "Paused — Resume collection"}
+                {controlPresentation.actionButtonLabel}
               </button>
             </div>
+
+            {controlPresentation.pendingExplanation && (
+              <AlertBanner
+                tone="info"
+                title="Unpublished local draft change"
+                message={controlPresentation.pendingExplanation}
+              />
+            )}
 
             {!draftCollectionEnabled && (
               <FormField

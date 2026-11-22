@@ -37,7 +37,7 @@ export function ApplicationConfigSection({
               max={86400}
               value={config.general.minRefreshIntervalSeconds}
               onChange={(e) => {
-                const val = Math.max(60, Math.min(86400, Number(e.target.value) || 900));
+                const val = Math.max(60, Math.min(86400, Number(e.target.value) || 60));
                 onChange((prev) => ({
                   ...prev,
                   general: { ...prev.general, minRefreshIntervalSeconds: val },
