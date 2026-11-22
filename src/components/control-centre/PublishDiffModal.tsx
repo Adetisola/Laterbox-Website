@@ -28,10 +28,15 @@ export function PublishDiffModal({
   onConfirmPublish,
 }: PublishDiffModalProps) {
   const [summary, setSummary] = useState("");
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ baseRevision: number; message: string } | null>(
+    null
+  );
+  const submittingRef = React.useRef(false);
 
   if (!open) return null;
 
+  const localError =
+    errorState && errorState.baseRevision === baseRevision ? errorState.message : null;
   const isValid = Boolean(validation?.valid);
   const canPublish = isValid && !publishing;
   const describedIssues = (validation?.errors || []).map(describeValidationIssue);
@@ -42,15 +47,18 @@ export function PublishDiffModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setLocalError(null);
-    if (!canPublish) return;
+    if (!canPublish || submittingRef.current) return;
+    submittingRef.current = true;
+    setErrorState(null);
     const effectiveSummary = summary.trim() || fallbackSummary;
     try {
       await onConfirmPublish(effectiveSummary);
       setSummary("");
     } catch (err) {
       const normalized = normalizeThrownError(err, "Failed to publish configuration.");
-      setLocalError(normalized.message);
+      setErrorState({ baseRevision, message: normalized.message });
+    } finally {
+      submittingRef.current = false;
     }
   }
 

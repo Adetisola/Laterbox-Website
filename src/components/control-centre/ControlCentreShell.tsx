@@ -453,16 +453,39 @@ export function ControlCentreShell({
       const savedOk = await handleSaveDraft();
       if (!savedOk) return;
     }
-    const val = await handleValidateDraft();
+    const [val, latestPub, latestOv] = await Promise.all([
+      handleValidateDraft(),
+      adminFetch<PublishedConfigRecord>("published").catch(() => null),
+      adminFetch<AdminOverview>("overview").catch(() => null),
+    ]);
+    if (latestPub) setPublished(latestPub);
+    if (latestOv) setOverview(latestOv);
     if (val) {
       setPublishModalOpen(true);
     }
   }
 
   async function handleConfirmPublish(summary: string) {
-    if (!published) return;
+    if (!published || publishing) return;
     setPublishing(true);
     try {
+      const latestPubBeforePublish = await adminFetch<PublishedConfigRecord>("published").catch(
+        () => published
+      );
+      if (latestPubBeforePublish.revision !== published.revision) {
+        setPublished(latestPubBeforePublish);
+        const latestOv = await adminFetch<AdminOverview>("overview").catch(() => null);
+        if (latestOv) setOverview(latestOv);
+        throw new AdminApiError({
+          status: 409,
+          code: "http_409",
+          message: `Live configuration updated to revision #${latestPubBeforePublish.revision}. Review the updated revision number and tap Publish again.`,
+          validationErrors: [],
+          isConflict: true,
+          isAuthError: false,
+        });
+      }
+
       const nextPub = await adminFetch<PublishedConfigRecord>("publish", {
         method: "POST",
         body: JSON.stringify({
@@ -481,9 +504,26 @@ export function ControlCentreShell({
     } catch (err) {
       const normalized = normalizeThrownError(err, "Failed publishing configuration.");
       if (normalized.isConflict) {
+        const [latestPub, latestOv, revRes, audRes] = await Promise.all([
+          adminFetch<PublishedConfigRecord>("published").catch(() => null),
+          adminFetch<AdminOverview>("overview").catch(() => null),
+          adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
+          adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
+        ]);
+        if (latestPub) setPublished(latestPub);
+        if (latestOv) setOverview(latestOv);
+        if (revRes) setRevisions(revRes.revisions || []);
+        if (audRes) setAuditEvents(audRes.events || []);
+        if (draftConfig) {
+          const reval = await adminFetch<DraftValidationResult>("draft/validate", {
+            method: "POST",
+            body: JSON.stringify({ config: draftConfig }),
+          }).catch(() => null);
+          if (reval) setValidationResult(reval);
+        }
         setBannerMessage({
           kind: "warning",
-          title: "Revision conflict detected (your draft is preserved)",
+          title: "Revision updated while reviewing (your draft is preserved)",
           text: normalized.message,
           showReload: true,
         });
