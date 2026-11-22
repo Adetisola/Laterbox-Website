@@ -541,7 +541,7 @@ async function fetchBackendDetailMetadata(
       {
         headers,
         next: { revalidate: 1800 },
-        signal: AbortSignal.timeout(2500),
+        signal: AbortSignal.timeout(5500),
       }
     );
     if (!res.ok) return null;
