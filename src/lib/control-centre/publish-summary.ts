@@ -6,7 +6,7 @@ import type {
 } from "./types.ts";
 
 export interface FriendlyChangeItem {
-  category: "Features" | "Maintenance" | "Announcements" | "Home Layout" | "App Version" | "Settings";
+  category: "Features" | "Maintenance" | "Announcements" | "Home Layout" | "App Version" | "Analytics" | "Settings";
   title: string;
   effect: string;
   tone: "success" | "warning" | "danger" | "neutral";
@@ -181,18 +181,61 @@ export function summarizePendingConfigChanges(
   // 5. Version Policy changes
   if (JSON.stringify(published.versionPolicy) !== JSON.stringify(draft.versionPolicy)) {
     const vp = draft.versionPolicy;
+    const mode = vp.enforcementMode || (vp.enforcementEnabled ? "enforce" : "disabled");
+    const minLabel = vp.minimumSupportedTag
+      ? `${vp.minimumSupportedTag} (Build ${vp.minimumSupportedVersionCode})`
+      : `Build ${vp.minimumSupportedVersionCode}`;
+    const recLabel = vp.recommendedTag
+      ? `${vp.recommendedTag} (Build ${vp.recommendedVersionCode})`
+      : `Build ${vp.recommendedVersionCode}`;
+
+    if (mode === "enforce" && vp.minimumSupportedVersionCode > 0) {
+      items.push({
+        category: "App Version",
+        title: `Enforcing minimum app version ${vp.minimumSupportedTag || `Build ${vp.minimumSupportedVersionCode}`}`,
+        effect: `Android builds below ${minLabel} will immediately receive HTTP 426 Upgrade Required on API requests and see a non-dismissible Update Required dialog.${vp.recommendedVersionCode > 0 ? ` Recommended update: ${recLabel}.` : ""}`,
+        tone: "danger",
+      });
+    } else if (mode === "monitor" && vp.minimumSupportedVersionCode > 0) {
+      items.push({
+        category: "App Version",
+        title: `Monitoring minimum app version ${vp.minimumSupportedTag || `Build ${vp.minimumSupportedVersionCode}`}`,
+        effect: `Logs compatibility telemetry against ${minLabel} without blocking older installs.${vp.recommendedVersionCode > 0 ? ` Recommended update: ${recLabel}.` : ""}`,
+        tone: "warning",
+      });
+    } else {
+      items.push({
+        category: "App Version",
+        title: "Minimum version requirement disabled",
+        effect:
+          vp.recommendedVersionCode > 0
+            ? `No builds are blocked; older installs receive a dismissible update card recommending ${recLabel}.`
+            : "All app builds are allowed and no update prompts are active.",
+        tone: "neutral",
+      });
+    }
+  }
+
+  // 6. Analytics & Data Collection settings
+  const prevAnalytics = published.analytics ?? { collectionEnabled: true, pausedReason: "" };
+  const nextAnalytics = draft.analytics ?? { collectionEnabled: true, pausedReason: "" };
+  if (
+    Boolean(prevAnalytics.collectionEnabled) !== Boolean(nextAnalytics.collectionEnabled) ||
+    (prevAnalytics.pausedReason || "") !== (nextAnalytics.pausedReason || "")
+  ) {
     items.push({
-      category: "App Version",
-      title: vp.enforcementEnabled ? "Required minimum app version updated" : "Update prompt settings updated",
-      effect:
-        vp.minimumSupportedVersionCode > 0
-          ? `Minimum supported build is vCode ${vp.minimumSupportedVersionCode}; recommended is vCode ${vp.recommendedVersionCode}.`
-          : `Recommended app build is vCode ${vp.recommendedVersionCode}.`,
-      tone: vp.enforcementEnabled ? "warning" : "neutral",
+      category: "Analytics",
+      title: nextAnalytics.collectionEnabled
+        ? "Resuming built-in product analytics"
+        : "Pausing built-in product analytics globally",
+      effect: nextAnalytics.collectionEnabled
+        ? "Android installations and the backend analytics ingestion endpoint will accept standard product and reliability signals."
+        : `Pauses analytics ingestion on the backend${nextAnalytics.pausedReason ? ` (${nextAnalytics.pausedReason})` : ""} while keeping all app features running normally.`,
+      tone: nextAnalytics.collectionEnabled ? "success" : "warning",
     });
   }
 
-  // 6. General / Timing settings
+  // 7. General / Timing settings
   if (
     published.general.minRefreshIntervalSeconds !== draft.general.minRefreshIntervalSeconds ||
     published.general.staleCacheMaxAgeSeconds !== draft.general.staleCacheMaxAgeSeconds ||

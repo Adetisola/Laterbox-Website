@@ -124,6 +124,7 @@ export function formatUtcTimestamp(iso: string | null | undefined): string {
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: "UTC",
     timeZoneName: "short",
   });
 }

@@ -234,23 +234,37 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
     const sub = field.replace(/^versionPolicy\.?/, "");
     const labelMap: Record<string, string> = {
       minimumSupportedVersionCode: "Minimum Supported Version Code",
+      minimumSupportedTag: "Minimum Supported Release Tag",
       recommendedVersionCode: "Recommended Version Code",
       enforcementEnabled: "Enforce Minimum Version",
+      enforcementMode: "Rollout Enforcement Mode",
       recommendedTag: "Recommended Release Tag",
       updateMessage: "Update Prompt Message",
     };
     const fieldLabel = labelMap[sub] || "Version & Release Policy";
     const fixHint =
-      sub === "minimumSupportedVersionCode"
-        ? "Set Minimum Supported Version Code > 0 when enforcement is enabled, and keep it ≤ Recommended Version Code."
-        : "Verify version codes are non-negative integers and text contains no HTML/script tags.";
+      sub === "minimumSupportedVersionCode" || sub === "enforcementMode"
+        ? "Choose a minimum supported release (> 0) for Monitor/Enforce modes and keep it <= the Recommended release."
+        : "Verify version selections are valid and text contains no HTML/script tags.";
     return {
       field,
       section: "version",
-      sectionLabel: "Version & Compatibility",
+      sectionLabel: "App Version Rules",
       fieldLabel,
       message: msg,
       fixHint,
+    };
+  }
+
+  if (field.startsWith("analytics")) {
+    const sub = field.replace(/^analytics\.?/, "");
+    return {
+      field,
+      section: "analytics",
+      sectionLabel: "Analytics & Data Collection",
+      fieldLabel: sub === "pausedReason" ? "Pause Reason" : "Global Collection Status",
+      message: msg,
+      fixHint: "Keep any pause reason under 240 characters with plain text only.",
     };
   }
 

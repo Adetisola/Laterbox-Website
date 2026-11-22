@@ -42,10 +42,19 @@ export interface GeneralPolicy {
   staleCacheMaxAgeSeconds: number;
 }
 
+export type VersionEnforcementMode = "disabled" | "monitor" | "enforce";
+
+export interface AnalyticsControlConfig {
+  collectionEnabled: boolean;
+  pausedReason: string;
+}
+
 export interface VersionPolicy {
   minimumSupportedVersionCode: number;
   recommendedVersionCode: number;
   enforcementEnabled: boolean;
+  enforcementMode?: VersionEnforcementMode;
+  minimumSupportedTag?: string;
   recommendedTag: string;
   updateMessage: string;
 }
@@ -107,6 +116,7 @@ export interface ConfigPayload {
   announcements: AnnouncementItem[];
   features: Record<string, boolean>;
   ui: UiConfiguration;
+  analytics?: AnalyticsControlConfig;
 }
 
 export interface PublishedConfigRecord {
@@ -230,6 +240,7 @@ export interface AnalyticsKpis {
   liveActiveSessions: number;
   liveActiveInstalls?: number;
   activeInstalls: number;
+  knownInstalls?: number;
   dau?: number;
   wau?: number;
   mau?: number;
@@ -237,6 +248,7 @@ export interface AnalyticsKpis {
   totalEvents: number;
   totalScreenViews: number;
   totalFeatureUses: number;
+  totalErrorEvents?: number;
 }
 
 export interface AnalyticsTrendPoint {
@@ -254,6 +266,23 @@ export interface AnalyticsRankedItem {
   count: number;
 }
 
+export interface AnalyticsPerformanceItem {
+  id: string;
+  label: string;
+  count: number;
+  avgMs: number;
+  p95Ms: number;
+}
+
+export interface VersionEnforcementTelemetry {
+  mode?: VersionEnforcementMode;
+  supported?: number;
+  belowMinimum?: number;
+  missingVersion?: number;
+  malformedVersion?: number;
+  blocked?: number;
+}
+
 export interface AnalyticsVersionBucket {
   label: string;
   versionName?: string;
@@ -266,6 +295,8 @@ export interface AnalyticsOverview {
   range: AnalyticsRange;
   generatedAt: string;
   liveWindowMinutes: number;
+  collectionEnabled?: boolean;
+  pausedReason?: string;
   retentionDays?: number;
   ttlPolicyConfirmed?: boolean;
   ttlPolicyNote?: string;
@@ -275,4 +306,7 @@ export interface AnalyticsOverview {
   topScreens: AnalyticsRankedItem[];
   topFeatures: AnalyticsRankedItem[];
   versionDistribution: AnalyticsVersionBucket[];
+  errorBreakdown?: AnalyticsRankedItem[];
+  performanceSummary?: AnalyticsPerformanceItem[];
+  versionEnforcementSummary?: VersionEnforcementTelemetry;
 }

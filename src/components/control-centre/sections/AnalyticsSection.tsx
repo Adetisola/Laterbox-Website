@@ -6,12 +6,15 @@ import type {
   AnalyticsRange,
   AnalyticsRankedItem,
   AnalyticsTrendPoint,
+  ConfigPayload,
 } from "@/lib/control-centre/types";
 import { formatUtcTimestamp } from "@/lib/control-centre/bff-helpers";
 import {
   AlertBanner,
+  FormField,
   SectionCard,
   StatusBadge,
+  inputClassName,
 } from "@/components/control-centre/ui/AdminPrimitives";
 
 interface AnalyticsSectionProps {
@@ -21,6 +24,9 @@ interface AnalyticsSectionProps {
   error: string | null;
   onRangeChange: (nextRange: AnalyticsRange) => void;
   onRefresh: () => void;
+  draftConfig?: ConfigPayload | null;
+  publishedConfig?: ConfigPayload | null;
+  onChange?: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
 }
 
 const RANGE_OPTIONS: Array<{ value: AnalyticsRange; label: string; longLabel: string }> = [
@@ -41,23 +47,118 @@ export function AnalyticsSection({
   error,
   onRangeChange,
   onRefresh,
+  draftConfig,
+  publishedConfig,
+  onChange,
 }: AnalyticsSectionProps) {
   const kpis = data?.kpis;
   const trend = data?.trend ?? [];
   const topFeatures = data?.topFeatures ?? [];
   const topScreens = data?.topScreens ?? [];
+  const errorBreakdown = data?.errorBreakdown ?? [];
+  const performanceSummary = data?.performanceSummary ?? [];
   const versions = data?.versionDistribution ?? [];
   const missingVersionCount = data?.missingVersionInstallCount ?? 0;
   const periodLabel = describeAnalyticsRange(range);
 
+  const publishedCollectionEnabled =
+    publishedConfig?.analytics?.collectionEnabled ?? data?.collectionEnabled ?? true;
+  const draftCollectionEnabled =
+    draftConfig?.analytics?.collectionEnabled ?? publishedCollectionEnabled;
+  const draftPausedReason = draftConfig?.analytics?.pausedReason ?? data?.pausedReason ?? "";
+  const analyticsControlDirty =
+    Boolean(draftConfig && publishedConfig) &&
+    (Boolean(publishedConfig?.analytics?.collectionEnabled ?? true) !== Boolean(draftCollectionEnabled) ||
+      (publishedConfig?.analytics?.pausedReason ?? "") !== draftPausedReason);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
+      {/* Global Analytics Data Collection Switch */}
+      {draftConfig && onChange && (
+        <SectionCard
+          title="Analytics Data Collection"
+          description="Built-in, default-enabled product and reliability analytics across Laterbox Android installations."
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge tone={draftCollectionEnabled ? "success" : "warning"}>
+                {draftCollectionEnabled ? "Collecting by default" : "Paused globally"}
+              </StatusBadge>
+              {analyticsControlDirty && (
+                <StatusBadge tone="accent">Pending publish</StatusBadge>
+              )}
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4">
+              <div className="min-w-0 space-y-1">
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  Collect built-in product &amp; reliability analytics
+                </p>
+                <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  When paused, the backend analytics endpoint rejects new event writes cleanly without interrupting app features. Publish Changes after toggling to apply live.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={draftCollectionEnabled}
+                onClick={() => {
+                  const nextEnabled = !draftCollectionEnabled;
+                  onChange((prev) => ({
+                    ...prev,
+                    analytics: {
+                      collectionEnabled: nextEnabled,
+                      pausedReason: nextEnabled ? "" : prev.analytics?.pausedReason ?? "",
+                    },
+                  }));
+                }}
+                className={`shrink-0 self-start sm:self-center rounded-lg border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                  draftCollectionEnabled
+                    ? "border-[var(--status-success)]/40 bg-[var(--status-success-bg)] text-[var(--status-success)] hover:opacity-90"
+                    : "border-[var(--status-warning)]/40 bg-[var(--status-warning-bg)] text-[var(--status-warning)] hover:opacity-90"
+                }`}
+              >
+                {draftCollectionEnabled ? "Active — Pause collection" : "Paused — Resume collection"}
+              </button>
+            </div>
+
+            {!draftCollectionEnabled && (
+              <FormField
+                label="Operational pause reason (optional)"
+                htmlFor="field-analytics.pausedReason"
+                helperText="Recorded in Control Centre audit history (plain text, up to 240 characters)."
+              >
+                <input
+                  id="field-analytics.pausedReason"
+                  type="text"
+                  maxLength={240}
+                  value={draftPausedReason}
+                  onChange={(e) => {
+                    const pausedReason = e.target.value;
+                    onChange((prev) => ({
+                      ...prev,
+                      analytics: {
+                        collectionEnabled: false,
+                        pausedReason,
+                      },
+                    }));
+                  }}
+                  placeholder="e.g. Investigating analytics storage or scheduled maintenance"
+                  className={inputClassName(false)}
+                />
+              </FormField>
+            )}
+          </div>
+        </SectionCard>
+      )}
+
       <SectionCard
         title="App Activity & Usage"
         description={
           data
-            ? `${periodLabel} • Refreshes automatically every 45 seconds • Updated ${formatUtcTimestamp(data.generatedAt)}`
-            : "Privacy-first activity summary from Laterbox installations where anonymous analytics is enabled."
+            ? `${periodLabel} • Refreshes every 45 seconds • Updated ${formatUtcTimestamp(data.generatedAt)}`
+            : "Built-in, default-enabled pseudonymous usage and reliability summary from Laterbox installations."
         }
         actions={
           <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
@@ -115,7 +216,7 @@ export function AnalyticsSection({
             <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 flex flex-col justify-between gap-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  Currently active
+                  Live sessions (estimate)
                 </span>
                 <StatusBadge tone="success">Live</StatusBadge>
               </div>
@@ -133,42 +234,54 @@ export function AnalyticsSection({
                     {formatCount(kpis?.liveActiveInstalls ?? 0)}
                   </p>
                   <p className="text-[11px] font-medium text-[var(--text-secondary)]">
-                    Devices currently active
+                    Active installations
                   </p>
                 </div>
               </div>
               <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
-                Sessions with a heartbeat in the last {data?.liveWindowMinutes ?? 5} minutes. One
-                app installation can have more than one session, and offline replays are excluded.
+                Sessions with a heartbeat in the last {data?.liveWindowMinutes ?? 5} minutes. Offline replays are excluded.
               </p>
             </div>
 
-            {/* B. Active installations */}
+            {/* B. Known & Active Installations */}
             <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 flex flex-col justify-between gap-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  Devices active in this period
+                  Installations
                 </span>
                 <StatusBadge tone="accent">{periodLabel}</StatusBadge>
               </div>
               <div>
-                <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight">
-                  {formatCount(kpis?.activeInstalls ?? 0)}
-                </p>
-                <p className="text-[11px] font-medium text-[var(--text-secondary)]">
-                  Anonymous installations ({periodLabel.toLowerCase()})
-                </p>
+                <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+                  <div>
+                    <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight">
+                      {formatCount(kpis?.activeInstalls ?? 0)}
+                    </p>
+                    <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                      Active ({periodLabel.toLowerCase()})
+                    </p>
+                  </div>
+                  {kpis?.knownInstalls !== undefined && (
+                    <div>
+                      <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight">
+                        {formatCount(kpis.knownInstalls)}
+                      </p>
+                      <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        Known ({data?.retentionDays ?? 45}d)
+                      </p>
+                    </div>
+                  )}
+                </div>
                 {kpis?.dau !== undefined && kpis?.wau !== undefined && kpis?.mau !== undefined && (
                   <ul className="mt-2 space-y-0.5 text-[11px] text-[var(--text-secondary)]">
-                    <li>Active installations in the last 24 hours: {formatCount(kpis.dau)}</li>
-                    <li>Active installations in the last 7 days: {formatCount(kpis.wau)}</li>
-                    <li>Active installations in the last 30 days: {formatCount(kpis.mau)}</li>
+                    <li>24h active (DAU): {formatCount(kpis.dau)}</li>
+                    <li>7d active (WAU): {formatCount(kpis.wau)}</li>
+                    <li>30d active (MAU): {formatCount(kpis.mau)}</li>
                   </ul>
                 )}
               </div>
               <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
-                An installation represents an anonymous Laterbox app install on a device, not a
-                verified individual person.
+                Counts distinct pseudonymous app installations within the retained window, not verified individuals.
               </p>
             </div>
 
@@ -195,8 +308,7 @@ export function AnalyticsSection({
                 />
               </div>
               <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
-                Counts intentional opens and feature usage in {periodLabel.toLowerCase()}, separate
-                from background heartbeats.
+                Intentional app usage in {periodLabel.toLowerCase()}, separate from background keep-alive heartbeats.
               </p>
             </div>
           </div>
@@ -216,7 +328,7 @@ export function AnalyticsSection({
         )}
       </SectionCard>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 lg:grid-cols-2 min-w-0">
         <SectionCard
           title="Feature interactions"
           description={`How often Laterbox features were used during ${periodLabel.toLowerCase()}.`}
@@ -240,6 +352,64 @@ export function AnalyticsSection({
         </SectionCard>
       </div>
 
+      {/* Reliability Errors & Performance Summary */}
+      <div className="grid gap-6 lg:grid-cols-2 min-w-0">
+        <SectionCard
+          title="Reliability & Errors"
+          description={`Categorized non-personal error events observed in ${periodLabel.toLowerCase()}.`}
+          actions={
+            kpis?.totalErrorEvents !== undefined ? (
+              <StatusBadge tone={(kpis.totalErrorEvents ?? 0) > 0 ? "warning" : "neutral"}>
+                {formatCount(kpis.totalErrorEvents ?? 0)} reported
+              </StatusBadge>
+            ) : undefined
+          }
+        >
+          <RankedBarList
+            items={errorBreakdown}
+            emptyMessage="No error categories recorded in this period."
+            barColorClass="bg-[var(--status-danger)]"
+          />
+        </SectionCard>
+
+        <SectionCard
+          title="App Performance Timings"
+          description={`Latency samples reported in ${periodLabel.toLowerCase()} (average and 95th percentile).`}
+        >
+          {performanceSummary.length === 0 ? (
+            <p className="text-xs text-[var(--text-secondary)]">
+              No performance timing samples recorded in this period yet.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {performanceSummary.map((metric) => (
+                <div
+                  key={metric.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-[var(--text-primary)] break-words">
+                      {metric.label}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-tertiary)]">
+                      {formatCount(metric.count)} {metric.count === 1 ? "sample" : "samples"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3 font-mono-meta text-[11px] shrink-0">
+                    <span className="text-[var(--text-secondary)]">
+                      Avg <strong className="text-[var(--text-primary)]">{formatCount(metric.avgMs)}ms</strong>
+                    </span>
+                    <span className="text-[var(--text-secondary)]">
+                      p95 <strong className="text-[var(--text-primary)]">{formatCount(metric.p95Ms)}ms</strong>
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </SectionCard>
+      </div>
+
       <SectionCard
         title="App Version Distribution"
         description={`Latest version reported by each active installation during ${periodLabel.toLowerCase()}.`}
@@ -249,10 +419,10 @@ export function AnalyticsSection({
           <div className="mb-4">
             <AlertBanner
               tone="info"
-              title="Some installations are missing version details"
+              title="Some installations did not report version metadata"
               message={`${formatCount(missingVersionCount)} active ${
                 missingVersionCount === 1 ? "installation" : "installations"
-              } in this period did not report a complete app version. Listed percentages are calculated across all active installations in ${periodLabel.toLowerCase()} rather than scaling known versions to 100%.`}
+              } in this period had incomplete version fields. Shares below are calculated across all active installations in ${periodLabel.toLowerCase()}.`}
             />
           </div>
         )}
@@ -338,8 +508,8 @@ export function AnalyticsSection({
             </div>
 
             <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
-              Collected fields remain strictly anonymous: random installation IDs, session IDs,
-              allowlisted screen/feature IDs, app version details, and timestamps. Chat prompts,
+              Collected fields use pseudonymous app-generated identifiers: random installation and session IDs,
+              allowlisted screen/feature IDs, app version details, categorized error codes, performance timings, and timestamps. Chat prompts,
               assistant responses, movie titles, search queries, URLs, and personal user content
               are never collected.
             </p>

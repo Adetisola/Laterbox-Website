@@ -302,3 +302,67 @@ test("areConfigsEqual ignores key ordering and returns true when edits are rever
   assert.ok(structuredConflict.message.includes("Another administrator published newer live settings"));
 });
 
+test("formatUtcTimestamp formats timestamps in UTC and publish summaries cover monitor/enforce and analytics pause", async () => {
+  const { formatUtcTimestamp } = await import("../control-centre/bff-helpers.ts");
+  const { summarizePendingConfigChanges } = await import("../control-centre/publish-summary.ts");
+
+  const formatted = formatUtcTimestamp("2026-11-22T18:30:00Z");
+  assert.ok(formatted.includes("UTC"), `Expected UTC timezone in formatted date, got ${formatted}`);
+
+  const base: import("../control-centre/types.ts").ConfigPayload = {
+    schemaVersion: 1,
+    expiresAt: null,
+    general: { minRefreshIntervalSeconds: 900, staleCacheMaxAgeSeconds: 86400 },
+    versionPolicy: {
+      minimumSupportedVersionCode: 0,
+      recommendedVersionCode: 205,
+      enforcementEnabled: false,
+      enforcementMode: "disabled",
+      minimumSupportedTag: "",
+      recommendedTag: "v1.0.67",
+      updateMessage: "",
+    },
+    maintenance: {
+      enabled: false,
+      mode: "none",
+      title: "",
+      message: "",
+      allowLocalOfflineAccess: true,
+    },
+    announcements: [],
+    features: {},
+    ui: { components: [] },
+    analytics: { collectionEnabled: true, pausedReason: "" },
+  };
+
+  const nextEnforce: import("../control-centre/types.ts").ConfigPayload = {
+    ...base,
+    versionPolicy: {
+      ...base.versionPolicy,
+      minimumSupportedVersionCode: 200,
+      minimumSupportedTag: "v1.0.66",
+      enforcementMode: "enforce",
+      enforcementEnabled: true,
+    },
+    analytics: {
+      collectionEnabled: false,
+      pausedReason: "Maintenance window",
+    },
+  };
+
+  const changes = summarizePendingConfigChanges(base, nextEnforce);
+  assert.ok(changes.some((c) => c.category === "App Version" && c.tone === "danger" && c.effect.includes("426")));
+  assert.ok(changes.some((c) => c.category === "Analytics" && c.effect.includes("Maintenance window")));
+
+  const vpErr = describeValidationIssue({
+    field: "versionPolicy.enforcementMode",
+    message: "Choose a minimum version.",
+  });
+  assert.equal(vpErr.section, "version");
+
+  const analyticsErr = describeValidationIssue({
+    field: "analytics.pausedReason",
+    message: "Too long.",
+  });
+  assert.equal(analyticsErr.section, "analytics");
+});

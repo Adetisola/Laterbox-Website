@@ -79,8 +79,8 @@ const NAV_GROUPS: Array<{
       },
       {
         id: "analytics",
-        label: "Live Analytics",
-        description: "Anonymous activity trends, feature usage, and installed app versions.",
+        label: "Analytics & Data",
+        description: "Built-in usage trends, reliability metrics, and collection controls.",
       },
     ],
   },
@@ -311,12 +311,19 @@ export function ControlCentreShell({
     return () => window.clearTimeout(timer);
   }, [loadWorkspace]);
 
-  // Fetch & auto-refresh Live Analytics every 45s while visible on the analytics section
+  // Fetch Live Analytics initially (for Version Policy readiness as well) and poll every 45s on Analytics tab
   useEffect(() => {
-    if (!principal || activeSection !== "analytics") return;
+    if (!principal) return;
+    if (activeSection !== "analytics" && activeSection !== "version") return;
     const initialTimer = window.setTimeout(() => {
       void loadAnalytics(analyticsRange, false);
     }, 0);
+
+    if (activeSection !== "analytics") {
+      return () => {
+        window.clearTimeout(initialTimer);
+      };
+    }
 
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -689,8 +696,12 @@ export function ControlCentreShell({
         `Latest published APK is ${effectiveLatestAndroidRelease.tagName} (vCode ${effectiveLatestAndroidRelease.versionCode}). Remote Control Plane capabilities activate on Android vCode ${REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}+.`
       );
     }
+    const minMode =
+      draftConfig?.versionPolicy.enforcementMode ||
+      (draftConfig?.versionPolicy.enforcementEnabled ? "enforce" : "disabled");
     if (
-      draftConfig?.versionPolicy.enforcementEnabled &&
+      minMode === "enforce" &&
+      draftConfig &&
       draftConfig.versionPolicy.minimumSupportedVersionCode >
         effectiveLatestAndroidRelease.versionCode
     ) {
@@ -731,6 +742,7 @@ export function ControlCentreShell({
 
   const isConfigSection =
     activeSection === "application" ||
+    activeSection === "analytics" ||
     activeSection === "features" ||
     activeSection === "maintenance" ||
     activeSection === "ui" ||
@@ -957,6 +969,9 @@ export function ControlCentreShell({
                   error={analyticsError}
                   onRangeChange={(next) => setAnalyticsRange(next)}
                   onRefresh={() => void loadAnalytics(analyticsRange, false)}
+                  draftConfig={draftConfig}
+                  publishedConfig={published?.config ?? null}
+                  onChange={updateDraft}
                 />
               )}
 
@@ -1003,6 +1018,7 @@ export function ControlCentreShell({
                   latestAndroidRelease={effectiveLatestAndroidRelease}
                   releases={releases}
                   releasesLoading={releasesLoading}
+                  versionEnforcementSummary={analyticsData?.versionEnforcementSummary}
                   fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
                 />

@@ -199,21 +199,36 @@ export function OverviewSection({
           />
           <MetricCard
             label="App Update Policy"
-            value={minRequiredVersionLabel}
+            value={
+              overview.versionPolicy.minimumSupportedVersionCode > 0 &&
+              (overview.versionPolicy.enforcementMode || (overview.versionPolicy.enforcementEnabled ? "enforce" : "disabled")) !== "disabled"
+                ? overview.versionPolicy.minimumSupportedTag || minRequiredVersionLabel
+                : minRequiredVersionLabel
+            }
             hint={
-              overview.versionPolicy.enforcementEnabled
-                ? "Update required for older app versions"
+              (overview.versionPolicy.enforcementMode || (overview.versionPolicy.enforcementEnabled ? "enforce" : "disabled")) === "enforce"
+                ? "Blocking older builds with HTTP 426 + Update Required"
+                : overview.versionPolicy.enforcementMode === "monitor"
+                ? "Monitoring older builds without blocking access"
                 : overview.versionPolicy.recommendedTag
                 ? `Recommends updating to ${overview.versionPolicy.recommendedTag.replace(/^v/i, "")}`
-                : "Optional update reminder"
+                : "All versions allowed"
             }
             badge={
               <StatusBadge
-                tone={overview.versionPolicy.enforcementEnabled ? "danger" : "neutral"}
+                tone={
+                  (overview.versionPolicy.enforcementMode || (overview.versionPolicy.enforcementEnabled ? "enforce" : "disabled")) === "enforce"
+                    ? "danger"
+                    : overview.versionPolicy.enforcementMode === "monitor"
+                    ? "warning"
+                    : "neutral"
+                }
               >
-                {overview.versionPolicy.enforcementEnabled
-                  ? "Update required"
-                  : "Optional update reminder"}
+                {(overview.versionPolicy.enforcementMode || (overview.versionPolicy.enforcementEnabled ? "enforce" : "disabled")) === "enforce"
+                  ? "Enforcing"
+                  : overview.versionPolicy.enforcementMode === "monitor"
+                  ? "Monitor only"
+                  : "Optional reminder"}
               </StatusBadge>
             }
             actionHint="Configure update rules"
