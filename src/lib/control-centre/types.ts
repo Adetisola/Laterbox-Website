@@ -174,7 +174,7 @@ export interface AdminPrincipal {
   admin: boolean;
 }
 
-export type AnalyticsRange = "24h" | "7d" | "30d";
+export type AnalyticsRange = "24h" | "4d" | "7d" | "30d";
 
 export interface AnalyticsKpis {
   liveActiveSessions: number;
@@ -206,6 +206,8 @@ export interface AnalyticsRankedItem {
 
 export interface AnalyticsVersionBucket {
   label: string;
+  versionName?: string;
+  versionCode?: number | null;
   count: number;
   sharePercent: number;
 }
@@ -215,6 +217,9 @@ export interface AnalyticsOverview {
   generatedAt: string;
   liveWindowMinutes: number;
   retentionDays?: number;
+  ttlPolicyConfirmed?: boolean;
+  ttlPolicyNote?: string;
+  missingVersionInstallCount?: number;
   kpis: AnalyticsKpis;
   trend: AnalyticsTrendPoint[];
   topScreens: AnalyticsRankedItem[];

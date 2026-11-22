@@ -23,11 +23,16 @@ interface AnalyticsSectionProps {
   onRefresh: () => void;
 }
 
-const RANGE_OPTIONS: Array<{ value: AnalyticsRange; label: string }> = [
-  { value: "24h", label: "24 Hours" },
-  { value: "7d", label: "7 Days" },
-  { value: "30d", label: "30 Days" },
+const RANGE_OPTIONS: Array<{ value: AnalyticsRange; label: string; longLabel: string }> = [
+  { value: "4d", label: "4 Days", longLabel: "Last 4 days" },
+  { value: "24h", label: "24 Hours", longLabel: "Last 24 hours" },
+  { value: "7d", label: "7 Days", longLabel: "Last 7 days" },
+  { value: "30d", label: "30 Days", longLabel: "Last 30 days" },
 ];
+
+export function describeAnalyticsRange(range: AnalyticsRange): string {
+  return RANGE_OPTIONS.find((opt) => opt.value === range)?.longLabel ?? "Selected period";
+}
 
 export function AnalyticsSection({
   data,
@@ -42,25 +47,27 @@ export function AnalyticsSection({
   const topFeatures = data?.topFeatures ?? [];
   const topScreens = data?.topScreens ?? [];
   const versions = data?.versionDistribution ?? [];
+  const missingVersionCount = data?.missingVersionInstallCount ?? 0;
+  const periodLabel = describeAnalyticsRange(range);
 
   return (
     <div className="space-y-6">
       <SectionCard
-        title="Anonymous Usage & Session Analytics"
+        title="App Activity & Usage"
         description={
           data
-            ? `Aggregated telemetry for the last ${range === "24h" ? "24 hours" : range === "7d" ? "7 days" : "30 days"} • Generated ${formatUtcTimestamp(data.generatedAt)}`
-            : "Aggregated, privacy-first telemetry from Android clients running with analytics enabled."
+            ? `${periodLabel} • Refreshes automatically every 45 seconds • Updated ${formatUtcTimestamp(data.generatedAt)}`
+            : "Privacy-first activity summary from Laterbox installations where anonymous analytics is enabled."
         }
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
             <StatusBadge tone="accent">
-              LIVE WINDOW {data?.liveWindowMinutes ?? 5}M • AUTO-REFRESH 45S
+              {data?.liveWindowMinutes ?? 5}-min live window
             </StatusBadge>
             <div
               role="group"
-              aria-label="Analytics time range"
-              className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] p-0.5"
+              aria-label="Analytics reporting period"
+              className="flex flex-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] p-0.5 max-w-full"
             >
               {RANGE_OPTIONS.map((opt) => {
                 const active = range === opt.value;
@@ -68,8 +75,9 @@ export function AnalyticsSection({
                   <button
                     key={opt.value}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => onRangeChange(opt.value)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-mono-meta transition-colors cursor-pointer ${
+                    className={`rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer ${
                       active
                         ? "bg-[var(--surface-primary)] text-[var(--text-primary)] font-semibold shadow-xs border border-[var(--border-subtle)]"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -93,80 +101,140 @@ export function AnalyticsSection({
       >
         {error && (
           <div className="mb-4">
-            <AlertBanner tone="danger" title="Analytics fetch failed" message={error} />
+            <AlertBanner tone="danger" title="Could not load analytics" message={error} />
           </div>
         )}
 
         {!data && loading ? (
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-10 text-center text-xs font-mono-meta text-[var(--text-secondary)]">
-            Loading live analytics overview…
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-10 text-center text-xs text-[var(--text-secondary)]">
+            Loading app activity…
           </div>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <AnalyticsKpiCard
-              label="Live Active Sessions"
-              value={formatCount(kpis?.liveActiveSessions ?? 0)}
-              hint={`${formatCount(kpis?.liveActiveInstalls ?? 0)} unique installs active in ${data?.liveWindowMinutes ?? 5}m (replays excluded)`}
-              badge={<StatusBadge tone="success">LIVE</StatusBadge>}
-            />
-            <AnalyticsKpiCard
-              label="Active Installs"
-              value={formatCount(kpis?.activeInstalls ?? 0)}
-              hint={
-                kpis?.dau !== undefined && kpis?.wau !== undefined && kpis?.mau !== undefined
-                  ? `DAU ${formatCount(kpis.dau)} • WAU ${formatCount(kpis.wau)} • MAU ${formatCount(kpis.mau)}`
-                  : "Unique anonymous installation IDs in selected window"
-              }
-              badge={<StatusBadge tone="accent">{range.toUpperCase()}</StatusBadge>}
-            />
-            <AnalyticsKpiCard
-              label="Total Sessions"
-              value={formatCount(kpis?.totalSessions ?? 0)}
-              hint={`${formatCount(kpis?.totalEvents ?? 0)} total telemetry events ingested`}
-              badge={<StatusBadge tone="neutral">SESSIONS</StatusBadge>}
-            />
-            <AnalyticsKpiCard
-              label="Feature Interactions"
-              value={formatCount(kpis?.totalFeatureUses ?? 0)}
-              hint={`${formatCount(kpis?.totalScreenViews ?? 0)} allowlisted screen views`}
-              badge={<StatusBadge tone="neutral">ACTIONS</StatusBadge>}
-            />
+          <div className="grid gap-4 md:grid-cols-3">
+            {/* A. Currently active */}
+            <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  Currently active
+                </span>
+                <StatusBadge tone="success">Live</StatusBadge>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="min-w-0">
+                  <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight">
+                    {formatCount(kpis?.liveActiveSessions ?? 0)}
+                  </p>
+                  <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Active sessions
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight">
+                    {formatCount(kpis?.liveActiveInstalls ?? 0)}
+                  </p>
+                  <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Devices currently active
+                  </p>
+                </div>
+              </div>
+              <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
+                Sessions with a heartbeat in the last {data?.liveWindowMinutes ?? 5} minutes. One
+                app installation can have more than one session, and offline replays are excluded.
+              </p>
+            </div>
+
+            {/* B. Active installations */}
+            <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  Devices active in this period
+                </span>
+                <StatusBadge tone="accent">{periodLabel}</StatusBadge>
+              </div>
+              <div>
+                <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight">
+                  {formatCount(kpis?.activeInstalls ?? 0)}
+                </p>
+                <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  Anonymous installations ({periodLabel.toLowerCase()})
+                </p>
+                {kpis?.dau !== undefined && kpis?.wau !== undefined && kpis?.mau !== undefined && (
+                  <ul className="mt-2 space-y-0.5 text-[11px] text-[var(--text-secondary)]">
+                    <li>Active installations in the last 24 hours: {formatCount(kpis.dau)}</li>
+                    <li>Active installations in the last 7 days: {formatCount(kpis.wau)}</li>
+                    <li>Active installations in the last 30 days: {formatCount(kpis.mau)}</li>
+                  </ul>
+                )}
+              </div>
+              <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
+                An installation represents an anonymous Laterbox app install on a device, not a
+                verified individual person.
+              </p>
+            </div>
+
+            {/* C. Meaningful Activity */}
+            <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  Activity
+                </span>
+                <StatusBadge tone="neutral">{periodLabel}</StatusBadge>
+              </div>
+              <div className="space-y-2">
+                <ActivityRow
+                  label="App sessions started"
+                  value={formatCount(kpis?.totalSessions ?? 0)}
+                />
+                <ActivityRow
+                  label="Screens opened"
+                  value={formatCount(kpis?.totalScreenViews ?? 0)}
+                />
+                <ActivityRow
+                  label="Features used"
+                  value={formatCount(kpis?.totalFeatureUses ?? 0)}
+                />
+              </div>
+              <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
+                Counts intentional opens and feature usage in {periodLabel.toLowerCase()}, separate
+                from background heartbeats.
+              </p>
+            </div>
           </div>
         )}
       </SectionCard>
 
       <SectionCard
-        title="Activity Trend"
-        description="Time-bucketed volume across events ingested, sessions started, screen views, and feature interactions."
+        title={`Activity Trend (${periodLabel})`}
+        description="App sessions started, screens opened, and features used over the selected reporting window."
       >
         {trend.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)]">
-            No analytics events recorded yet for this window.
+            No activity recorded yet for {periodLabel.toLowerCase()}.
           </p>
         ) : (
-          <TrendChart points={trend} />
+          <TrendChart points={trend} range={range} />
         )}
       </SectionCard>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <SectionCard
-          title="Top Features"
-          description="Most used allowlisted Android product capabilities in this period."
+          title="Feature interactions"
+          description={`How often Laterbox features were used during ${periodLabel.toLowerCase()}.`}
         >
           <RankedBarList
             items={topFeatures}
-            emptyMessage="No feature interaction events recorded in this period."
+            emptyMessage="No feature interactions recorded in this period."
             barColorClass="bg-[var(--accent-primary)]"
           />
         </SectionCard>
 
         <SectionCard
-          title="Top Screens"
-          description="Navigation distribution across allowlisted top-level screens."
+          title="Most opened screens"
+          description={`How often top screens in Laterbox were visited during ${periodLabel.toLowerCase()}.`}
         >
           <RankedBarList
             items={topScreens}
-            emptyMessage="No screen view events recorded in this period."
+            emptyMessage="No screen visits recorded in this period."
             barColorClass="bg-[var(--status-success)]"
           />
         </SectionCard>
@@ -174,75 +242,145 @@ export function AnalyticsSection({
 
       <SectionCard
         title="App Version Distribution"
-        description="Distinct active installs segmented by reported Android versionName and versionCode."
+        description={`Latest version reported by each active installation during ${periodLabel.toLowerCase()}.`}
+        actions={<StatusBadge tone="neutral">{periodLabel}</StatusBadge>}
       >
-        {versions.length === 0 ? (
-          <p className="text-xs text-[var(--text-secondary)]">
-            No version metadata available in the selected window yet.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {versions.map((bucket) => (
-              <div key={bucket.label} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-3 text-xs">
-                  <span className="font-mono-meta font-medium text-[var(--text-primary)]">
-                    {bucket.label}
-                  </span>
-                  <span className="font-mono-meta text-[var(--text-secondary)]">
-                    {formatCount(bucket.count)} installs ({bucket.sharePercent.toFixed(1)}%)
-                  </span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-secondary)]">
-                  <div
-                    className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
-                    style={{ width: `${Math.min(100, Math.max(2, bucket.sharePercent))}%` }}
-                  />
-                </div>
-              </div>
-            ))}
+        {missingVersionCount > 0 && (
+          <div className="mb-4">
+            <AlertBanner
+              tone="info"
+              title="Some installations are missing version details"
+              message={`${formatCount(missingVersionCount)} active ${
+                missingVersionCount === 1 ? "installation" : "installations"
+              } in this period did not report a complete app version. Listed percentages are calculated across all active installations in ${periodLabel.toLowerCase()} rather than scaling known versions to 100%.`}
+            />
           </div>
         )}
 
-        <p className="mt-5 border-t border-[var(--border-subtle)] pt-4 text-[11px] leading-relaxed text-[var(--text-tertiary)]">
-          Privacy guarantee: Telemetry contains only random installation UUIDs, session UUIDs, allowlisted
-          screen/feature identifiers, app version metadata, and timestamps. Zero PII, URLs, prompts, media
-          titles, or user-generated content is collected. Deduplication keys, install records, and live
-          session heartbeats are tagged with {data?.retentionDays ?? 45}-day{" "}
-          <span className="font-mono-meta">expireAt</span> timestamps for Firestore TTL policies configured in
-          your Firebase project.
-        </p>
+        {versions.length === 0 ? (
+          <p className="text-xs text-[var(--text-secondary)]">
+            No version information recorded for {periodLabel.toLowerCase()} yet.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {versions.map((bucket) => {
+              const display = formatVersionBucketDisplay(bucket);
+              return (
+                <div key={bucket.label} className="space-y-1.5">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-baseline gap-2 min-w-0">
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        {display.title}
+                      </span>
+                      {display.buildLabel && (
+                        <span className="text-[11px] text-[var(--text-tertiary)]">
+                          {display.buildLabel}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[var(--text-secondary)] shrink-0">
+                      {formatCount(bucket.count)}{" "}
+                      {bucket.count === 1 ? "installation" : "installations"} (
+                      {bucket.sharePercent.toFixed(1)}%)
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-secondary)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
+                      style={{ width: `${Math.min(100, Math.max(2, bucket.sharePercent))}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </SectionCard>
+
+      <SectionCard
+        title="Advanced Analytics & Diagnostics"
+        description="Background telemetry counts, privacy boundaries, and storage retention status."
+      >
+        <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-4 text-xs">
+          <summary className="cursor-pointer select-none font-medium text-[var(--text-primary)]">
+            View raw telemetry volume &amp; retention verification details
+          </summary>
+          <div className="mt-4 space-y-4">
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-[var(--text-primary)]">
+                  Raw telemetry signals ingested ({periodLabel.toLowerCase()})
+                </span>
+                <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
+                  {formatCount(kpis?.totalEvents ?? 0)}
+                </span>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                Includes background heartbeats, session endings, and version check-in packets alongside
+                screens opened and features used. This count is kept here for diagnostics rather than
+                as a headline activity figure.
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-[var(--text-primary)]">
+                  Automatic expiration status
+                </span>
+                <StatusBadge tone={data?.ttlPolicyConfirmed ? "success" : "warning"}>
+                  {data?.ttlPolicyConfirmed ? "Confirmed active" : "Unconfirmed in Firebase"}
+                </StatusBadge>
+              </div>
+              <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                {data?.ttlPolicyNote ||
+                  `Records include ${data?.retentionDays ?? 45}-day expiration timestamps and records older than ${data?.retentionDays ?? 45} days are excluded when reading or ingesting analytics. Automatic Firestore deletion cannot be confirmed until billing and Firestore TTL policies are enabled in the Firebase project.`}
+              </p>
+            </div>
+
+            <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
+              Collected fields remain strictly anonymous: random installation IDs, session IDs,
+              allowlisted screen/feature IDs, app version details, and timestamps. Chat prompts,
+              assistant responses, movie titles, search queries, URLs, and personal user content
+              are never collected.
+            </p>
+          </div>
+        </details>
       </SectionCard>
     </div>
   );
 }
 
-function AnalyticsKpiCard({
-  label,
-  value,
-  hint,
-  badge,
-}: {
-  label: string;
-  value: string;
-  hint: string;
-  badge: React.ReactNode;
-}) {
+function ActivityRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 flex flex-col justify-between gap-2.5">
-      <div className="flex items-center justify-between gap-2 w-full">
-        <span className="text-[11px] font-mono-meta uppercase tracking-wider text-[var(--text-tertiary)]">
-          {label}
-        </span>
-        {badge}
-      </div>
-      <div>
-        <p className="font-mono-meta text-2xl font-semibold text-[var(--text-primary)] tracking-tight">
-          {value}
-        </p>
-        <p className="mt-1 text-xs text-[var(--text-secondary)] line-clamp-2">{hint}</p>
-      </div>
+    <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-primary)]/70 px-3 py-1.5 text-xs">
+      <span className="text-[var(--text-secondary)]">{label}</span>
+      <span className="font-semibold text-[var(--text-primary)]">{value}</span>
     </div>
   );
+}
+
+function formatVersionBucketDisplay(bucket: {
+  label: string;
+  versionName?: string;
+  versionCode?: number | null;
+}): { title: string; buildLabel: string | null } {
+  if (bucket.versionName) {
+    return {
+      title: `Laterbox ${bucket.versionName}`,
+      buildLabel: bucket.versionCode ? `Build ${bucket.versionCode}` : null,
+    };
+  }
+  const match = bucket.label.match(/^(.+?)\s*\((\d+)\)$/);
+  if (match) {
+    return {
+      title: `Laterbox ${match[1].trim()}`,
+      buildLabel: `Build ${match[2]}`,
+    };
+  }
+  return {
+    title: `Laterbox ${bucket.label}`,
+    buildLabel: null,
+  };
 }
 
 function RankedBarList({
@@ -266,15 +404,10 @@ function RankedBarList({
         return (
           <div key={item.id} className="space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-xs">
-              <div className="min-w-0 flex items-center gap-2">
-                <span className="font-medium text-[var(--text-primary)] truncate">
-                  {item.label}
-                </span>
-                <span className="font-mono-meta text-[10px] text-[var(--text-tertiary)] hidden sm:inline">
-                  {item.id}
-                </span>
-              </div>
-              <span className="font-mono-meta font-semibold text-[var(--text-primary)] shrink-0">
+              <span className="font-medium text-[var(--text-primary)] break-words min-w-0">
+                {item.label}
+              </span>
+              <span className="font-semibold text-[var(--text-primary)] shrink-0">
                 {formatCount(item.count)}
               </span>
             </div>
@@ -291,24 +424,35 @@ function RankedBarList({
   );
 }
 
-function TrendChart({ points }: { points: AnalyticsTrendPoint[] }) {
-  const width = 760;
-  const height = 220;
-  const padLeft = 40;
+function TrendChart({
+  points,
+  range,
+}: {
+  points: AnalyticsTrendPoint[];
+  range: AnalyticsRange;
+}) {
+  const [selectedIndex, setSelectedIndex] = React.useState<number>(Math.max(0, points.length - 1));
+  const [showRawSignals, setShowRawSignals] = React.useState(false);
+
+  const safeIdx = Math.min(Math.max(0, selectedIndex), Math.max(0, points.length - 1));
+  const selectedPoint = points[safeIdx] ?? points[points.length - 1];
+
+  const width = 640;
+  const height = 210;
+  const padLeft = 36;
   const padRight = 16;
   const padTop = 16;
-  const padBottom = 28;
+  const padBottom = 30;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
   const maxY = Math.max(
     1,
-    ...points.flatMap((p) => [
-      p.eventsCount,
-      p.screenViews,
-      p.featureUses,
-      p.sessionsStarted,
-    ])
+    ...points.flatMap((p) =>
+      showRawSignals
+        ? [p.eventsCount, p.screenViews, p.featureUses, p.sessionsStarted]
+        : [p.screenViews, p.featureUses, p.sessionsStarted]
+    )
   );
 
   const xAt = (idx: number) =>
@@ -320,24 +464,44 @@ function TrendChart({ points }: { points: AnalyticsTrendPoint[] }) {
       .map((p, idx) => `${idx === 0 ? "M" : "L"} ${xAt(idx).toFixed(1)} ${yAt(extractor(p)).toFixed(1)}`)
       .join(" ");
 
-  const labelStep = points.length <= 8 ? 1 : Math.ceil(points.length / 7);
+  const labelStep = points.length <= 5 ? 1 : Math.ceil(points.length / 5);
   const yTicks = [0, Math.round(maxY / 2), maxY];
 
+  const totalSessions = points.reduce((sum, p) => sum + p.sessionsStarted, 0);
+  const totalScreens = points.reduce((sum, p) => sum + p.screenViews, 0);
+  const totalFeatures = points.reduce((sum, p) => sum + p.featureUses, 0);
+  const hitWidth = points.length > 0 ? Math.max(16, plotW / points.length) : plotW;
+
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono-meta text-[var(--text-secondary)]">
-        <LegendItem color="var(--accent-primary)" label="Total Events" />
-        <LegendItem color="var(--status-success)" label="Screen Views" />
-        <LegendItem color="#f59e0b" label="Feature Uses" />
-        <LegendItem color="#38bdf8" label="Sessions Started" />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <LegendItem color="#38bdf8" label="App sessions started" />
+          <LegendItem color="var(--status-success)" label="Screens opened" />
+          <LegendItem color="#f59e0b" label="Features used" />
+          {showRawSignals && (
+            <LegendItem color="var(--accent-primary)" label="All telemetry signals" />
+          )}
+        </div>
+        <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={showRawSignals}
+            onChange={(e) => setShowRawSignals(e.target.checked)}
+            className="h-3.5 w-3.5 rounded accent-[var(--accent-primary)]"
+          />
+          <span>Show raw signals</span>
+        </label>
       </div>
 
-      <div className="w-full overflow-x-auto">
+      {/* Fully responsive container: scales inside parent width with ZERO horizontal scrolling */}
+      <div className="w-full">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="w-full min-w-[460px] h-56 select-none"
+          preserveAspectRatio="xMidYMid meet"
+          className="w-full h-auto max-h-60 select-none overflow-visible"
           role="img"
-          aria-label="Analytics trend chart"
+          aria-label={`Activity trend chart for ${describeAnalyticsRange(range)}`}
         >
           {yTicks.map((tick, idx) => {
             const y = yAt(tick);
@@ -352,10 +516,10 @@ function TrendChart({ points }: { points: AnalyticsTrendPoint[] }) {
                   strokeDasharray="3 3"
                 />
                 <text
-                  x={padLeft - 8}
+                  x={padLeft - 6}
                   y={y + 3}
                   textAnchor="end"
-                  className="fill-[var(--text-tertiary)] text-[10px] font-mono-meta"
+                  className="fill-[var(--text-tertiary)] text-[10px]"
                 >
                   {tick}
                 </text>
@@ -363,19 +527,34 @@ function TrendChart({ points }: { points: AnalyticsTrendPoint[] }) {
             );
           })}
 
-          <path
-            d={buildPath((p) => p.eventsCount)}
-            fill="none"
-            stroke="var(--accent-primary)"
-            strokeWidth={2.2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+          {/* Selected vertical guide */}
+          {selectedPoint && (
+            <line
+              x1={xAt(safeIdx)}
+              y1={padTop}
+              x2={xAt(safeIdx)}
+              y2={padTop + plotH}
+              stroke="var(--border-strong)"
+              strokeDasharray="2 2"
+            />
+          )}
+
+          {showRawSignals && (
+            <path
+              d={buildPath((p) => p.eventsCount)}
+              fill="none"
+              stroke="var(--accent-primary)"
+              strokeWidth={1.8}
+              strokeDasharray="4 3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
           <path
             d={buildPath((p) => p.screenViews)}
             fill="none"
             stroke="var(--status-success)"
-            strokeWidth={1.8}
+            strokeWidth={2}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -383,7 +562,7 @@ function TrendChart({ points }: { points: AnalyticsTrendPoint[] }) {
             d={buildPath((p) => p.featureUses)}
             fill="none"
             stroke="#f59e0b"
-            strokeWidth={1.8}
+            strokeWidth={2}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -391,8 +570,7 @@ function TrendChart({ points }: { points: AnalyticsTrendPoint[] }) {
             d={buildPath((p) => p.sessionsStarted)}
             fill="none"
             stroke="#38bdf8"
-            strokeWidth={1.8}
-            strokeDasharray="4 3"
+            strokeWidth={2.2}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -400,19 +578,51 @@ function TrendChart({ points }: { points: AnalyticsTrendPoint[] }) {
           {points.map((point, idx) => {
             const x = xAt(idx);
             const showLabel = idx === 0 || idx === points.length - 1 || idx % labelStep === 0;
+            const isSelected = idx === safeIdx;
             return (
               <g key={point.timestampIso}>
-                <circle cx={x} cy={yAt(point.eventsCount)} r={3} fill="var(--accent-primary)">
+                <circle
+                  cx={x}
+                  cy={yAt(point.sessionsStarted)}
+                  r={isSelected ? 4.5 : 3}
+                  fill="#38bdf8"
+                />
+                <circle
+                  cx={x}
+                  cy={yAt(point.screenViews)}
+                  r={isSelected ? 4 : 2.5}
+                  fill="var(--status-success)"
+                />
+                <circle
+                  cx={x}
+                  cy={yAt(point.featureUses)}
+                  r={isSelected ? 4 : 2.5}
+                  fill="#f59e0b"
+                />
+                <rect
+                  x={x - hitWidth / 2}
+                  y={padTop}
+                  width={hitWidth}
+                  height={plotH}
+                  fill="transparent"
+                  className="cursor-pointer"
+                  onMouseEnter={() => setSelectedIndex(idx)}
+                  onClick={() => setSelectedIndex(idx)}
+                >
                   <title>
-                    {`${point.bucketLabel}: ${point.eventsCount} events, ${point.sessionsStarted} sessions, ${point.screenViews} screens, ${point.featureUses} features`}
+                    {`${point.bucketLabel}: ${point.sessionsStarted} sessions started, ${point.screenViews} screens opened, ${point.featureUses} features used`}
                   </title>
-                </circle>
+                </rect>
                 {showLabel && (
                   <text
                     x={x}
-                    y={height - 6}
+                    y={height - 8}
                     textAnchor="middle"
-                    className="fill-[var(--text-tertiary)] text-[10px] font-mono-meta"
+                    className={`text-[10px] ${
+                      isSelected
+                        ? "fill-[var(--text-primary)] font-semibold"
+                        : "fill-[var(--text-tertiary)]"
+                    }`}
                   >
                     {point.bucketLabel}
                   </text>
@@ -422,6 +632,58 @@ function TrendChart({ points }: { points: AnalyticsTrendPoint[] }) {
           })}
         </svg>
       </div>
+
+      {/* Accessible Bucket Selector & Live Values Readout */}
+      {selectedPoint && (
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-[var(--text-primary)]">
+              Selected time bucket: {selectedPoint.bucketLabel}
+            </span>
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+              <span>Inspect bucket:</span>
+              <select
+                aria-label="Inspect chart time bucket"
+                value={safeIdx}
+                onChange={(e) => setSelectedIndex(Number(e.target.value))}
+                className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-0.5 text-xs text-[var(--text-primary)]"
+              >
+                {points.map((pt, idx) => (
+                  <option key={pt.timestampIso} value={idx}>
+                    {pt.bucketLabel}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+            <div className="rounded-lg bg-[var(--surface-primary)] px-3 py-2">
+              <p className="text-[11px] text-[var(--text-tertiary)]">App sessions started</p>
+              <p className="font-semibold text-[var(--text-primary)]">
+                {formatCount(selectedPoint.sessionsStarted)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-[var(--surface-primary)] px-3 py-2">
+              <p className="text-[11px] text-[var(--text-tertiary)]">Screens opened</p>
+              <p className="font-semibold text-[var(--text-primary)]">
+                {formatCount(selectedPoint.screenViews)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-[var(--surface-primary)] px-3 py-2 col-span-2 sm:col-span-1">
+              <p className="text-[11px] text-[var(--text-tertiary)]">Features used</p>
+              <p className="font-semibold text-[var(--text-primary)]">
+                {formatCount(selectedPoint.featureUses)}
+              </p>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-[var(--text-tertiary)]">
+            Period totals: {formatCount(totalSessions)} sessions started •{" "}
+            {formatCount(totalScreens)} screens opened • {formatCount(totalFeatures)} features used
+          </p>
+        </div>
+      )}
     </div>
   );
 }

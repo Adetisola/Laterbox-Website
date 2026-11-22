@@ -1,17 +1,19 @@
 "use client";
 
 import React from "react";
-import type { ConfigPayload } from "@/lib/control-centre/types";
+import type { ConfigPayload, PublishedConfigRecord } from "@/lib/control-centre/types";
 import { FormField, SectionCard, inputClassName } from "@/components/control-centre/ui/AdminPrimitives";
 
 interface ApplicationConfigSectionProps {
   config: ConfigPayload;
+  published?: PublishedConfigRecord | null;
   fieldErrors: Record<string, string>;
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
 }
 
 export function ApplicationConfigSection({
   config,
+  published,
   fieldErrors,
   onChange,
 }: ApplicationConfigSectionProps) {
@@ -93,8 +95,25 @@ export function ApplicationConfigSection({
 
       <SectionCard
         title="Developer Inspection (Advanced)"
-        description="Read-only technical snapshot for troubleshooting. Ordinary app management does not require inspecting JSON."
+        description="Read-only technical snapshot and internal identifiers for troubleshooting. Ordinary app management does not require inspecting this section."
       >
+        {published && (
+          <dl className="mb-4 grid gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-3.5 sm:grid-cols-3 text-xs font-mono-meta">
+            <div className="min-w-0">
+              <dt className="text-[10px] uppercase text-[var(--text-tertiary)]">Revision</dt>
+              <dd className="text-[var(--text-primary)] break-all">#{published.revision}</dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-[10px] uppercase text-[var(--text-tertiary)]">Schema</dt>
+              <dd className="text-[var(--text-primary)] break-all">v{published.schemaVersion}</dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-[10px] uppercase text-[var(--text-tertiary)]">ETag</dt>
+              <dd className="text-[var(--text-primary)] break-all">{published.etag}</dd>
+            </div>
+          </dl>
+        )}
+
         <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-3 text-xs">
           <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
             View read-only technical configuration snapshot

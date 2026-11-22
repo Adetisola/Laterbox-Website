@@ -35,87 +35,188 @@ export function OverviewSection({
 }: OverviewSectionProps) {
   const isClientCompatible =
     latestAndroidVersionCode >= REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE;
+  const activeAnnouncementsCount = (published.config.announcements || []).filter(
+    (item) => item.enabled
+  ).length;
+  const pausedFeatureCount = Math.max(
+    0,
+    overview.totalFeatureCount - overview.enabledFeatureCount
+  );
+
+  const operatingHeadline =
+    overview.maintenance.enabled && overview.maintenance.mode === "full"
+      ? "Full maintenance mode is active"
+      : overview.maintenance.enabled && overview.maintenance.mode === "partial"
+      ? "Some online services are paused"
+      : pausedFeatureCount > 0
+      ? "Operating with paused features"
+      : "Laterbox is operating normally";
+
+  const operatingTone: "success" | "warning" | "danger" =
+    overview.maintenance.enabled && overview.maintenance.mode === "full"
+      ? "danger"
+      : overview.maintenance.enabled || pausedFeatureCount > 0
+      ? "warning"
+      : "success";
+
+  const operatingBadgeLabel =
+    overview.maintenance.enabled && overview.maintenance.mode === "full"
+      ? "Maintenance Active"
+      : overview.maintenance.enabled
+      ? "Partial Maintenance"
+      : "Running Normally";
+
+  const minRequiredVersionLabel = describeVersionRequirement(
+    overview.versionPolicy.minimumSupportedVersionCode,
+    overview.versionPolicy.recommendedTag,
+    latestAndroidTag,
+    latestAndroidVersionCode
+  );
 
   return (
     <div className="space-y-6">
-      {/* Live Status Hero */}
+      {/* Operational Status Summary */}
       <SectionCard
-        title={`Published Revision #${overview.publishedRevision}`}
-        description={`${overview.publishedSummary} — published ${formatUtcTimestamp(overview.publishedAt)} by ${overview.publishedByEmail}`}
+        title={operatingHeadline}
+        description="A live summary of app availability, active notices, published release status, and pending updates."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge tone="success">LIVE REVISION #{overview.publishedRevision}</StatusBadge>
+            <StatusBadge tone={operatingTone}>{operatingBadgeLabel}</StatusBadge>
             {dirty ? (
-              <StatusBadge tone="warning">UNSAVED EDITS</StatusBadge>
-            ) : overview.hasUnpublishedChanges ? (
-              <StatusBadge tone="accent">DRAFT SAVED (UNPUBLISHED)</StatusBadge>
+              <StatusBadge tone="warning">Unpublished changes</StatusBadge>
             ) : (
-              <StatusBadge tone="neutral">DRAFT IN SYNC</StatusBadge>
+              <StatusBadge tone="neutral">All changes live</StatusBadge>
             )}
           </div>
         }
       >
+        <dl className="mb-5 grid gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5 sm:grid-cols-3 text-xs">
+          <div className="min-w-0 space-y-0.5">
+            <dt className="text-[11px] font-medium text-[var(--text-tertiary)]">
+              Last published
+            </dt>
+            <dd className="font-medium text-[var(--text-primary)] break-words">
+              {overview.publishedSummary || "Live configuration active"}
+            </dd>
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <dt className="text-[11px] font-medium text-[var(--text-tertiary)]">
+              Published by
+            </dt>
+            <dd className="font-medium text-[var(--text-primary)] break-words">
+              {overview.publishedByEmail || "Administrator"}
+            </dd>
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <dt className="text-[11px] font-medium text-[var(--text-tertiary)]">
+              Published on
+            </dt>
+            <dd className="font-medium text-[var(--text-primary)] break-words">
+              {formatUtcTimestamp(overview.publishedAt)}
+            </dd>
+          </div>
+        </dl>
+
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <MetricCard
-            label="Enabled Features"
-            value={`${overview.enabledFeatureCount} / ${overview.totalFeatureCount}`}
-            hint="Allowlisted remote capabilities"
+            label="Online Features"
+            value={
+              pausedFeatureCount === 0
+                ? "All enabled"
+                : `${pausedFeatureCount} paused`
+            }
+            hint={
+              pausedFeatureCount === 0
+                ? `${overview.enabledFeatureCount} of ${overview.totalFeatureCount} app services running`
+                : `${overview.enabledFeatureCount} of ${overview.totalFeatureCount} running (${pausedFeatureCount} paused)`
+            }
             badge={
-              <StatusBadge tone={isClientCompatible ? "success" : "warning"}>
-                {isClientCompatible
-                  ? `Active on ${latestAndroidTag}`
-                  : `Requires vCode ${REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}+`}
+              <StatusBadge tone={pausedFeatureCount === 0 ? "success" : "warning"}>
+                {pausedFeatureCount === 0 ? "Normal" : "Paused"}
               </StatusBadge>
             }
+            actionHint="Manage features"
             onClick={() => onOpenSection("features")}
           />
           <MetricCard
-            label="Maintenance State"
+            label="Notices & Maintenance"
             value={
               overview.maintenance.enabled
-                ? `${overview.maintenance.mode.toUpperCase()} ACTIVE`
-                : "Normal Operation"
+                ? overview.maintenance.mode === "full"
+                  ? "Full maintenance"
+                  : "Partial pause"
+                : activeAnnouncementsCount > 0
+                ? `${activeAnnouncementsCount} active ${
+                    activeAnnouncementsCount === 1 ? "notice" : "notices"
+                  }`
+                : "No notices active"
             }
             hint={
               overview.maintenance.enabled
-                ? overview.maintenance.title || "Active maintenance banner"
-                : "No global maintenance banner"
+                ? overview.maintenance.message.trim() ||
+                  "Maintenance strip is displayed across the app"
+                : activeAnnouncementsCount > 0
+                ? "Targeted announcements are visible inside Laterbox"
+                : "Normal operation with no visible banners"
             }
             badge={
-              <StatusBadge tone={overview.maintenance.enabled ? "warning" : "success"}>
-                {overview.maintenance.enabled ? "Notice Live" : "Healthy"}
+              <StatusBadge
+                tone={
+                  overview.maintenance.enabled
+                    ? overview.maintenance.mode === "full"
+                      ? "danger"
+                      : "warning"
+                    : activeAnnouncementsCount > 0
+                    ? "accent"
+                    : "success"
+                }
+              >
+                {overview.maintenance.enabled
+                  ? "Maintenance"
+                  : activeAnnouncementsCount > 0
+                  ? "Announcement Live"
+                  : "Clear"}
               </StatusBadge>
             }
+            actionHint="Edit notices & status"
             onClick={() => onOpenSection("maintenance")}
           />
           <MetricCard
-            label="Minimum Android Build"
-            value={
-              overview.versionPolicy.minimumSupportedVersionCode > 0
-                ? `vCode ${overview.versionPolicy.minimumSupportedVersionCode}`
-                : "Unrestricted"
-            }
+            label="Latest Published App"
+            value={`Laterbox ${(latestAndroidTag || LATEST_PUBLISHED_FALLBACK.tagName).replace(/^v/i, "")}`}
             hint={
-              overview.versionPolicy.enforcementEnabled
-                ? "Blocking update dialog enabled"
-                : "Advisory recommendation only"
+              isClientCompatible
+                ? "Supports all live Control Centre settings"
+                : "Older app build; update release recommended"
             }
             badge={
-              <StatusBadge tone={overview.versionPolicy.enforcementEnabled ? "danger" : "neutral"}>
-                {overview.versionPolicy.enforcementEnabled ? "Enforced" : "Advisory"}
+              <StatusBadge tone={isClientCompatible ? "success" : "neutral"}>
+                Current release
               </StatusBadge>
             }
+            actionHint="View update rules"
             onClick={() => onOpenSection("version")}
           />
           <MetricCard
-            label="Latest Published APK"
-            value={latestAndroidTag || LATEST_PUBLISHED_FALLBACK.tagName}
-            hint={`Schema v${overview.schemaVersion} • ETag ${published.etag}`}
+            label="App Update Policy"
+            value={minRequiredVersionLabel}
+            hint={
+              overview.versionPolicy.enforcementEnabled
+                ? "Update required for older app versions"
+                : overview.versionPolicy.recommendedTag
+                ? `Recommends updating to ${overview.versionPolicy.recommendedTag.replace(/^v/i, "")}`
+                : "Optional update reminder"
+            }
             badge={
-              <StatusBadge tone={isClientCompatible ? "success" : "neutral"}>
-                vCode {latestAndroidVersionCode}
+              <StatusBadge
+                tone={overview.versionPolicy.enforcementEnabled ? "danger" : "neutral"}
+              >
+                {overview.versionPolicy.enforcementEnabled
+                  ? "Update required"
+                  : "Optional update reminder"}
               </StatusBadge>
             }
+            actionHint="Configure update rules"
             onClick={() => onOpenSection("version")}
           />
         </div>
@@ -124,39 +225,34 @@ export function OverviewSection({
       {!isClientCompatible && (
         <AlertBanner
           tone="info"
-          title={`Latest public release (${latestAndroidTag}, vCode ${latestAndroidVersionCode}) predates Remote Control Plane`}
-          message={`Remote feature flags, maintenance banners, and SDUI components activate automatically on Android vCode ${REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}+. Publishing changes now safely stores them for compatible builds without affecting ${latestAndroidTag} users.`}
+          title={`Latest public release (${latestAndroidTag}) predates newer remote controls`}
+          message="Some remote settings activate automatically once users install the latest compatible Laterbox release. Any changes you publish are saved safely."
           action={
             <button
               type="button"
               onClick={() => onOpenSection("version")}
               className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--surface-secondary)] cursor-pointer"
             >
-              View Compatibility →
+              Open Update Rules →
             </button>
           }
         />
       )}
 
-      {overview.hasUnpublishedChanges && (
-        <div className="rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-container)] p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="min-w-0 space-y-1.5">
+      {dirty && (
+        <div className="rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-container)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="min-w-0 space-y-1">
             <p className="text-sm font-semibold text-[var(--text-primary)]">
-              Saved draft has {overview.pendingDiff.length} unpublished{" "}
-              {overview.pendingDiff.length === 1 ? "change" : "changes"}
+              You have unpublished changes ready to review
             </p>
-            <ul className="space-y-1 text-xs font-mono-meta text-[var(--text-secondary)]">
-              {overview.pendingDiff.map((line, i) => (
-                <li key={i} className="break-words">
-                  • {line}
-                </li>
-              ))}
-            </ul>
+            <p className="text-xs text-[var(--text-secondary)] break-words">
+              Your edits are only visible in this session until you click Publish Changes.
+            </p>
           </div>
           <button
             type="button"
             onClick={onOpenPublish}
-            className="shrink-0 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-2 text-xs font-medium text-[var(--accent-on)] cursor-pointer"
+            className="shrink-0 self-start sm:self-center rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-2 text-xs font-medium text-[var(--accent-on)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2"
           >
             Publish Changes
           </button>
@@ -165,21 +261,22 @@ export function OverviewSection({
 
       {/* Recent Activity */}
       <SectionCard
-        title="Recent Administrative Activity"
-        description="Latest configuration draft saves, live publishes, and rollbacks."
+        title="Recent Activity"
+        description="Latest published updates, service changes, and restores in plain language."
         actions={
           <button
             type="button"
             onClick={() => onOpenSection("audit")}
-            className="text-xs font-medium text-[var(--accent-primary)] hover:underline cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-primary)] hover:underline cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
           >
-            View full audit log →
+            <span>View all activity</span>
+            <span aria-hidden="true">→</span>
           </button>
         }
       >
         {overview.recentAudit.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)]">
-            No administrative events recorded yet.
+            No administrative updates have been recorded yet.
           </p>
         ) : (
           <div className="divide-y divide-[var(--border-subtle)]">
@@ -189,17 +286,14 @@ export function OverviewSection({
                 className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 text-xs"
               >
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <StatusBadge tone="neutral">{ev.action}</StatusBadge>
-                  {ev.revision != null && (
-                    <span className="font-mono-meta text-[11px] text-[var(--text-secondary)]">
-                      Rev #{ev.revision}
-                    </span>
-                  )}
+                  <StatusBadge tone={activityTone(ev.action)}>
+                    {formatActivityActionLabel(ev.action)}
+                  </StatusBadge>
                   <span className="font-medium text-[var(--text-primary)] break-words">
-                    {ev.summary}
+                    {formatActivitySentence(ev.action, ev.summary, ev.diffSummary)}
                   </span>
                 </div>
-                <div className="font-mono-meta text-[11px] text-[var(--text-tertiary)] shrink-0">
+                <div className="text-[11px] text-[var(--text-tertiary)] sm:text-right break-words">
                   {ev.actorEmail} • {formatUtcTimestamp(ev.timestamp)}
                 </div>
               </div>
@@ -216,32 +310,114 @@ function MetricCard({
   value,
   hint,
   badge,
+  actionHint,
   onClick,
 }: {
   label: string;
   value: string;
   hint: string;
   badge: React.ReactNode;
+  actionHint: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 text-left hover:border-[var(--border-strong)] hover:bg-[var(--surface-secondary)] transition-colors cursor-pointer flex flex-col justify-between gap-2.5"
+      aria-label={`${label}: ${value}. ${actionHint}`}
+      className="group min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 text-left hover:border-[var(--accent-primary)]/50 hover:bg-[var(--surface-secondary)] hover:shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 transition-all cursor-pointer flex flex-col justify-between gap-3"
     >
-      <div className="flex items-center justify-between gap-2 w-full">
-        <span className="text-[11px] font-mono-meta uppercase tracking-wider text-[var(--text-tertiary)]">
+      <div className="flex items-start justify-between gap-2 w-full">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-tertiary)]">
           {label}
         </span>
         {badge}
       </div>
-      <div>
-        <p className="font-mono-meta text-base font-semibold text-[var(--text-primary)] truncate">
+      <div className="min-w-0">
+        <p className="text-base font-semibold text-[var(--text-primary)] break-words">
           {value}
         </p>
-        <p className="mt-1 text-xs text-[var(--text-secondary)] line-clamp-2">{hint}</p>
+        <p className="mt-1 text-xs text-[var(--text-secondary)] line-clamp-2 break-words">
+          {hint}
+        </p>
+      </div>
+      <div className="flex items-center justify-between border-t border-[var(--border-subtle)]/70 pt-2 text-[11px] font-medium text-[var(--accent-primary)]">
+        <span>{actionHint}</span>
+        <svg
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          aria-hidden="true"
+          className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
+        >
+          <path d="M7 5l5 5-5 5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </div>
     </button>
   );
+}
+
+function describeVersionRequirement(
+  minimumSupportedVersionCode: number,
+  recommendedTag: string,
+  latestAndroidTag: string,
+  latestAndroidVersionCode: number
+): string {
+  if (minimumSupportedVersionCode <= 0) {
+    return "No minimum version";
+  }
+  if (minimumSupportedVersionCode === latestAndroidVersionCode && latestAndroidTag) {
+    return `Laterbox ${latestAndroidTag.replace(/^v/i, "")}`;
+  }
+  if (recommendedTag && minimumSupportedVersionCode > 0) {
+    return "Minimum version active";
+  }
+  return "Minimum version active";
+}
+
+function activityTone(action: string): "neutral" | "success" | "warning" | "accent" {
+  const clean = action.toLowerCase();
+  if (clean.includes("publish")) return "success";
+  if (clean.includes("rollback")) return "warning";
+  return "neutral";
+}
+
+function formatActivityActionLabel(action: string): string {
+  const clean = action.toLowerCase();
+  if (clean === "publish") return "Published";
+  if (clean === "rollback") return "Restored";
+  if (clean === "draft_updated" || clean === "save_draft") return "Saved";
+  return "Updated";
+}
+
+function formatActivitySentence(
+  action: string,
+  summary: string,
+  diffSummary: string[]
+): string {
+  const cleanSummary = (summary || "").trim();
+  if (
+    cleanSummary &&
+    !cleanSummary.toLowerCase().includes("revision") &&
+    !cleanSummary.toLowerCase().includes("diff")
+  ) {
+    return cleanSummary;
+  }
+  if (diffSummary.some((d) => d.includes("maintenance.mode") || d.includes("maintenance.enabled"))) {
+    return "Maintenance or service status was updated.";
+  }
+  if (diffSummary.some((d) => d.includes("announcements"))) {
+    return "App announcements were updated.";
+  }
+  if (diffSummary.some((d) => d.includes("features."))) {
+    return "Online app feature availability was updated.";
+  }
+  if (diffSummary.some((d) => d.includes("versionPolicy"))) {
+    return "Application update requirements were changed.";
+  }
+  const clean = action.toLowerCase();
+  if (clean === "rollback") return "Previous live settings were restored.";
+  if (clean === "publish") return "Updated settings were published to Laterbox.";
+  return cleanSummary || "Configuration was updated.";
 }

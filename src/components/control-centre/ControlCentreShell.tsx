@@ -72,12 +72,12 @@ const NAV_GROUPS: Array<{
       {
         id: "overview",
         label: "Overview",
-        description: "See what is currently live, pending changes, and recent updates.",
+        description: "See whether services are running, active notices, and app updates.",
       },
       {
         id: "analytics",
         label: "Live Analytics",
-        description: "Anonymous active sessions, usage trends, feature adoption, and app versions.",
+        description: "Anonymous activity trends, feature usage, and installed app versions.",
       },
     ],
   },
@@ -96,13 +96,13 @@ const NAV_GROUPS: Array<{
       },
       {
         id: "ui",
-        label: "Home Layout & UI",
-        description: "Configure ordering, visibility, titles, and limits for home screen cards.",
+        label: "Home Layout",
+        description: "Manage the Hero Carousel and Featured Card on the Movies & TV home screen.",
       },
       {
         id: "version",
         label: "App Version Rules",
-        description: "Set minimum supported or recommended Android app versions.",
+        description: "Choose the minimum required version and recommended app update.",
       },
     ],
   },
@@ -111,18 +111,18 @@ const NAV_GROUPS: Array<{
     items: [
       {
         id: "history",
-        label: "Change History",
-        description: "Review past published versions and restore a previous version if needed.",
+        label: "Published Changes",
+        description: "Review past published updates and restore an earlier version if needed.",
       },
       {
         id: "audit",
         label: "Activity Log",
-        description: "Security log of saved edits, publishes, and restores.",
+        description: "Chronological record of published updates, maintenance changes, and restores.",
       },
       {
         id: "settings",
         label: "Account & Security",
-        description: "Verified administrator account and session controls.",
+        description: "Signed-in administrator account and session controls.",
       },
     ],
   },
@@ -132,7 +132,7 @@ const NAV_GROUPS: Array<{
       {
         id: "application",
         label: "Advanced & Developer",
-        description: "Background refresh timing, cache limits, and read-only technical inspection.",
+        description: "Refresh timing, offline cache limits, and technical diagnostics.",
       },
     ],
   },
@@ -175,7 +175,7 @@ export function ControlCentreShell({
     tagName: LATEST_PUBLISHED_FALLBACK.tagName,
     version: LATEST_PUBLISHED_FALLBACK.version,
     versionCode: LATEST_PUBLISHED_FALLBACK.versionCode,
-    publishedDateFormatted: "Latest stable tag",
+    publishedDateFormatted: "Latest stable release",
     releaseUrl: "https://github.com/Adetisola/Laterbox/releases",
   },
 }: ControlCentreShellProps) {
@@ -211,7 +211,7 @@ export function ControlCentreShell({
   const [rollingBackRev, setRollingBackRev] = useState<number | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
-  const [analyticsRange, setAnalyticsRange] = useState<AnalyticsRange>("7d");
+  const [analyticsRange, setAnalyticsRange] = useState<AnalyticsRange>("4d");
   const [analyticsData, setAnalyticsData] = useState<AnalyticsOverview | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
@@ -315,14 +315,19 @@ export function ControlCentreShell({
     };
   }, [principal, activeSection, analyticsRange, loadAnalytics]);
 
-  // Close mobile drawer on Escape
+  // Close mobile drawer on Escape and lock body scroll while open
   useEffect(() => {
     if (!mobileNavOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setMobileNavOpen(false);
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
   }, [mobileNavOpen]);
 
   const describedValidationIssues = useMemo(
@@ -755,21 +760,20 @@ export function ControlCentreShell({
 
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-editorial text-xl sm:text-2xl font-medium tracking-tight text-[var(--text-primary)] truncate">
+                  <h1 className="font-editorial text-xl sm:text-2xl font-medium tracking-tight text-[var(--text-primary)] break-words">
                     {activeNavMeta.label}
                   </h1>
-                  <StatusBadge tone="neutral">Live #{published?.revision ?? 0}</StatusBadge>
                   {validationErrors.length > 0 ? (
                     <StatusBadge tone="danger">
                       {validationErrors.length} {validationErrors.length === 1 ? "Issue" : "Issues"} to fix
                     </StatusBadge>
-                  ) : dirty || overview?.hasUnpublishedChanges ? (
+                  ) : dirty ? (
                     <StatusBadge tone="warning">Unpublished changes</StatusBadge>
                   ) : (
                     <StatusBadge tone="success">All changes live</StatusBadge>
                   )}
                 </div>
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)] truncate">
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)] break-words">
                   {activeNavMeta.description}
                 </p>
               </div>
@@ -777,7 +781,7 @@ export function ControlCentreShell({
 
             {/* Single Primary Publishing Action */}
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {(isConfigSection || dirty || overview?.hasUnpublishedChanges) && (
+              {(isConfigSection || dirty) && (
                 <button
                   type="button"
                   onClick={() => void handleOpenPublishModal()}
@@ -831,8 +835,8 @@ export function ControlCentreShell({
           />
 
           {loadingWorkspace && !draftConfig ? (
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-10 text-center text-xs font-mono-meta text-[var(--text-secondary)]">
-              Loading Control Plane configuration…
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-10 text-center text-xs text-[var(--text-secondary)]">
+              Loading Control Centre settings…
             </div>
           ) : (
             <>
@@ -862,6 +866,7 @@ export function ControlCentreShell({
               {activeSection === "application" && draftConfig && (
                 <ApplicationConfigSection
                   config={draftConfig}
+                  published={published}
                   fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
                 />

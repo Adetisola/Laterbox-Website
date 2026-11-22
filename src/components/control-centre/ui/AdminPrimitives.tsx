@@ -51,23 +51,23 @@ export function SectionCard({
 }) {
   return (
     <section
-      className={`rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-5 sm:p-6 ${className}`}
+      className={`min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 sm:p-6 ${className}`}
     >
       {(title || description || actions) && (
         <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             {title && (
-              <h2 className="font-editorial text-xl font-medium tracking-tight text-[var(--text-primary)]">
+              <h2 className="font-editorial text-lg sm:text-xl font-medium tracking-tight text-[var(--text-primary)] break-words">
                 {title}
               </h2>
             )}
             {description && (
-              <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+              <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)] break-words">
                 {description}
               </p>
             )}
           </div>
-          {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
+          {actions && <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">{actions}</div>}
         </div>
       )}
       {children}
