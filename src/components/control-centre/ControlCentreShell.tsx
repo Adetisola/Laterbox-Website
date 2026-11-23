@@ -856,8 +856,8 @@ export function ControlCentreShell({
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Workspace Header */}
         <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--surface-primary)]/95 backdrop-blur">
-          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start sm:items-center gap-3 min-w-0">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-between">
+            <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1 md:basis-[320px]">
               <button
                 type="button"
                 aria-label="Open navigation menu"
@@ -869,7 +869,7 @@ export function ControlCentreShell({
                 </svg>
               </button>
 
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="font-editorial text-xl sm:text-2xl font-medium tracking-tight text-[var(--text-primary)] break-words">
                     {activeNavMeta.label}
@@ -891,7 +891,7 @@ export function ControlCentreShell({
             </div>
 
             {/* Single Primary Publishing Action */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
               {(isConfigSection || dirty) && (
                 <button
                   type="button"
@@ -1000,6 +1000,8 @@ export function ControlCentreShell({
                   config={draftConfig}
                   destinations={catalog.destinations}
                   fieldErrors={fieldErrorMap}
+                  releases={releases}
+                  latestAndroidRelease={effectiveLatestAndroidRelease}
                   onChange={updateDraft}
                 />
               )}

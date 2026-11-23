@@ -54,8 +54,8 @@ export function SectionCard({
       className={`min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 sm:p-6 ${className}`}
     >
       {(title || description || actions) && (
-        <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
-          <div className="min-w-0 flex-1">
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between border-b border-[var(--border-subtle)] pb-4">
+          <div className="min-w-0 flex-1 sm:basis-[260px]">
             {title && (
               <h2 className="font-editorial text-lg sm:text-xl font-medium tracking-tight text-[var(--text-primary)] break-words">
                 {title}
@@ -67,7 +67,11 @@ export function SectionCard({
               </p>
             )}
           </div>
-          {actions && <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">{actions}</div>}
+          {actions && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0 min-w-0 max-w-full">
+              {actions}
+            </div>
+          )}
         </div>
       )}
       {children}
@@ -91,7 +95,7 @@ export function FormField({
   children: React.ReactNode;
 }) {
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1.5 min-w-0">
       <label
         htmlFor={htmlFor}
         className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]"

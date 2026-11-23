@@ -332,8 +332,8 @@ export function AnalyticsSection({
       </SectionCard>
 
       <SectionCard
-        title={`Activity Trend (${periodLabel})`}
-        description="App sessions started, screens opened, and features used over the selected reporting window."
+        title={`Activity Trend (${periodLabel} • UTC)`}
+        description="App sessions started, screens opened, and features used over the selected UTC reporting window."
       >
         {trend.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)]">
@@ -390,7 +390,7 @@ export function AnalyticsSection({
 
         <SectionCard
           title="App Performance Timings"
-          description={`Latency samples reported in ${periodLabel.toLowerCase()} (average and 95th percentile).`}
+          description={`Latency samples reported in ${periodLabel.toLowerCase()} (average and approximate histogram 95th percentile).`}
         >
           {performanceSummary.length === 0 ? (
             <p className="text-xs text-[var(--text-secondary)]">
@@ -415,8 +415,20 @@ export function AnalyticsSection({
                     <span className="text-[var(--text-secondary)]">
                       Avg <strong className="text-[var(--text-primary)]">{formatCount(metric.avgMs)}ms</strong>
                     </span>
-                    <span className="text-[var(--text-secondary)]">
-                      p95 <strong className="text-[var(--text-primary)]">{formatCount(metric.p95Ms)}ms</strong>
+                    <span
+                      className="text-[var(--text-secondary)]"
+                      title={
+                        metric.p95IsApproximate
+                          ? "Estimated upper bound from bounded latency histogram buckets"
+                          : undefined
+                      }
+                    >
+                      p95{" "}
+                      <strong className="text-[var(--text-primary)]">
+                        {metric.p95Ms !== null && metric.p95Ms !== undefined
+                          ? `${metric.p95IsApproximate ? "~" : ""}${formatCount(metric.p95Ms)}ms`
+                          : "—"}
+                      </strong>
                     </span>
                   </div>
                 </div>
@@ -428,8 +440,12 @@ export function AnalyticsSection({
 
       <SectionCard
         title="App Version Distribution"
-        description={`Latest version reported by each active installation during ${periodLabel.toLowerCase()}.`}
-        actions={<StatusBadge tone="neutral">{periodLabel}</StatusBadge>}
+        description={`Latest version reported by each active pseudonymous installation seen during ${periodLabel.toLowerCase()}.`}
+        actions={
+          <StatusBadge tone="neutral">
+            {formatCount(kpis?.activeInstalls ?? 0)} active {periodLabel.toLowerCase()}
+          </StatusBadge>
+        }
       >
         {missingVersionCount > 0 && (
           <div className="mb-4">
@@ -438,7 +454,9 @@ export function AnalyticsSection({
               title="Some installations did not report version metadata"
               message={`${formatCount(missingVersionCount)} active ${
                 missingVersionCount === 1 ? "installation" : "installations"
-              } in this period had incomplete version fields. Shares below are calculated across all active installations in ${periodLabel.toLowerCase()}.`}
+              } in this period had incomplete version fields. Shares below are divided across all ${formatCount(
+                kpis?.activeInstalls ?? 0
+              )} active installations in ${periodLabel.toLowerCase()}.`}
             />
           </div>
         )}
@@ -824,19 +842,19 @@ function TrendChart({
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-[var(--text-primary)]">
-              Selected time bucket: {selectedPoint.bucketLabel}
+              Selected time bucket (UTC): {selectedPoint.bucketLabel}
             </span>
             <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
-              <span>Inspect bucket:</span>
+              <span>Inspect UTC bucket:</span>
               <select
-                aria-label="Inspect chart time bucket"
+                aria-label="Inspect chart time bucket (UTC)"
                 value={safeIdx}
                 onChange={(e) => setSelectedIndex(Number(e.target.value))}
                 className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-0.5 text-xs text-[var(--text-primary)]"
               >
                 {points.map((pt, idx) => (
                   <option key={pt.timestampIso} value={idx}>
-                    {pt.bucketLabel}
+                    {pt.bucketLabel} UTC
                   </option>
                 ))}
               </select>

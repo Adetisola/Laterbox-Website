@@ -140,3 +140,33 @@ export const MAINTENANCE_MODE_DESCRIPTIONS: Record<
     ],
   },
 };
+
+export function formatNoticeVersionRangeShort(
+  minVersionCode: number,
+  maxVersionCode: number
+): string {
+  const min = Math.max(0, Math.floor(minVersionCode || 0));
+  const max = Math.max(0, Math.floor(maxVersionCode || 0));
+  if (min === 0 && max === 0) return "All builds";
+  if (min > 0 && max === 0) return `Builds ≥ ${min}`;
+  if (min === 0 && max > 0) return `Builds ≤ ${max}`;
+  return `Builds ${min}–${max}`;
+}
+
+export function formatNoticeVersionRangeSummary(
+  minVersionCode: number,
+  maxVersionCode: number
+): string {
+  const min = Math.max(0, Math.floor(minVersionCode || 0));
+  const max = Math.max(0, Math.floor(maxVersionCode || 0));
+  if (min === 0 && max === 0) {
+    return "All Android builds (no versionCode limit)";
+  }
+  if (min > 0 && max === 0) {
+    return `versionCode ≥ ${min} (inclusive — build ${min} and newer)`;
+  }
+  if (min === 0 && max > 0) {
+    return `versionCode ≤ ${max} (inclusive — includes build ${max}; excludes build ${max + 1}+)`;
+  }
+  return `versionCode ${min}–${max} (inclusive — includes ${min} through ${max}; excludes build ${max + 1}+)`;
+}

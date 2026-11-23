@@ -3,8 +3,11 @@ import test from "node:test";
 import {
   applyMaintenanceEnabledToggle,
   applyMaintenanceModeSelection,
+  formatNoticeVersionRangeShort,
+  formatNoticeVersionRangeSummary,
   validateMaintenanceInline,
 } from "../control-centre/maintenance-state.ts";
+import { summarizePendingConfigChanges } from "../control-centre/publish-summary.ts";
 import {
   describeValidationIssue,
   normalizeAdminApiError,
@@ -492,4 +495,72 @@ test("version-policy mode transitions clear stale fields in disabled, preserve i
   assert.equal(disabled.recommendedVersionCode, 0);
   assert.equal(disabled.recommendedTag, "");
   assert.equal(validateVersionPolicyInline(disabled, releases).length, 0);
+});
+
+test("notice version range formatting clearly communicates inclusive Android versionCode limits", () => {
+  assert.equal(formatNoticeVersionRangeShort(0, 0), "All builds");
+  assert.equal(formatNoticeVersionRangeShort(65, 0), "Builds ≥ 65");
+  assert.equal(formatNoticeVersionRangeShort(0, 67), "Builds ≤ 67");
+  assert.equal(formatNoticeVersionRangeShort(65, 68), "Builds 65–68");
+
+  assert.match(formatNoticeVersionRangeSummary(0, 67), /includes build 67.*excludes build 68\+/i);
+  assert.match(formatNoticeVersionRangeSummary(65, 68), /includes 65 through 68.*excludes build 69\+/i);
+  assert.match(formatNoticeVersionRangeSummary(0, 0), /All Android builds/i);
+});
+
+test("summarizePendingConfigChanges surfaces updated notice target range cleanly", () => {
+  const baseConfig: import("../control-centre/types.ts").ConfigPayload = {
+    schemaVersion: 1,
+    expiresAt: null,
+    general: { minRefreshIntervalSeconds: 300, staleCacheMaxAgeSeconds: 86400 },
+    versionPolicy: {
+      minimumSupportedVersionCode: 0,
+      recommendedVersionCode: 0,
+      enforcementEnabled: false,
+      enforcementMode: "disabled",
+      minimumSupportedTag: "",
+      recommendedTag: "",
+      updateMessage: "",
+    },
+    maintenance: {
+      enabled: false,
+      mode: "none",
+      title: "",
+      message: "",
+      allowLocalOfflineAccess: true,
+      showBannerInNormalMode: false,
+    },
+    announcements: [
+      {
+        id: "update-notice",
+        title: "Update available",
+        message: "Please update to build 68",
+        severity: "warning",
+        surface: "inbox",
+        surfaces: ["inbox", "assistant"],
+        dismissible: true,
+        actionLabel: "",
+        actionDestination: "",
+        minVersionCode: 0,
+        maxVersionCode: 67,
+        enabled: true,
+      },
+    ],
+    features: {},
+    ui: { components: [] },
+  };
+  const updatedConfig: import("../control-centre/types.ts").ConfigPayload = {
+    ...baseConfig,
+    announcements: [
+      {
+        ...baseConfig.announcements[0],
+        maxVersionCode: 68,
+      },
+    ],
+  };
+
+  const summary = summarizePendingConfigChanges(baseConfig, updatedConfig);
+  assert.equal(summary.length, 1);
+  assert.equal(summary[0].category, "Announcements");
+  assert.match(summary[0].effect, /includes build 68.*excludes build 69\+/i);
 });

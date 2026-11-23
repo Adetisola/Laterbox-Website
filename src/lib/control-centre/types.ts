@@ -271,7 +271,8 @@ export interface AnalyticsPerformanceItem {
   label: string;
   count: number;
   avgMs: number;
-  p95Ms: number;
+  p95Ms: number | null;
+  p95IsApproximate?: boolean;
 }
 
 export interface VersionEnforcementTelemetry {

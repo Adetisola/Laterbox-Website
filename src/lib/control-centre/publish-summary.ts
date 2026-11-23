@@ -1,5 +1,8 @@
 import { getFeaturePresentation } from "./compatibility.ts";
-import { formatSurfaceList } from "./maintenance-state.ts";
+import {
+  formatNoticeVersionRangeSummary,
+  formatSurfaceList,
+} from "./maintenance-state.ts";
 import type {
   CapabilitiesCatalog,
   ConfigPayload,
@@ -119,13 +122,17 @@ export function summarizePendingConfigChanges(
       nextAnn.surfaces && nextAnn.surfaces.length > 0 ? nextAnn.surfaces : [nextAnn.surface]
     );
     const prevAnn = prevAnns.get(id);
+    const rangeSummary = formatNoticeVersionRangeSummary(
+      nextAnn.minVersionCode,
+      nextAnn.maxVersionCode
+    );
     if (!prevAnn) {
       items.push({
         category: "Announcements",
         title: `New notice: ${label}`,
         effect: nextAnn.enabled
-          ? `Will appear on: ${surfacesLabel}.`
-          : "Saved as paused (hidden until enabled).",
+          ? `Will appear on: ${surfacesLabel} (${rangeSummary}).`
+          : `Saved as paused (${rangeSummary}).`,
         tone: nextAnn.enabled ? "success" : "neutral",
       });
     } else if (JSON.stringify(prevAnn) !== JSON.stringify(nextAnn)) {
@@ -134,7 +141,7 @@ export function summarizePendingConfigChanges(
           category: "Announcements",
           title: `Notice "${label}"`,
           effect: nextAnn.enabled
-            ? `Will now be displayed on: ${surfacesLabel}.`
+            ? `Will now be displayed on: ${surfacesLabel} (${rangeSummary}).`
             : "Will be hidden from the app.",
           tone: nextAnn.enabled ? "success" : "warning",
         });
@@ -142,7 +149,7 @@ export function summarizePendingConfigChanges(
         items.push({
           category: "Announcements",
           title: `Updated notice "${label}"`,
-          effect: `Notice message or screen targeting updated for: ${surfacesLabel}.`,
+          effect: `Targeting ${surfacesLabel} • ${rangeSummary}.`,
           tone: "neutral",
         });
       }

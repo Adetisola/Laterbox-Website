@@ -5,12 +5,15 @@ import type {
   AnnouncementItem,
   ConfigPayload,
   MaintenanceMode,
+  ReleaseCatalogueEntry,
   UiSurface,
 } from "@/lib/control-centre/types";
 import {
   APP_SURFACE_OPTIONS,
   MAINTENANCE_MODE_DESCRIPTIONS,
   applyMaintenanceModeSelection,
+  formatNoticeVersionRangeShort,
+  formatNoticeVersionRangeSummary,
   formatSurfaceList,
   validateMaintenanceInline,
 } from "@/lib/control-centre/maintenance-state";
@@ -25,6 +28,8 @@ interface MaintenanceSectionProps {
   config: ConfigPayload;
   destinations: string[];
   fieldErrors: Record<string, string>;
+  releases?: ReleaseCatalogueEntry[];
+  latestAndroidRelease?: { tagName: string; versionCode: number };
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
 }
 
@@ -39,6 +44,8 @@ export function MaintenanceSection({
   config,
   destinations,
   fieldErrors,
+  releases = [],
+  latestAndroidRelease,
   onChange,
 }: MaintenanceSectionProps) {
   const { maintenance, announcements } = config;
@@ -110,8 +117,8 @@ export function MaintenanceSection({
     <div className="space-y-6">
       {/* Global Service Status & Top Strip Banner */}
       <SectionCard
-        title="App Status & Top Strip Banner"
-        description="Pause online services during maintenance or display a persistent top status strip across every screen in Laterbox Android."
+        title="App Status & Top Strip Banner (Global)"
+        description="Applies globally to all supported Android builds (no per-version targeting). Pause online services or display a persistent top status strip across every screen. To target specific Android build ranges, use Screen Notices below."
         actions={
           maintenance.enabled ? (
             <StatusBadge tone={maintenance.mode === "full" ? "danger" : "warning"}>
@@ -331,6 +338,24 @@ export function MaintenanceSection({
               const msgErr = fieldErrors[`announcements[${idx}].message`];
               const destErr = fieldErrors[`announcements[${idx}].actionDestination`];
               const minVerErr = fieldErrors[`announcements[${idx}].minVersionCode`];
+              const maxVerErr = fieldErrors[`announcements[${idx}].maxVersionCode`];
+              const rangeShortLabel = formatNoticeVersionRangeShort(
+                ann.minVersionCode,
+                ann.maxVersionCode
+              );
+              const rangeFullSummary = formatNoticeVersionRangeSummary(
+                ann.minVersionCode,
+                ann.maxVersionCode
+              );
+              const releaseReferenceItems =
+                releases.length > 0
+                  ? releases.slice(0, 4).map((rel) => ({
+                      tagName: rel.tagName,
+                      versionCode: rel.versionCode,
+                    }))
+                  : latestAndroidRelease
+                  ? [latestAndroidRelease]
+                  : [];
 
               function updateThis(patch: Partial<AnnouncementItem>) {
                 onChange((prev) => {
@@ -361,18 +386,21 @@ export function MaintenanceSection({
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-4 space-y-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="text-xs font-semibold text-[var(--text-primary)]">
                         Notice #{idx + 1}
                       </span>
                       <StatusBadge tone={ann.enabled ? "success" : "neutral"}>
                         {ann.enabled ? "Active" : "Paused"}
                       </StatusBadge>
-                      <span className="text-[11px] text-[var(--text-tertiary)]">
+                      <StatusBadge tone={ann.minVersionCode > 0 || ann.maxVersionCode > 0 ? "accent" : "neutral"}>
+                        {rangeShortLabel}
+                      </StatusBadge>
+                      <span className="text-[11px] text-[var(--text-tertiary)] break-words">
                         {formatSurfaceList(targetSurfaces)}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => updateThis({ enabled: !ann.enabled })}
@@ -461,39 +489,50 @@ export function MaintenanceSection({
                   </div>
 
                   {/* Floating Notice Preview */}
-                  <div
-                    className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shadow-xs ${
-                      ann.severity === "critical"
-                        ? "border-rose-300 bg-rose-50 text-rose-950 dark:border-rose-800/80 dark:bg-rose-950/40 dark:text-rose-100"
-                        : ann.severity === "warning"
-                        ? "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800/80 dark:bg-amber-950/40 dark:text-amber-100"
-                        : "border-[var(--border-subtle)] bg-[var(--surface-primary)] text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      {ann.title.trim() ? (
-                        <p className="font-semibold">{ann.title.trim()}</p>
-                      ) : null}
-                      <p className="opacity-90 break-words">
-                        {ann.message.trim() || "Notice preview text"}
-                      </p>
+                  <div className="space-y-1.5">
+                    <div
+                      className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shadow-xs ${
+                        ann.severity === "critical"
+                          ? "border-rose-300 bg-rose-50 text-rose-950 dark:border-rose-800/80 dark:bg-rose-950/40 dark:text-rose-100"
+                          : ann.severity === "warning"
+                          ? "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800/80 dark:bg-amber-950/40 dark:text-amber-100"
+                          : "border-[var(--border-subtle)] bg-[var(--surface-primary)] text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        {ann.title.trim() ? (
+                          <p className="font-semibold">{ann.title.trim()}</p>
+                        ) : null}
+                        <p className="opacity-90 break-words">
+                          {ann.message.trim() || "Notice preview text"}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {ann.actionDestination.trim() ? (
+                          <span className="rounded-md border border-current/25 px-2.5 py-1 text-[11px] font-semibold">
+                            {ann.actionLabel.trim() || "View"}
+                          </span>
+                        ) : null}
+                        {ann.dismissible ? (
+                          <span className="text-[11px] opacity-65">Dismiss ✕</span>
+                        ) : null}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {ann.actionDestination.trim() ? (
-                        <span className="rounded-md border border-current/25 px-2.5 py-1 text-[11px] font-semibold">
-                          {ann.actionLabel.trim() || "View"}
-                        </span>
-                      ) : null}
-                      {ann.dismissible ? (
-                        <span className="text-[11px] opacity-65">Dismiss ✕</span>
-                      ) : null}
-                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      Target audience: <span className="font-medium text-[var(--text-primary)]">{formatSurfaceList(targetSurfaces)}</span> •{" "}
+                      <span className="font-mono-meta">{rangeFullSummary}</span>
+                    </p>
                   </div>
 
                   {/* Optional title, button, dismissal & version filter */}
-                  <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]/70 px-3 py-2 text-xs">
+                  <details
+                    open={
+                      Boolean(minVerErr || maxVerErr || ann.minVersionCode > 0 || ann.maxVersionCode > 0)
+                    }
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]/70 px-3 py-2 text-xs"
+                  >
                     <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">
-                      Optional title, action button & version limits
+                      Optional title, action button &amp; Android build (versionCode) limits
                     </summary>
                     <div className="mt-3 space-y-3">
                       <div className="grid gap-3 sm:grid-cols-3">
@@ -548,10 +587,13 @@ export function MaintenanceSection({
 
                       <div className="grid gap-3 sm:grid-cols-2">
                         <FormField
-                          label="Only show from build (0 = all)"
+                          label="Minimum Android build (versionCode, inclusive)"
+                          htmlFor={`field-announcements[${idx}].minVersionCode`}
+                          helperText="Enter 0 for no lower limit. Must be an integer versionCode (not a version name like 1.0.68)."
                           error={minVerErr}
                         >
                           <input
+                            id={`field-announcements[${idx}].minVersionCode`}
                             type="number"
                             min={0}
                             value={ann.minVersionCode}
@@ -563,8 +605,14 @@ export function MaintenanceSection({
                             className={`${inputClassName(Boolean(minVerErr))} font-mono-meta`}
                           />
                         </FormField>
-                        <FormField label="Stop showing after build (0 = no cap)">
+                        <FormField
+                          label="Maximum Android build (versionCode, inclusive)"
+                          htmlFor={`field-announcements[${idx}].maxVersionCode`}
+                          helperText="Enter 0 for no cap. Inclusive: max = 67 includes build 67 and excludes build 68+."
+                          error={maxVerErr}
+                        >
                           <input
+                            id={`field-announcements[${idx}].maxVersionCode`}
                             type="number"
                             min={0}
                             value={ann.maxVersionCode}
@@ -573,10 +621,26 @@ export function MaintenanceSection({
                                 maxVersionCode: Math.max(0, Number(e.target.value) || 0),
                               })
                             }
-                            className={`${inputClassName(false)} font-mono-meta`}
+                            className={`${inputClassName(Boolean(maxVerErr))} font-mono-meta`}
                           />
                         </FormField>
                       </div>
+
+                      {releaseReferenceItems.length > 0 && (
+                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+                          <span className="font-medium text-[var(--text-primary)]">
+                            Recent release versionCodes:
+                          </span>{" "}
+                          {releaseReferenceItems.map((rel, relIdx) => (
+                            <span key={`${rel.tagName}-${rel.versionCode}`}>
+                              {relIdx > 0 ? " • " : ""}
+                              <span className="font-mono-meta">
+                                {rel.tagName} → {rel.versionCode}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </details>
                 </div>
