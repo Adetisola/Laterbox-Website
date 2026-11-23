@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import type { Metadata } from "next";
+import { computeOptimizedPosterDimensions } from "./share-poster-optimizer.ts";
 
 export type SharedMediaKind = "movie" | "series";
 
@@ -149,14 +151,26 @@ export function buildAndroidIntentUrl(params: SharedTitleParams): string {
   return `intent://laterbox-website.vercel.app/${path}#Intent;scheme=https;package=com.laterbox.app;end`;
 }
 
+export function computePosterCacheVersion(posterUrl: string): string {
+  return createHash("sha256").update(posterUrl).digest("hex").slice(0, 8);
+}
+
 export function buildPosterProxyUrl(
   siteBaseUrl: string,
-  params: SharedTitleParams
+  params: SharedTitleParams,
+  options?: { posterUrl?: string | null; fallback?: boolean }
 ): string {
   const origin = siteBaseUrl.replace(/\/+$/, "");
   const publicProvider =
     params.provider === "moviebox" ? "catalogue" : params.provider;
-  return `${origin}/api/share-poster/${params.kind}/${encodeURIComponent(publicProvider)}/${encodeURIComponent(params.id)}`;
+  const baseUrl = `${origin}/api/share-poster/${params.kind}/${encodeURIComponent(publicProvider)}/${encodeURIComponent(params.id)}`;
+  const search = new URLSearchParams({ v: "2" });
+  if (options?.fallback) {
+    search.set("fallback", "1");
+  } else if (options?.posterUrl) {
+    search.set("p", computePosterCacheVersion(options.posterUrl));
+  }
+  return `${baseUrl}?${search.toString()}`;
 }
 
 export function stripHtmlTags(raw: string | null | undefined): string | null {
@@ -225,7 +239,11 @@ export function isPublicHttpsImageUrl(raw: unknown): raw is string {
 export function safeImageUrl(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (trimmed.startsWith("http://api.tvmaze.com/") || trimmed.startsWith("http://static.tvmaze.com/")) {
+  if (
+    trimmed.startsWith("http://api.tvmaze.com/") ||
+    trimmed.startsWith("http://static.tvmaze.com/") ||
+    trimmed.startsWith("http://image.tmdb.org/")
+  ) {
     const upgraded = `https://${trimmed.slice("http://".length)}`;
     return isPublicHttpsImageUrl(upgraded) ? upgraded : null;
   }
@@ -250,17 +268,26 @@ export function resolveSocialImageUrl(
   const safeOrigin = hasUsableOrigin ? origin : "https://laterbox-website.vercel.app";
 
   if (meta.posterUrl && isPublicHttpsImageUrl(meta.posterUrl)) {
-    if (isHotlinkSensitivePosterHost(meta.posterUrl) && safeOrigin.startsWith("https://")) {
-      return buildPosterProxyUrl(safeOrigin, {
+    return buildPosterProxyUrl(
+      safeOrigin,
+      {
         kind: meta.kind,
         provider: meta.provider,
         id: meta.id,
-      });
-    }
-    return meta.posterUrl;
+      },
+      { posterUrl: meta.posterUrl }
+    );
   }
 
-  return `${safeOrigin}/screenshots/Laterbox_inbox_link_cards.png`;
+  return buildPosterProxyUrl(
+    safeOrigin,
+    {
+      kind: meta.kind,
+      provider: meta.provider,
+      id: meta.id,
+    },
+    { fallback: true }
+  );
 }
 
 function truncateDescription(text: string, maxLen = 190): string {
@@ -315,16 +342,23 @@ export function buildSharedTitleNextMetadata(
 
   const ogImageDescriptor: {
     url: string;
+    secureUrl: string;
+    type: string;
     alt: string;
     width?: number;
     height?: number;
   } = {
     url: imageUrl,
+    secureUrl: imageUrl,
+    type: "image/jpeg",
     alt: imageAlt,
   };
   if (hasPoster && meta.posterWidth && meta.posterHeight) {
-    ogImageDescriptor.width = meta.posterWidth;
-    ogImageDescriptor.height = meta.posterHeight;
+    const scaled = computeOptimizedPosterDimensions(meta.posterWidth, meta.posterHeight);
+    if (scaled) {
+      ogImageDescriptor.width = scaled.width;
+      ogImageDescriptor.height = scaled.height;
+    }
   }
 
   return {

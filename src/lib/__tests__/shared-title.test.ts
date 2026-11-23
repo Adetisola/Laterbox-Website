@@ -80,7 +80,7 @@ test("neutral canonical URL, intent URL, and proxy URL never expose moviebox", (
   );
   assert.equal(
     buildPosterProxyUrl(SITE_ORIGIN, movieboxParams),
-    `${SITE_ORIGIN}/api/share-poster/series/catalogue/abc_42`
+    `${SITE_ORIGIN}/api/share-poster/series/catalogue/abc_42?v=2`
   );
   assert.equal(buildCanonicalTitleUrl(SITE_ORIGIN, movieboxParams).toLowerCase().includes("moviebox"), false);
   assert.equal(buildAndroidIntentUrl(movieboxParams).toLowerCase().includes("moviebox"), false);
@@ -162,11 +162,26 @@ test("buildSharedTitleNextMetadata emits dynamic OG & Twitter metadata for movie
     type?: string;
     url?: string;
     title?: string;
-    images?: Array<{ url: string; alt?: string }>;
+    images?: Array<{
+      url: string;
+      secureUrl?: string;
+      type?: string;
+      alt?: string;
+      width?: number;
+      height?: number;
+    }>;
   };
   assert.equal(ogMovie.type, "video.movie");
   assert.equal(ogMovie.url, `${SITE_ORIGIN}/movie/9988`);
-  assert.equal(ogMovie.images?.[0]?.url, `${SITE_ORIGIN}/api/share-poster/movie/catalogue/9988`);
+  const ogMovieImgUrl = new URL(ogMovie.images?.[0]?.url ?? "");
+  assert.equal(ogMovieImgUrl.origin, SITE_ORIGIN);
+  assert.equal(ogMovieImgUrl.pathname, "/api/share-poster/movie/catalogue/9988");
+  assert.equal(ogMovieImgUrl.searchParams.get("v"), "2");
+  assert.match(ogMovieImgUrl.searchParams.get("p") ?? "", /^[a-f0-9]{8}$/);
+  assert.equal(ogMovie.images?.[0]?.secureUrl, ogMovie.images?.[0]?.url);
+  assert.equal(ogMovie.images?.[0]?.type, "image/jpeg");
+  assert.equal(ogMovie.images?.[0]?.width, 600);
+  assert.equal(ogMovie.images?.[0]?.height, 900);
   assert.equal(ogMovie.images?.[0]?.alt, "Dune: Part Two poster");
 
   const twMovie = movieHead.twitter as {
@@ -174,9 +189,17 @@ test("buildSharedTitleNextMetadata emits dynamic OG & Twitter metadata for movie
     images?: Array<{ url: string; alt?: string }>;
   };
   assert.equal(twMovie.card, "summary_large_image");
-  assert.equal(twMovie.images?.[0]?.url, `${SITE_ORIGIN}/api/share-poster/movie/catalogue/9988`);
+  assert.equal(twMovie.images?.[0]?.url, ogMovie.images?.[0]?.url);
 
-  // Series with public non-hotlink poster & missing overview
+  // Changing upstream poster URL invalidates the cache-busting poster hash
+  const updatedPosterHead = buildSharedTitleNextMetadata(
+    { ...movieMeta, posterUrl: "https://pbcdnw.aoneroom.com/posters/dune2-v2.jpg" },
+    SITE_ORIGIN
+  );
+  const ogUpdated = updatedPosterHead.openGraph as { images?: Array<{ url: string }> };
+  assert.notEqual(ogUpdated.images?.[0]?.url, ogMovie.images?.[0]?.url);
+
+  // Series with public non-hotlink poster & missing overview also uses optimized /api/share-poster proxy
   const seriesMeta: SharedTitleMetadata = {
     kind: "series",
     provider: "tvmaze",
@@ -197,22 +220,31 @@ test("buildSharedTitleNextMetadata emits dynamic OG & Twitter metadata for movie
   const seriesHead = buildSharedTitleNextMetadata(seriesMeta, SITE_ORIGIN);
   const ogSeries = seriesHead.openGraph as {
     type?: string;
-    images?: Array<{ url: string }>;
+    images?: Array<{ url: string; type?: string }>;
   };
   assert.equal(ogSeries.type, "video.tv_show");
-  assert.equal(ogSeries.images?.[0]?.url, seriesMeta.posterUrl);
+  const ogSeriesImgUrl = new URL(ogSeries.images?.[0]?.url ?? "");
+  assert.equal(ogSeriesImgUrl.origin, SITE_ORIGIN);
+  assert.equal(ogSeriesImgUrl.pathname, "/api/share-poster/series/tvmaze/169");
+  assert.equal(ogSeriesImgUrl.searchParams.get("v"), "2");
+  assert.match(ogSeriesImgUrl.searchParams.get("p") ?? "", /^[a-f0-9]{8}$/);
+  assert.equal(ogSeries.images?.[0]?.type, "image/jpeg");
   assert.match(String(seriesHead.description), /Discover Breaking Bad \(2008\) on Laterbox Movies & TV/);
 
-  // Missing poster falls back cleanly to default image + summary card
+  // Missing poster falls back cleanly to compressed /api/share-poster fallback image + summary card
   const missingPosterMeta: SharedTitleMetadata = {
     ...movieMeta,
     posterUrl: null,
     overview: null,
   };
   const missingPosterHead = buildSharedTitleNextMetadata(missingPosterMeta, SITE_ORIGIN);
-  const ogFallback = missingPosterHead.openGraph as { images?: Array<{ url: string }> };
+  const ogFallback = missingPosterHead.openGraph as { images?: Array<{ url: string; type?: string }> };
   const twFallback = missingPosterHead.twitter as { card?: string };
-  assert.equal(ogFallback.images?.[0]?.url, `${SITE_ORIGIN}/screenshots/Laterbox_inbox_link_cards.png`);
+  assert.equal(
+    ogFallback.images?.[0]?.url,
+    `${SITE_ORIGIN}/api/share-poster/movie/catalogue/9988?v=2&fallback=1`
+  );
+  assert.equal(ogFallback.images?.[0]?.type, "image/jpeg");
   assert.equal(twFallback.card, "summary");
 });
 

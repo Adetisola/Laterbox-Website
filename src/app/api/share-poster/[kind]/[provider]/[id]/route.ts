@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  getOptimizedFallbackPoster,
+  MAX_UPSTREAM_POSTER_BYTES,
+  optimizePosterToOgJpeg,
+} from "@/lib/share-poster-optimizer";
+import {
   isPublicHttpsImageUrl,
   resolveSharedTitleMetadata,
   validateSharedTitleParams,
   type SharedMediaKind,
 } from "@/lib/shared-title";
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const runtime = "nodejs";
+
 const ALLOWED_IMAGE_MIME = /^image\/(jpe?g|png|webp|avif|gif)(?:;|$)/i;
 const DEFAULT_SITE_URL =
   (process.env.NEXT_PUBLIC_SITE_URL || "https://laterbox-website.vercel.app").replace(/\/+$/, "");
@@ -17,12 +23,16 @@ function parseMediaKind(raw: string): SharedMediaKind | null {
   return null;
 }
 
-function fallbackRedirect(request: NextRequest): NextResponse {
-  const target = new URL("/screenshots/Laterbox_inbox_link_cards.png", request.url);
-  return NextResponse.redirect(target, {
-    status: 307,
+async function fallbackImageResponse(): Promise<NextResponse> {
+  const fallback = await getOptimizedFallbackPoster();
+  return new NextResponse(new Uint8Array(fallback.buffer), {
+    status: 200,
     headers: {
-      "Cache-Control": "public, max-age=300",
+      "Content-Type": fallback.contentType,
+      "Content-Length": String(fallback.buffer.byteLength),
+      "Cache-Control": "public, max-age=120, s-maxage=300, stale-while-revalidate=600",
+      "X-Content-Type-Options": "nosniff",
+      "X-Laterbox-Poster-Source": "fallback",
     },
   });
 }
@@ -36,11 +46,11 @@ async function fetchSafeRemoteImage(initialUrl: string): Promise<Response | null
     const res = await fetch(currentUrl, {
       method: "GET",
       redirect: "manual",
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(6000),
       headers: {
-        Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.5",
+        Accept: "image/jpeg,image/png,image/webp,image/avif,image/gif,*/*;q=0.5",
         Referer: "https://moviebox.ph/",
-        "User-Agent": "Mozilla/5.0 (compatible; LaterboxPosterProxy/1.0)",
+        "User-Agent": "Mozilla/5.0 (compatible; LaterboxPosterProxy/2.0)",
       },
     });
 
@@ -76,44 +86,51 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  if (request.nextUrl.searchParams.get("fallback") === "1") {
+    return fallbackImageResponse();
+  }
+
   try {
     const meta = await resolveSharedTitleMetadata(parsed, DEFAULT_SITE_URL);
     if (!meta.posterUrl || !isPublicHttpsImageUrl(meta.posterUrl)) {
-      return fallbackRedirect(request);
+      return fallbackImageResponse();
     }
 
     const upstream = await fetchSafeRemoteImage(meta.posterUrl);
     if (!upstream || !upstream.ok) {
-      return fallbackRedirect(request);
+      return fallbackImageResponse();
     }
 
     const contentType = upstream.headers.get("content-type")?.trim() || "";
     if (!ALLOWED_IMAGE_MIME.test(contentType)) {
-      return fallbackRedirect(request);
+      return fallbackImageResponse();
     }
 
     const contentLengthHeader = upstream.headers.get("content-length");
     if (contentLengthHeader) {
       const declaredSize = Number(contentLengthHeader);
-      if (Number.isFinite(declaredSize) && declaredSize > MAX_IMAGE_BYTES) {
-        return fallbackRedirect(request);
+      if (Number.isFinite(declaredSize) && declaredSize > MAX_UPSTREAM_POSTER_BYTES) {
+        return fallbackImageResponse();
       }
     }
 
-    const bytes = await upstream.arrayBuffer();
-    if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMAGE_BYTES) {
-      return fallbackRedirect(request);
+    const rawBytes = await upstream.arrayBuffer();
+    if (rawBytes.byteLength === 0 || rawBytes.byteLength > MAX_UPSTREAM_POSTER_BYTES) {
+      return fallbackImageResponse();
     }
 
-    return new NextResponse(bytes, {
+    const optimized = await optimizePosterToOgJpeg(new Uint8Array(rawBytes));
+    return new NextResponse(new Uint8Array(optimized.buffer), {
       status: 200,
       headers: {
-        "Content-Type": contentType,
+        "Content-Type": optimized.contentType,
+        "Content-Length": String(optimized.buffer.byteLength),
         "Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
         "X-Content-Type-Options": "nosniff",
+        "X-Laterbox-Poster-Source": "optimized",
       },
     });
   } catch {
-    return fallbackRedirect(request);
+    return fallbackImageResponse();
   }
 }
