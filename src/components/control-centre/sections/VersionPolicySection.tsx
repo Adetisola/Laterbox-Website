@@ -15,6 +15,15 @@ import {
   inputClassName,
 } from "@/components/control-centre/ui/AdminPrimitives";
 
+import {
+  applyMonitorRecommendationToggle,
+  applyVersionPolicyModeSelection,
+  filterPublishedProductionReleases,
+  findReleaseByVersionCode,
+  resolveEffectiveVersionMode,
+  validateVersionPolicyInline,
+} from "@/lib/control-centre/version-policy-state";
+
 interface VersionPolicySectionProps {
   config: ConfigPayload;
   latestAndroidRelease: {
@@ -36,14 +45,6 @@ function formatReleaseOptionLabel(release: ReleaseCatalogueEntry): string {
   return `${release.tagName}${latestSuffix} — Build ${release.versionCode}`;
 }
 
-function findReleaseByCode(
-  releases: ReleaseCatalogueEntry[],
-  versionCode: number
-): ReleaseCatalogueEntry | undefined {
-  if (versionCode <= 0) return undefined;
-  return releases.find((r) => r.versionCode === versionCode);
-}
-
 export function VersionPolicySection({
   config,
   latestAndroidRelease,
@@ -54,32 +55,42 @@ export function VersionPolicySection({
   onChange,
 }: VersionPolicySectionProps) {
   const vp = config.versionPolicy;
-  const minErr = fieldErrors["versionPolicy.minimumSupportedVersionCode"];
-  const recErr = fieldErrors["versionPolicy.recommendedVersionCode"];
+  const productionReleases = filterPublishedProductionReleases(releases);
+  const inlineErrors = Object.fromEntries(
+    validateVersionPolicyInline(vp, productionReleases).map((i) => [i.field, i.message])
+  );
+  const minErr =
+    fieldErrors["versionPolicy.minimumSupportedVersionCode"] ||
+    inlineErrors["versionPolicy.minimumSupportedVersionCode"];
+  const recErr =
+    fieldErrors["versionPolicy.recommendedVersionCode"] ||
+    inlineErrors["versionPolicy.recommendedVersionCode"];
   const msgErr = fieldErrors["versionPolicy.updateMessage"];
   const modeErr = fieldErrors["versionPolicy.enforcementMode"];
 
-  const effectiveMode: VersionEnforcementMode =
-    vp.enforcementMode || (vp.enforcementEnabled ? "enforce" : "disabled");
+  const effectiveMode: VersionEnforcementMode = resolveEffectiveVersionMode(vp);
+  const recommendationEnabled =
+    effectiveMode === "enforce" ||
+    (effectiveMode === "monitor" && vp.recommendedVersionCode > 0);
 
-  const matchedMinRelease = findReleaseByCode(
-    releases,
+  const matchedMinRelease = findReleaseByVersionCode(
+    productionReleases,
     vp.minimumSupportedVersionCode
   );
-  const matchedRecRelease = findReleaseByCode(
-    releases,
+  const matchedRecRelease = findReleaseByVersionCode(
+    productionReleases,
     vp.recommendedVersionCode
   );
 
   const selectedMinValue =
     effectiveMode !== "disabled" && vp.minimumSupportedVersionCode > 0
       ? String(vp.minimumSupportedVersionCode)
-      : vp.minimumSupportedVersionCode > 0
-      ? String(vp.minimumSupportedVersionCode)
-      : "0";
+      : "";
 
   const selectedRecValue =
-    vp.recommendedVersionCode > 0 ? String(vp.recommendedVersionCode) : "0";
+    effectiveMode !== "disabled" && vp.recommendedVersionCode > 0
+      ? String(vp.recommendedVersionCode)
+      : "";
 
   const wouldBlockLatestPublished =
     effectiveMode === "enforce" &&
@@ -99,12 +110,19 @@ export function VersionPolicySection({
       ? `Build ${vp.minimumSupportedVersionCode}`
       : "None selected");
 
+  const recTagDisplay =
+    matchedRecRelease?.tagName ||
+    vp.recommendedTag ||
+    (vp.recommendedVersionCode > 0
+      ? `Build ${vp.recommendedVersionCode}`
+      : "None");
+
   return (
     <div className="space-y-6 min-w-0">
       {/* Latest Published App Summary */}
       <SectionCard
         title="Published Android Release"
-        description="Minimum version rules are matched against verified builds from the Laterbox distribution catalogue and enforced on backend API requests."
+        description="Minimum and recommended version rules match published production builds from the Laterbox release catalogue."
         actions={
           <StatusBadge tone="success">
             Latest: {latestAndroidRelease.tagName}
@@ -128,7 +146,7 @@ export function VersionPolicySection({
           <div className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] font-medium text-[var(--text-tertiary)]">
-                Minimum Supported Version
+                Minimum Supported Release
               </p>
               <StatusBadge
                 tone={
@@ -149,44 +167,46 @@ export function VersionPolicySection({
             <p className="mt-1 text-base font-semibold text-[var(--text-primary)] break-words">
               {effectiveMode !== "disabled" && vp.minimumSupportedVersionCode > 0
                 ? minTagDisplay
-                : "Off (All allowed)"}
+                : "Disabled (All allowed)"}
             </p>
             <p className="mt-0.5 text-[var(--text-secondary)]">
               {effectiveMode === "enforce"
-                ? "Older builds receive HTTP 426 and see a blocking update dialog."
+                ? "Older builds receive HTTP 426 and see a non-dismissible Update Required modal."
                 : effectiveMode === "monitor"
-                ? "Older builds are logged for readiness checks without blocking access."
-                : "Older builds are allowed without minimum version gating."}
+                ? "Older builds are logged for compatibility checks without blocking access."
+                : "Version gating, monitoring, and update prompts are turned off."}
             </p>
           </div>
 
           <div className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5">
             <p className="text-[11px] font-medium text-[var(--text-tertiary)]">
-              Recommended Version
+              Recommended Release
             </p>
             <p className="mt-1 text-base font-semibold text-[var(--text-primary)] break-words">
-              {vp.recommendedVersionCode > 0
-                ? matchedRecRelease?.tagName ||
-                  vp.recommendedTag ||
-                  `Build ${vp.recommendedVersionCode}`
-                : "None"}
+              {effectiveMode !== "disabled" && vp.recommendedVersionCode > 0
+                ? recTagDisplay
+                : "Off"}
             </p>
             <p className="mt-0.5 text-[var(--text-secondary)]">
-              {vp.recommendedVersionCode > 0
-                ? "Older versions see a dismissible update card across the app."
-                : "No upgrade banner is shown."}
+              {effectiveMode === "disabled"
+                ? "No update modal is shown."
+                : effectiveMode === "enforce"
+                ? "Builds below this release see a non-dismissible Update Required modal targeting this build."
+                : vp.recommendedVersionCode > 0
+                ? "Builds below this release see a dismissible Update Available modal targeting this build."
+                : "Update recommendation prompt is switched off."}
             </p>
           </div>
         </div>
       </SectionCard>
 
-      {/* Dropdown-Driven Release Policy Controls */}
+      {/* Mode-Driven Release Policy Controls */}
       <SectionCard
         title="App Update & Backend Enforcement Rules"
-        description="Test compatibility safely in Monitor mode before enforcing HTTP 426 blocking for unsupported Android builds."
+        description="Choose how Laterbox handles minimum supported releases and in-app update prompts."
       >
         <div className="space-y-5">
-          {releasesLoading && releases.length === 0 ? (
+          {releasesLoading && productionReleases.length === 0 ? (
             <p className="text-xs text-[var(--text-secondary)]">
               Loading published Laterbox releases…
             </p>
@@ -195,7 +215,7 @@ export function VersionPolicySection({
           <FormField
             label="Minimum version rollout mode"
             htmlFor="field-versionPolicy.enforcementMode"
-            helperText="Start with Monitor only to verify active installs and version-header adoption before enforcing blocking updates."
+            helperText="Start with Monitor only to verify version-header adoption before enforcing blocking updates."
             error={modeErr}
           >
             <div className="grid gap-2.5 sm:grid-cols-3">
@@ -204,7 +224,7 @@ export function VersionPolicySection({
                   {
                     value: "disabled",
                     title: "Disabled",
-                    desc: "All Android versions allowed",
+                    desc: "All versions allowed, no modal",
                   },
                   {
                     value: "monitor",
@@ -225,33 +245,18 @@ export function VersionPolicySection({
                     type="button"
                     onClick={() => {
                       const nextMode = opt.value;
-                      onChange((prev) => {
-                        const fallbackCode =
-                          nextMode !== "disabled" &&
-                          prev.versionPolicy.minimumSupportedVersionCode <= 0 &&
-                          latestAndroidRelease.versionCode > 0
-                            ? latestAndroidRelease.versionCode
-                            : prev.versionPolicy.minimumSupportedVersionCode;
-                        const matched = findReleaseByCode(releases, fallbackCode);
-                        return {
-                          ...prev,
-                          versionPolicy: {
-                            ...prev.versionPolicy,
-                            enforcementMode: nextMode,
-                            enforcementEnabled: nextMode === "enforce",
-                            minimumSupportedVersionCode:
-                              nextMode === "disabled" ? 0 : fallbackCode,
-                            minimumSupportedTag:
-                              nextMode === "disabled"
-                                ? ""
-                                : matched?.tagName ||
-                                  prev.versionPolicy.minimumSupportedTag ||
-                                  (fallbackCode === latestAndroidRelease.versionCode
-                                    ? latestAndroidRelease.tagName
-                                    : ""),
-                          },
-                        };
-                      });
+                      onChange((prev) => ({
+                        ...prev,
+                        versionPolicy: applyVersionPolicyModeSelection(
+                          prev.versionPolicy,
+                          nextMode,
+                          productionReleases,
+                          {
+                            tagName: latestAndroidRelease.tagName,
+                            versionCode: latestAndroidRelease.versionCode,
+                          }
+                        ),
+                      }));
                     }}
                     className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
                       selected
@@ -275,142 +280,217 @@ export function VersionPolicySection({
             </div>
           </FormField>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <FormField
-              label="Minimum supported release"
-              htmlFor="field-versionPolicy.minimumSupportedVersionCode"
-              helperText="Applies to Monitor and Enforce modes. Choose a verified release from the Laterbox catalogue."
-              error={minErr}
-            >
-              <select
-                id="field-versionPolicy.minimumSupportedVersionCode"
-                value={selectedMinValue}
-                onChange={(e) => {
-                  const chosenCode = Number(e.target.value) || 0;
-                  const rel = findReleaseByCode(releases, chosenCode);
-                  onChange((prev) => {
-                    const currentMode =
-                      prev.versionPolicy.enforcementMode ||
-                      (prev.versionPolicy.enforcementEnabled ? "enforce" : "disabled");
-                    const nextMode: VersionEnforcementMode =
-                      chosenCode === 0
-                        ? "disabled"
-                        : currentMode === "disabled"
-                        ? "monitor"
-                        : currentMode;
-                    return {
+          {effectiveMode === "disabled" ? (
+            <AlertBanner
+              tone="info"
+              title="Version policy is disabled"
+              message="No minimum version or update recommendation is published. Previously selected version rules have been cleared cleanly."
+            />
+          ) : (
+            <>
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      In-app update recommendation prompt
+                    </p>
+                    <StatusBadge tone={recommendationEnabled ? "success" : "neutral"}>
+                      {effectiveMode === "enforce"
+                        ? "Required with Enforce"
+                        : recommendationEnabled
+                        ? "Enabled"
+                        : "Off"}
+                    </StatusBadge>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                    {effectiveMode === "enforce"
+                      ? "Required in Enforce blocking mode. Builds below the Recommended release show a non-dismissible Update Required modal."
+                      : recommendationEnabled
+                      ? "Builds below the Recommended release see a dismissible Update Available modal (once per session)."
+                      : "Switch on to prompt older versions with a dismissible Update Available modal, or leave off to monitor silently."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={recommendationEnabled}
+                  disabled={effectiveMode === "enforce"}
+                  onClick={() => {
+                    if (effectiveMode === "enforce") return;
+                    onChange((prev) => ({
                       ...prev,
-                      versionPolicy: {
-                        ...prev.versionPolicy,
-                        minimumSupportedVersionCode: chosenCode,
-                        minimumSupportedTag: rel ? rel.tagName : "",
-                        enforcementMode: nextMode,
-                        enforcementEnabled: nextMode === "enforce",
-                      },
-                    };
-                  });
-                }}
-                className={inputClassName(Boolean(minErr))}
-              >
-                <option value="0">Off — all versions allowed</option>
-                {selectedMinValue !== "0" &&
-                !findReleaseByCode(releases, Number(selectedMinValue)) ? (
-                  <option value={selectedMinValue}>
-                    {vp.minimumSupportedTag || `Custom Build ${selectedMinValue}`}
-                  </option>
-                ) : null}
-                {releases.map((rel) => (
-                  <option key={rel.tagName} value={String(rel.versionCode)}>
-                    {formatReleaseOptionLabel(rel)}
-                  </option>
-                ))}
-              </select>
-            </FormField>
+                      versionPolicy: applyMonitorRecommendationToggle(
+                        prev.versionPolicy,
+                        !recommendationEnabled,
+                        productionReleases,
+                        {
+                          tagName: latestAndroidRelease.tagName,
+                          versionCode: latestAndroidRelease.versionCode,
+                        }
+                      ),
+                    }));
+                  }}
+                  className={`shrink-0 self-start sm:self-center rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                    effectiveMode === "enforce"
+                      ? "border-[var(--border-subtle)] bg-[var(--surface-primary)] text-[var(--text-tertiary)] cursor-not-allowed"
+                      : recommendationEnabled
+                      ? "border-[var(--status-success)]/40 bg-[var(--status-success-bg)] text-[var(--status-success)] hover:opacity-90 cursor-pointer"
+                      : "border-[var(--border-subtle)] bg-[var(--surface-primary)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] cursor-pointer"
+                  }`}
+                >
+                  {effectiveMode === "enforce"
+                    ? "Always active"
+                    : recommendationEnabled
+                    ? "Turn off"
+                    : "Enable prompt"}
+                </button>
+              </div>
 
-            <FormField
-              label="Recommend updating to (soft prompt)"
-              htmlFor="field-versionPolicy.recommendedVersionCode"
-              helperText="Shows a dismissible update card to users below this release without blocking access."
-              error={recErr}
-            >
-              <select
-                id="field-versionPolicy.recommendedVersionCode"
-                value={selectedRecValue}
-                onChange={(e) => {
-                  const chosenCode = Number(e.target.value) || 0;
-                  const rel = findReleaseByCode(releases, chosenCode);
-                  onChange((prev) => ({
-                    ...prev,
-                    versionPolicy: {
-                      ...prev.versionPolicy,
-                      recommendedVersionCode: chosenCode,
-                      recommendedTag: rel ? rel.tagName : "",
-                    },
-                  }));
-                }}
-                className={inputClassName(Boolean(recErr))}
-              >
-                <option value="0">None — do not show recommendation</option>
-                {selectedRecValue !== "0" &&
-                !findReleaseByCode(releases, Number(selectedRecValue)) ? (
-                  <option value={selectedRecValue}>
-                    {vp.recommendedTag || `Build ${selectedRecValue}`}
-                  </option>
-                ) : null}
-                {releases.map((rel) => (
-                  <option key={rel.tagName} value={String(rel.versionCode)}>
-                    {formatReleaseOptionLabel(rel)}
-                  </option>
-                ))}
-              </select>
-            </FormField>
-          </div>
+              <div className={`grid gap-4 ${recommendationEnabled ? "sm:grid-cols-2" : "sm:grid-cols-1"}`}>
+                <FormField
+                  label="Minimum supported release"
+                  htmlFor="field-versionPolicy.minimumSupportedVersionCode"
+                  helperText={
+                    effectiveMode === "enforce"
+                      ? "Builds below this release are rejected by the backend with HTTP 426."
+                      : "Builds below this release are logged in backend monitoring telemetry."
+                  }
+                  error={minErr}
+                >
+                  <select
+                    id="field-versionPolicy.minimumSupportedVersionCode"
+                    value={selectedMinValue}
+                    onChange={(e) => {
+                      const chosenCode = Number(e.target.value) || 0;
+                      const rel = findReleaseByVersionCode(productionReleases, chosenCode);
+                      onChange((prev) => ({
+                        ...prev,
+                        versionPolicy: {
+                          ...prev.versionPolicy,
+                          minimumSupportedVersionCode: chosenCode,
+                          minimumSupportedTag: rel ? rel.tagName : "",
+                        },
+                      }));
+                    }}
+                    className={inputClassName(Boolean(minErr))}
+                  >
+                    <option value="" disabled>
+                      Select published production release…
+                    </option>
+                    {selectedMinValue !== "" &&
+                    !findReleaseByVersionCode(productionReleases, Number(selectedMinValue)) ? (
+                      <option value={selectedMinValue}>
+                        {vp.minimumSupportedTag || `Build ${selectedMinValue}`} (Unavailable)
+                      </option>
+                    ) : null}
+                    {productionReleases.map((rel) => (
+                      <option key={rel.tagName} value={String(rel.versionCode)}>
+                        {formatReleaseOptionLabel(rel)}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
 
-          <FormField
-            label="Update prompt message (optional)"
-            htmlFor="field-versionPolicy.updateMessage"
-            helperText="Shown inside the floating update card or required-update dialog."
-            error={msgErr}
-          >
-            <textarea
-              id="field-versionPolicy.updateMessage"
-              rows={2}
-              maxLength={500}
-              value={vp.updateMessage}
-              onChange={(e) => {
-                const updateMessage = e.target.value;
-                onChange((prev) => ({
-                  ...prev,
-                  versionPolicy: { ...prev.versionPolicy, updateMessage },
-                }));
-              }}
-              placeholder="A newer version of Laterbox is available with improvements and fixes."
-              className={inputClassName(Boolean(msgErr))}
-            />
-          </FormField>
+                {recommendationEnabled && (
+                  <FormField
+                    label="Recommended release"
+                    htmlFor="field-versionPolicy.recommendedVersionCode"
+                    helperText={
+                      effectiveMode === "enforce"
+                        ? "Target release installed by the non-dismissible Update Required modal for builds below this version."
+                        : "Target release installed by the dismissible Update Available modal."
+                    }
+                    error={recErr}
+                  >
+                    <select
+                      id="field-versionPolicy.recommendedVersionCode"
+                      value={selectedRecValue}
+                      onChange={(e) => {
+                        const chosenCode = Number(e.target.value) || 0;
+                        const rel = findReleaseByVersionCode(productionReleases, chosenCode);
+                        onChange((prev) => ({
+                          ...prev,
+                          versionPolicy: {
+                            ...prev.versionPolicy,
+                            recommendedVersionCode: chosenCode,
+                            recommendedTag: rel ? rel.tagName : "",
+                          },
+                        }));
+                      }}
+                      className={inputClassName(Boolean(recErr))}
+                    >
+                      <option value="" disabled>
+                        Select published production release…
+                      </option>
+                      {selectedRecValue !== "" &&
+                      !findReleaseByVersionCode(productionReleases, Number(selectedRecValue)) ? (
+                        <option value={selectedRecValue}>
+                          {vp.recommendedTag || `Build ${selectedRecValue}`} (Unavailable)
+                        </option>
+                      ) : null}
+                      {productionReleases.map((rel) => (
+                        <option key={rel.tagName} value={String(rel.versionCode)}>
+                          {formatReleaseOptionLabel(rel)}
+                        </option>
+                      ))}
+                    </select>
+                  </FormField>
+                )}
+              </div>
 
-          {effectiveMode === "enforce" && vp.minimumSupportedVersionCode > 0 && (
-            <AlertBanner
-              tone="danger"
-              title="Blocking enforcement selected"
-              message={`Publishing with Enforce blocking active will reject online API requests below ${minTagDisplay} with HTTP 426 Upgrade Required and show a non-dismissible update dialog inside Laterbox Android. Update endpoints (/updates/*) and local offline libraries remain accessible.`}
-            />
-          )}
+              {recommendationEnabled && (
+                <FormField
+                  label="Update prompt message (optional)"
+                  htmlFor="field-versionPolicy.updateMessage"
+                  helperText={
+                    effectiveMode === "enforce"
+                      ? "Shown inside the non-dismissible Update Required modal."
+                      : "Shown inside the dismissible Update Available modal."
+                  }
+                  error={msgErr}
+                >
+                  <textarea
+                    id="field-versionPolicy.updateMessage"
+                    rows={2}
+                    maxLength={500}
+                    value={vp.updateMessage}
+                    onChange={(e) => {
+                      const updateMessage = e.target.value;
+                      onChange((prev) => ({
+                        ...prev,
+                        versionPolicy: { ...prev.versionPolicy, updateMessage },
+                      }));
+                    }}
+                    placeholder="A newer version of Laterbox is available with improvements and fixes."
+                    className={inputClassName(Boolean(msgErr))}
+                  />
+                </FormField>
+              )}
 
-          {minExceedsRecommended && (
-            <AlertBanner
-              tone="warning"
-              title="Minimum version cannot exceed Recommended version"
-              message="Lower the minimum required version or choose a newer recommended release before publishing."
-            />
-          )}
+              {effectiveMode === "enforce" && vp.minimumSupportedVersionCode > 0 && (
+                <AlertBanner
+                  tone="danger"
+                  title="Blocking enforcement selected"
+                  message={`API requests below ${minTagDisplay} will receive HTTP 426 Upgrade Required. Builds below ${recTagDisplay} will see a non-dismissible Update Required modal targeting ${recTagDisplay}. Update endpoints (/updates/*) and offline local libraries remain accessible.`}
+                />
+              )}
 
-          {wouldBlockLatestPublished && (
-            <AlertBanner
-              tone="warning"
-              title="Warning: Minimum required build is newer than Latest public APK"
-              message={`The latest public APK is ${latestAndroidRelease.tagName} (Build ${latestAndroidRelease.versionCode}). Ensure a newer APK is published before requiring Build ${vp.minimumSupportedVersionCode}.`}
-            />
+              {minExceedsRecommended && (
+                <AlertBanner
+                  tone="warning"
+                  title="Minimum version cannot exceed Recommended version"
+                  message="Choose a Recommended release equal to or newer than the Minimum supported release before publishing."
+                />
+              )}
+
+              {wouldBlockLatestPublished && (
+                <AlertBanner
+                  tone="warning"
+                  title="Warning: Minimum required build is newer than Latest public APK"
+                  message={`The latest public APK is ${latestAndroidRelease.tagName} (Build ${latestAndroidRelease.versionCode}). Ensure a newer APK is published before requiring Build ${vp.minimumSupportedVersionCode}.`}
+                />
+              )}
+            </>
           )}
 
           {/* Backend Monitoring Readiness Telemetry */}

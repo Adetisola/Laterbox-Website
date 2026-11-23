@@ -407,3 +407,89 @@ test("resolveAnalyticsControlPresentation separates published status from unpubl
   assert.equal(unpublishedResume.liveBadge.label, "Live: Paused globally");
   assert.equal(unpublishedResume.draftBadge?.label, "Unpublished draft: Resume queued");
 });
+
+test("version-policy mode transitions clear stale fields in disabled, preserve independent monitor toggle, and lock enforce requirements", async () => {
+  const {
+    applyMonitorRecommendationToggle,
+    applyVersionPolicyModeSelection,
+    validateVersionPolicyInline,
+  } = await import("../control-centre/version-policy-state.ts");
+
+  const releases: import("../control-centre/types.ts").ReleaseCatalogueEntry[] = [
+    {
+      tagName: "v1.0.67",
+      version: "1.0.67",
+      versionCode: 205,
+      supportsRemoteConfig: true,
+      publishedAt: "2026-11-22T00:00:00Z",
+      htmlUrl: "https://example.com/v1.0.67",
+      isLatest: true,
+    },
+    {
+      tagName: "v1.0.65",
+      version: "1.0.65",
+      versionCode: 198,
+      supportsRemoteConfig: true,
+      publishedAt: "2026-11-20T00:00:00Z",
+      htmlUrl: "https://example.com/v1.0.65",
+      isLatest: false,
+    },
+  ];
+  const latest = { tagName: "v1.0.67", versionCode: 205 };
+
+  const initial: import("../control-centre/types.ts").VersionPolicy = {
+    minimumSupportedVersionCode: 0,
+    recommendedVersionCode: 0,
+    enforcementEnabled: false,
+    enforcementMode: "disabled",
+    minimumSupportedTag: "",
+    recommendedTag: "",
+    updateMessage: "Upgrade now",
+  };
+
+  // Switch to monitor: fills min, keeps optional rec off until enabled
+  const monitor = applyVersionPolicyModeSelection(initial, "monitor", releases, latest);
+  assert.equal(monitor.enforcementMode, "monitor");
+  assert.equal(monitor.enforcementEnabled, false);
+  assert.equal(monitor.minimumSupportedVersionCode, 205);
+  assert.equal(monitor.recommendedVersionCode, 0);
+  assert.equal(validateVersionPolicyInline(monitor, releases).length, 0);
+
+  // Toggle monitor recommendation on -> populates published release & can toggle back off
+  const monitorWithRec = applyMonitorRecommendationToggle(monitor, true, releases, latest);
+  assert.equal(monitorWithRec.recommendedVersionCode, 205);
+  assert.equal(monitorWithRec.recommendedTag, "v1.0.67");
+  const monitorRecOff = applyMonitorRecommendationToggle(monitorWithRec, false, releases, latest);
+  assert.equal(monitorRecOff.recommendedVersionCode, 0);
+  assert.equal(monitorRecOff.recommendedTag, "");
+
+  // Switch to enforce: requires min & rec; recommendation toggle cannot turn off
+  const enforce = applyVersionPolicyModeSelection(monitorRecOff, "enforce", releases, latest);
+  assert.equal(enforce.enforcementMode, "enforce");
+  assert.equal(enforce.enforcementEnabled, true);
+  assert.equal(enforce.minimumSupportedVersionCode, 205);
+  assert.equal(enforce.recommendedVersionCode, 205);
+  assert.equal(enforce.recommendedTag, "v1.0.67");
+  const enforceToggleAttempt = applyMonitorRecommendationToggle(enforce, false, releases, latest);
+  assert.equal(enforceToggleAttempt.recommendedVersionCode, 205);
+
+  // Validate catches min > rec
+  const invalidMinGtRec = {
+    ...enforce,
+    minimumSupportedVersionCode: 205,
+    minimumSupportedTag: "v1.0.67",
+    recommendedVersionCode: 198,
+    recommendedTag: "v1.0.65",
+  };
+  assert.equal(validateVersionPolicyInline(invalidMinGtRec, releases).length, 1);
+
+  // Switch to disabled -> clears stale min and rec version codes and tags cleanly
+  const disabled = applyVersionPolicyModeSelection(enforce, "disabled", releases, latest);
+  assert.equal(disabled.enforcementMode, "disabled");
+  assert.equal(disabled.enforcementEnabled, false);
+  assert.equal(disabled.minimumSupportedVersionCode, 0);
+  assert.equal(disabled.minimumSupportedTag, "");
+  assert.equal(disabled.recommendedVersionCode, 0);
+  assert.equal(disabled.recommendedTag, "");
+  assert.equal(validateVersionPolicyInline(disabled, releases).length, 0);
+});

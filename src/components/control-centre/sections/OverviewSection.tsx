@@ -203,16 +203,16 @@ export function OverviewSection({
               overview.versionPolicy.minimumSupportedVersionCode > 0 &&
               (overview.versionPolicy.enforcementMode || (overview.versionPolicy.enforcementEnabled ? "enforce" : "disabled")) !== "disabled"
                 ? overview.versionPolicy.minimumSupportedTag || minRequiredVersionLabel
-                : minRequiredVersionLabel
+                : "Disabled"
             }
             hint={
               (overview.versionPolicy.enforcementMode || (overview.versionPolicy.enforcementEnabled ? "enforce" : "disabled")) === "enforce"
-                ? "Blocking older builds with HTTP 426 + Update Required"
+                ? `Blocking below min (HTTP 426) + required update to ${overview.versionPolicy.recommendedTag || "recommended release"}`
                 : overview.versionPolicy.enforcementMode === "monitor"
-                ? "Monitoring older builds without blocking access"
-                : overview.versionPolicy.recommendedTag
-                ? `Recommends updating to ${overview.versionPolicy.recommendedTag.replace(/^v/i, "")}`
-                : "All versions allowed"
+                ? overview.versionPolicy.recommendedVersionCode > 0
+                  ? `Monitoring compatibility; dismissible Update Available prompt for ${overview.versionPolicy.recommendedTag || "recommended release"}`
+                  : "Monitoring older builds without blocking or prompting"
+                : "All versions allowed; update prompts off"
             }
             badge={
               <StatusBadge
@@ -228,7 +228,7 @@ export function OverviewSection({
                   ? "Enforcing"
                   : overview.versionPolicy.enforcementMode === "monitor"
                   ? "Monitor only"
-                  : "Optional reminder"}
+                  : "Disabled"}
               </StatusBadge>
             }
             actionHint="Configure update rules"
