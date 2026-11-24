@@ -7,6 +7,8 @@ import {
   resolveAllowedAdminProxyPath,
 } from "@/lib/control-centre/bff-helpers";
 
+export const maxDuration = 60;
+
 async function handleProxy(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
@@ -61,6 +63,7 @@ async function handleProxy(
       headers,
       body,
       cache: "no-store",
+      signal: AbortSignal.timeout(45_000),
     });
 
     const text = await upstream.text();
@@ -86,7 +89,22 @@ async function handleProxy(
       );
     }
     return res;
-  } catch {
+  } catch (err) {
+    const isTimeout =
+      err instanceof Error &&
+      (err.name === "TimeoutError" || err.name === "AbortError");
+    if (isTimeout) {
+      return NextResponse.json(
+        {
+          detail: {
+            code: "gateway_timeout",
+            message:
+              "The Control Plane backend timed out before completing the request. Live settings were not modified and your draft is preserved.",
+          },
+        },
+        { status: 504 }
+      );
+    }
     return NextResponse.json(
       { detail: "Unable to reach Laterbox Control Plane API." },
       { status: 502 }

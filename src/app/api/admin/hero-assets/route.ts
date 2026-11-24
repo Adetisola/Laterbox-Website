@@ -9,6 +9,8 @@ import {
 const ASSET_ID_RE = /^hero_[a-f0-9]{16,32}$/;
 const MAX_UPLOAD_BYTES = 650 * 1024;
 
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   if (
     !isSameOriginMutationAllowed({
