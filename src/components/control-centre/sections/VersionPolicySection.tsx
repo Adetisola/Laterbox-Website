@@ -94,6 +94,7 @@ export function VersionPolicySection({
 
   const wouldBlockLatestPublished =
     effectiveMode === "enforce" &&
+    productionReleases.length > 0 &&
     vp.minimumSupportedVersionCode > latestAndroidRelease.versionCode &&
     latestAndroidRelease.versionCode > 0;
 

@@ -123,7 +123,12 @@ export function normalizeAdminApiError(
     }
   }
 
-  if (!message || message === "[object Object]") {
+  const isGenericServerErrorText =
+    status >= 500 &&
+    typeof message === "string" &&
+    message.trim().toLowerCase() === "internal server error";
+
+  if (!message || message === "[object Object]" || isGenericServerErrorText) {
     if (status === 401) {
       message = "Your administrator session has expired. Please sign in again.";
     } else if (status === 403) {
@@ -134,7 +139,8 @@ export function normalizeAdminApiError(
     } else if (status === 422) {
       message = "The configuration contains invalid fields. Review the highlighted errors below.";
     } else if (status >= 500) {
-      message = "The Control Plane backend encountered an unexpected server error. Your draft has been preserved locally.";
+      message =
+        "The Control Plane backend encountered an unexpected server error. Live settings were not modified and your local draft is preserved.";
     } else if (fallbackMessage) {
       message = fallbackMessage;
     } else {

@@ -67,6 +67,11 @@ export function PublishDiffModal({
   );
   const autoSummary = buildAutoChangeSummaryText(friendlyChanges, baseRevision + 1);
 
+  function handleClose() {
+    setErrorState(null);
+    onClose();
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!canPublish || submittingRef.current) return;
@@ -109,7 +114,7 @@ export function PublishDiffModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             disabled={publishing}
             className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] cursor-pointer shrink-0"
           >
@@ -234,7 +239,7 @@ export function PublishDiffModal({
             <div className="flex flex-col-reverse sm:flex-row gap-2.5">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
                 disabled={publishing}
                 className="w-full sm:w-auto rounded-lg border border-[var(--border-strong)] px-4 py-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
               >

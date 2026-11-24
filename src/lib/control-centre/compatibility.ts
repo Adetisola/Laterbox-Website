@@ -1,9 +1,9 @@
 import type { FeatureSpec, UiComponentConfig } from "@/lib/control-centre/types";
 
 export const LATEST_PUBLISHED_FALLBACK = {
-  tagName: "v1.0.65",
-  version: "1.0.65",
-  versionCode: 198,
+  tagName: "v1.0.72",
+  version: "1.0.72",
+  versionCode: 206,
 };
 
 /**

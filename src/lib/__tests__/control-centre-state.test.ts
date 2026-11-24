@@ -564,3 +564,92 @@ test("summarizePendingConfigChanges surfaces updated notice target range cleanly
   assert.equal(summary[0].category, "Announcements");
   assert.match(summary[0].effect, /includes build 68.*excludes build 69\+/i);
 });
+
+test("63->72 and 194->206 blocking version policy transitions validate and normalize cleanly", async () => {
+  const { normalizeAdminApiError } = await import("../control-centre/error-normalization.ts");
+  const { applyVersionPolicyModeSelection, validateVersionPolicyInline } = await import(
+    "../control-centre/version-policy-state.ts"
+  );
+
+  const releases: import("../control-centre/types.ts").ReleaseCatalogueEntry[] = [
+    {
+      tagName: "v1.0.72",
+      version: "1.0.72",
+      versionCode: 206,
+      supportsRemoteConfig: true,
+      publishedAt: "2026-11-23T00:00:00Z",
+      htmlUrl: "https://example.com/v1.0.72",
+      isLatest: true,
+    },
+    {
+      tagName: "v1.0.63",
+      version: "1.0.63",
+      versionCode: 194,
+      supportsRemoteConfig: true,
+      publishedAt: "2026-11-18T00:00:00Z",
+      htmlUrl: "https://example.com/v1.0.63",
+      isLatest: false,
+    },
+  ];
+  const latest = { tagName: "v1.0.72", versionCode: 206 };
+
+  const monitorVp: import("../control-centre/types.ts").VersionPolicy = {
+    minimumSupportedVersionCode: 194,
+    recommendedVersionCode: 206,
+    enforcementEnabled: false,
+    enforcementMode: "monitor",
+    minimumSupportedTag: "v1.0.63",
+    recommendedTag: "v1.0.72",
+    updateMessage: "",
+  };
+  const blockingVp = applyVersionPolicyModeSelection(monitorVp, "enforce", releases, latest);
+  assert.equal(blockingVp.enforcementMode, "enforce");
+  assert.equal(blockingVp.enforcementEnabled, true);
+  assert.equal(blockingVp.minimumSupportedVersionCode, 194);
+  assert.equal(blockingVp.recommendedVersionCode, 206);
+  assert.equal(validateVersionPolicyInline(blockingVp, releases).length, 0);
+
+  const raw63To72 = {
+    ...blockingVp,
+    minimumSupportedVersionCode: 63,
+    recommendedVersionCode: 72,
+  };
+  assert.equal(validateVersionPolicyInline(raw63To72, []).length, 0);
+
+  const baseConfig: import("../control-centre/types.ts").ConfigPayload = {
+    schemaVersion: 1,
+    expiresAt: null,
+    general: { minRefreshIntervalSeconds: 60, staleCacheMaxAgeSeconds: 86400 },
+    versionPolicy: monitorVp,
+    maintenance: {
+      enabled: false,
+      mode: "none",
+      title: "",
+      message: "",
+      allowLocalOfflineAccess: true,
+      showBannerInNormalMode: true,
+    },
+    announcements: [],
+    features: {},
+    ui: { components: [] },
+  };
+  const blockingSummary = summarizePendingConfigChanges(baseConfig, {
+    ...baseConfig,
+    versionPolicy: blockingVp,
+  });
+  assert.ok(blockingSummary.length >= 1);
+
+  const err500 = normalizeAdminApiError(500, { detail: "Internal Server Error" });
+  assert.equal(err500.status, 500);
+  assert.match(err500.message, /Live settings were not modified.*local draft is preserved/i);
+
+  const err504 = normalizeAdminApiError(504, {
+    detail: {
+      code: "firestore_timeout",
+      message: "Firestore publish_draft timed out before completing. No partial changes were committed.",
+    },
+  });
+  assert.equal(err504.status, 504);
+  assert.equal(err504.code, "firestore_timeout");
+  assert.match(err504.message, /No partial changes were committed/i);
+});
