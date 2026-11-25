@@ -409,7 +409,7 @@ export async function fetchStableReleases(): Promise<ReleaseListResult> {
         ok: false,
         repo,
         kind: "rate_limited",
-        message: "Release metadata is temporarily rate-limited by GitHub. Please refresh in a moment or visit GitHub Releases directly.",
+        message: "Release details are temporarily busy. Please refresh in a moment or visit GitHub Releases directly.",
       };
     }
 
