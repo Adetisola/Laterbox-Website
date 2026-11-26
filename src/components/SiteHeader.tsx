@@ -11,7 +11,7 @@ interface SiteHeaderProps {
 
 const NAV_LINKS = [
   { href: "/#overview", label: "Overview" },
-  { href: "/#install", label: "Install Guide" },
+  { href: "/installing", label: "Install Guide" },
   { href: "/changelog", label: "Changelog" },
   { href: "/#faq", label: "FAQ" },
 ];

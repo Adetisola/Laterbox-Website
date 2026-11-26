@@ -253,13 +253,21 @@ export default async function HomePage() {
               ))}
             </ol>
 
-            <div className="mt-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-4 py-3 text-sm text-[var(--text-secondary)]">
-              <strong className="font-medium text-[var(--text-primary)]">Authenticity check:</strong>{" "}
-              Every official APK is signed with the same certificate fingerprint{" "}
-              <code className="font-mono-meta break-all text-xs text-[var(--text-primary)]">
-                {SIGNING_CERT_SHA256}
-              </code>
-              .
+            <div className="mt-6 flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-4 py-3 text-sm text-[var(--text-secondary)] sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <strong className="font-medium text-[var(--text-primary)]">Authenticity check:</strong>{" "}
+                Every official APK is signed with the same certificate fingerprint{" "}
+                <code className="font-mono-meta break-all text-xs text-[var(--text-primary)]">
+                  {SIGNING_CERT_SHA256}
+                </code>
+                .
+              </div>
+              <Link
+                href="/installing"
+                className="shrink-0 font-medium text-[var(--accent-primary)] hover:underline"
+              >
+                Play Protect &amp; install help →
+              </Link>
             </div>
           </div>
         </section>

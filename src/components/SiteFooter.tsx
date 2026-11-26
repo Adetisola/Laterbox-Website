@@ -50,6 +50,11 @@ export function SiteFooter({ primaryDownloadUrl }: SiteFooterProps) {
                   )}
                 </li>
                 <li>
+                  <Link href="/installing" className="hover:text-[var(--text-primary)]">
+                    Installing Laterbox
+                  </Link>
+                </li>
+                <li>
                   <Link href="/changelog" className="hover:text-[var(--text-primary)]">
                     Changelog
                   </Link>
