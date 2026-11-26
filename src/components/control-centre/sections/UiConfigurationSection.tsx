@@ -137,6 +137,70 @@ export function UiConfigurationSection({
     });
   }
 
+const HERO_MAX_WIDTH = 1920;
+const HERO_MAX_HEIGHT = 1080;
+const HERO_TARGET_BYTES = 300 * 1024;
+
+async function canvasToJpegBlob(
+  canvas: HTMLCanvasElement,
+  quality: number
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), "image/jpeg", quality);
+  });
+}
+
+async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return file;
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("decode_failed"));
+      el.src = objectUrl;
+    });
+
+    const scale = Math.min(
+      1,
+      HERO_MAX_WIDTH / Math.max(1, img.naturalWidth || img.width),
+      HERO_MAX_HEIGHT / Math.max(1, img.naturalHeight || img.height)
+    );
+    if (scale === 1 && file.size <= HERO_TARGET_BYTES) {
+      return file;
+    }
+
+    const targetW = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+    const targetH = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    let blob = await canvasToJpegBlob(canvas, 0.85);
+    if (blob && blob.size > HERO_TARGET_BYTES) {
+      const tighter = await canvasToJpegBlob(canvas, 0.72);
+      if (tighter) blob = tighter;
+    }
+    if (!blob) return file;
+
+    const baseName = file.name.replace(/\.[^/.]+$/, "") || "hero-slide";
+    return new File([blob], `${baseName}.jpg`, {
+      type: "image/jpeg",
+      lastModified: Date.now(),
+    });
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
   async function handleSlideImageUpload(slideId: string, file: File) {
     setUploadingSlideId(slideId);
     setUploadErrorBySlide((prev) => {
@@ -145,8 +209,9 @@ export function UiConfigurationSection({
       return copy;
     });
     try {
+      const preparedFile = await downscaleHeroImageIfNeeded(file);
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", preparedFile);
       const res = await fetch("/api/admin/hero-assets", {
         method: "POST",
         body: formData,
