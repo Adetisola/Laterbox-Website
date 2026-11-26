@@ -5,7 +5,9 @@ import {
   buildClearSessionCookieHeader,
   buildSessionCookieHeader,
   extractSessionCookie,
+  isFirebaseNetworkAuthError,
   isSameOriginMutationAllowed,
+  mapFirebaseSignInRestError,
   resolveAllowedAdminProxyPath,
 } from "../control-centre/bff-helpers.ts";
 
@@ -62,4 +64,17 @@ test("session cookie formatting and extraction sets HttpOnly, SameSite=Lax, and 
     "abc+123=="
   );
   assert.equal(extractSessionCookie("theme=dark"), null);
+});
+
+test("mapFirebaseSignInRestError and isFirebaseNetworkAuthError handle REST and network failures cleanly", () => {
+  assert.deepEqual(mapFirebaseSignInRestError("INVALID_LOGIN_CREDENTIALS"), {
+    status: 401,
+    message: "Invalid email address or password.",
+  });
+  assert.deepEqual(mapFirebaseSignInRestError("TOO_MANY_ATTEMPTS_TRY_LATER : Access to this account"), {
+    status: 429,
+    message: "Too many sign-in attempts. Please wait a few minutes and try again.",
+  });
+  assert.equal(isFirebaseNetworkAuthError(new Error("Firebase: Error (auth/network-request-failed).")), true);
+  assert.equal(isFirebaseNetworkAuthError(new Error("Invalid email")), false);
 });

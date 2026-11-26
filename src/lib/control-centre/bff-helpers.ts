@@ -128,3 +128,37 @@ export function formatUtcTimestamp(iso: string | null | undefined): string {
     timeZoneName: "short",
   });
 }
+
+export function mapFirebaseSignInRestError(rawErrorMessage?: string): {
+  status: number;
+  message: string;
+} {
+  const code = (rawErrorMessage || "").trim().toUpperCase().split(":")[0].trim();
+  if (
+    code === "INVALID_LOGIN_CREDENTIALS" ||
+    code === "EMAIL_NOT_FOUND" ||
+    code === "INVALID_PASSWORD" ||
+    code === "INVALID_EMAIL"
+  ) {
+    return { status: 401, message: "Invalid email address or password." };
+  }
+  if (code === "USER_DISABLED") {
+    return { status: 403, message: "This administrator account has been disabled." };
+  }
+  if (code === "TOO_MANY_ATTEMPTS_TRY_LATER" || code.startsWith("TOO_MANY_ATTEMPTS")) {
+    return { status: 429, message: "Too many sign-in attempts. Please wait a few minutes and try again." };
+  }
+  return { status: 401, message: "Authentication failed. Verify your credentials and try again." };
+}
+
+export function isFirebaseNetworkAuthError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = "code" in err ? String((err as { code?: unknown }).code || "") : "";
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    code.includes("auth/network-request-failed") ||
+    msg.includes("auth/network-request-failed") ||
+    msg.includes("ERR_CONNECTION") ||
+    msg.includes("ERR_NAME_NOT_RESOLVED")
+  );
+}

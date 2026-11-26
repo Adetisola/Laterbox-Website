@@ -4,10 +4,10 @@ import React, { useState } from "react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { LaterboxBrandMark } from "@/components/control-centre/ui/LaterboxBrandMark";
 import { AlertBanner, FormField, inputClassName } from "@/components/control-centre/ui/AdminPrimitives";
+import { isFirebaseNetworkAuthError } from "@/lib/control-centre/bff-helpers";
 import { normalizeAdminApiError, normalizeThrownError } from "@/lib/control-centre/error-normalization";
 import {
   getFirebaseWebConfigStatus,
-  signInWithEmailPasswordForToken,
   signInWithGoogleForToken,
 } from "@/lib/control-centre/firebase-client";
 
@@ -49,8 +49,25 @@ export function ControlCentreAuthGate({
     setError(null);
     setSubmitting(true);
     try {
-      const idToken = await signInWithEmailPasswordForToken(email, password);
-      await exchangeTokenForSession(idToken);
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          expiresHours: 8,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const normalized = normalizeAdminApiError(
+          res.status,
+          data,
+          "Sign-in failed."
+        );
+        throw new Error(normalized.message);
+      }
+      await onAuthenticated();
     } catch (err) {
       setError(normalizeThrownError(err, "Sign-in failed.").message);
     } finally {
@@ -65,7 +82,13 @@ export function ControlCentreAuthGate({
       const idToken = await signInWithGoogleForToken();
       await exchangeTokenForSession(idToken);
     } catch (err) {
-      setError(normalizeThrownError(err, "Google Sign-In failed.").message);
+      if (isFirebaseNetworkAuthError(err)) {
+        setError(
+          "Google Sign-In could not reach the Firebase auth service from your browser. Sign in with Email & Password above instead."
+        );
+      } else {
+        setError(normalizeThrownError(err, "Google Sign-In failed.").message);
+      }
     } finally {
       setSubmitting(false);
     }

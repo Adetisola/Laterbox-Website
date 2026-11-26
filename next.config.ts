@@ -10,9 +10,12 @@ const CONTENT_SECURITY_POLICY = [
   "frame-src 'self' https://accounts.google.com https://*.firebaseapp.com https://*.web.app",
   "object-src 'none'",
   "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
+  "form-action 'self' https://accounts.google.com",
+  "frame-ancestors 'self'",
 ].join("; ");
+
+const firebaseProjectId =
+  process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim() || "gen-lang-client-0860665988";
 
 const nextConfig: NextConfig = {
   images: {
@@ -26,10 +29,24 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  async rewrites() {
+    return {
+      beforeFiles: [
+        {
+          source: "/__/auth/:path*",
+          destination: `https://${firebaseProjectId}.firebaseapp.com/__/auth/:path*`,
+        },
+        {
+          source: "/__/firebase/:path*",
+          destination: `https://${firebaseProjectId}.firebaseapp.com/__/firebase/:path*`,
+        },
+      ],
+    };
+  },
   async headers() {
     return [
       {
-        source: "/(.*)",
+        source: "/((?!__/auth/|__/firebase/).*)",
         headers: [
           { key: "Content-Security-Policy", value: CONTENT_SECURITY_POLICY },
           { key: "X-Frame-Options", value: "DENY" },
