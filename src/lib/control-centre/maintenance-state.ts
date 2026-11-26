@@ -1,3 +1,8 @@
+import {
+  formatDateTime,
+  isoToLagosDateTimeInput,
+  lagosDateTimeInputToIso,
+} from "./format-datetime.ts";
 import type {
   MaintenanceConfig,
   MaintenanceMode,
@@ -72,21 +77,11 @@ export interface NoticeScheduleFieldsState {
 }
 
 export function isoToLocalDateTimeInput(iso?: string | null): string {
-  if (!iso || !iso.trim()) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours()
-  )}:${pad(d.getMinutes())}`;
+  return isoToLagosDateTimeInput(iso);
 }
 
 export function localDateTimeInputToIso(localVal: string): string | null {
-  const clean = localVal.trim();
-  if (!clean) return null;
-  const d = new Date(clean);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  return lagosDateTimeInputToIso(localVal);
 }
 
 export function applyNoticeScheduleUpdate<T extends NoticeScheduleFieldsState>(
@@ -125,11 +120,11 @@ export function applyNoticeScheduleUpdate<T extends NoticeScheduleFieldsState>(
 
 export function formatScheduleSummary(schedule: NoticeScheduleFieldsState): string {
   const startText = schedule.starts_at
-    ? `Starts ${new Date(schedule.starts_at).toLocaleString()}`
+    ? `Starts ${formatDateTime(schedule.starts_at)} WAT`
     : "Starts immediately";
   const endSource = schedule.ends_at || schedule.expires_at;
   if (endSource) {
-    return `${startText} • Ends ${new Date(endSource).toLocaleString()}`;
+    return `${startText} • Ends ${formatDateTime(endSource)} WAT`;
   }
   if ((schedule.duration_hours ?? 0) > 0) {
     return `${startText} • Lasts ${schedule.duration_hours}h`;

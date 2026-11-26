@@ -8,7 +8,13 @@ import type {
   AnalyticsTrendPoint,
   ConfigPayload,
 } from "@/lib/control-centre/types";
-import { formatUtcTimestamp } from "@/lib/control-centre/bff-helpers";
+import { formatDateTime, formatTime } from "@/lib/control-centre/format-datetime";
+
+function formatLagosBucketLabel(timestampIso: string | undefined, fallback: string, range: AnalyticsRange): string {
+  if (!timestampIso) return fallback;
+  const formatted = range === "24h" ? formatTime(timestampIso) : formatDateTime(timestampIso);
+  return formatted === "—" ? fallback : formatted;
+}
 import { resolveAnalyticsControlPresentation } from "@/lib/control-centre/analytics-status";
 import {
   AlertBanner,
@@ -173,7 +179,7 @@ export function AnalyticsSection({
         title="App Activity & Usage"
         description={
           data
-            ? `${periodLabel} • Refreshes every 45 seconds • Updated ${formatUtcTimestamp(data.generatedAt)}`
+            ? `${periodLabel} • Refreshes every 45 seconds • Updated ${formatDateTime(data.generatedAt)} WAT`
             : "Built-in, default-enabled pseudonymous usage and reliability summary from Laterbox installations."
         }
         actions={
@@ -194,7 +200,7 @@ export function AnalyticsSection({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onRangeChange(opt.value)}
-                    className={`rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer ${
+                    className={`min-h-[44px] sm:min-h-0 rounded-md px-3 py-2 sm:py-1 text-xs transition-colors cursor-pointer ${
                       active
                         ? "bg-[var(--surface-primary)] text-[var(--text-primary)] font-semibold shadow-xs border border-[var(--border-subtle)]"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -332,8 +338,8 @@ export function AnalyticsSection({
       </SectionCard>
 
       <SectionCard
-        title={`Activity Trend (${periodLabel} • UTC)`}
-        description="App sessions started, screens opened, and features used over the selected UTC reporting window."
+        title={`Activity Trend (${periodLabel} • WAT)`}
+        description="App sessions started, screens opened, and features used over the selected Nigeria time (WAT) reporting window."
       >
         {trend.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)]">
@@ -814,7 +820,7 @@ function TrendChart({
                   onClick={() => setSelectedIndex(idx)}
                 >
                   <title>
-                    {`${point.bucketLabel}: ${point.sessionsStarted} sessions started, ${point.screenViews} screens opened, ${point.featureUses} features used`}
+                    {`${formatLagosBucketLabel(point.timestampIso, point.bucketLabel, range)} WAT: ${point.sessionsStarted} sessions started, ${point.screenViews} screens opened, ${point.featureUses} features used`}
                   </title>
                 </rect>
                 {showLabel && (
@@ -828,7 +834,7 @@ function TrendChart({
                         : "fill-[var(--text-tertiary)]"
                     }`}
                   >
-                    {point.bucketLabel}
+                    {formatLagosBucketLabel(point.timestampIso, point.bucketLabel, range)}
                   </text>
                 )}
               </g>
@@ -842,19 +848,19 @@ function TrendChart({
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-[var(--text-primary)]">
-              Selected time bucket (UTC): {selectedPoint.bucketLabel}
+              Selected time bucket (WAT): {formatLagosBucketLabel(selectedPoint.timestampIso, selectedPoint.bucketLabel, range)}
             </span>
             <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
-              <span>Inspect UTC bucket:</span>
+              <span>Inspect WAT bucket:</span>
               <select
-                aria-label="Inspect chart time bucket (UTC)"
+                aria-label="Inspect chart time bucket (WAT)"
                 value={safeIdx}
                 onChange={(e) => setSelectedIndex(Number(e.target.value))}
-                className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-0.5 text-xs text-[var(--text-primary)]"
+                className="min-h-[44px] sm:min-h-0 rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 py-2 sm:py-0.5 text-xs text-[var(--text-primary)]"
               >
                 {points.map((pt, idx) => (
                   <option key={pt.timestampIso} value={idx}>
-                    {pt.bucketLabel} UTC
+                    {formatLagosBucketLabel(pt.timestampIso, pt.bucketLabel, range)} WAT
                   </option>
                 ))}
               </select>

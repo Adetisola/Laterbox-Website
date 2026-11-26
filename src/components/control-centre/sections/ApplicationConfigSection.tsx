@@ -2,6 +2,7 @@
 
 import React from "react";
 import type { ConfigPayload, PublishedConfigRecord } from "@/lib/control-centre/types";
+import { formatDateTime } from "@/lib/control-centre/format-datetime";
 import { FormField, SectionCard, inputClassName } from "@/components/control-centre/ui/AdminPrimitives";
 
 interface ApplicationConfigSectionProps {
@@ -75,7 +76,11 @@ export function ApplicationConfigSection({
           <FormField
             label="Optional Configuration Expiry (ISO-8601 UTC)"
             htmlFor="field-expiresAt"
-            helperText="Leave blank for non-expiring configuration. Example: 2026-12-31T23:59:59Z"
+            helperText={
+              config.expiresAt
+                ? `Displays in WAT: ${formatDateTime(config.expiresAt)}. Leave blank for no expiry.`
+                : "Leave blank for non-expiring configuration. Example: 2026-12-31T23:59:59Z"
+            }
             error={fieldErrors["expiresAt"]}
           >
             <input

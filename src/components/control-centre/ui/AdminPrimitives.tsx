@@ -163,7 +163,7 @@ export function AlertBanner({
             <button
               type="button"
               onClick={onDismiss}
-              className="rounded-md px-2 py-1 font-mono-meta text-[11px] opacity-80 hover:opacity-100 cursor-pointer"
+              className="min-h-[44px] rounded-md px-3 py-2 font-mono-meta text-[11px] opacity-80 hover:opacity-100 cursor-pointer"
             >
               Dismiss
             </button>
@@ -204,7 +204,7 @@ export function ValidationSummaryBanner({
           <button
             type="button"
             onClick={onDismiss}
-            className="rounded-md px-2 py-1 font-mono-meta text-[11px] text-[var(--text-secondary)] hover:bg-black/5 cursor-pointer"
+            className="min-h-[44px] rounded-md px-3 py-2 font-mono-meta text-[11px] text-[var(--text-secondary)] hover:bg-black/5 cursor-pointer"
           >
             Dismiss
           </button>
@@ -234,7 +234,7 @@ export function ValidationSummaryBanner({
             <button
               type="button"
               onClick={() => onJumpToIssue(issue)}
-              className="shrink-0 self-start sm:self-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
+              className="min-h-[44px] shrink-0 self-start sm:self-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
             >
               Go to field →
             </button>

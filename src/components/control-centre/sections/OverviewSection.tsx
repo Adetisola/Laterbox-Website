@@ -3,7 +3,7 @@
 import React from "react";
 import type { AdminOverview, PublishedConfigRecord } from "@/lib/control-centre/types";
 import type { AdminSectionId } from "@/lib/control-centre/error-normalization";
-import { formatUtcTimestamp } from "@/lib/control-centre/bff-helpers";
+import { formatDateTime } from "@/lib/control-centre/format-datetime";
 import {
   LATEST_PUBLISHED_FALLBACK,
   REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE,
@@ -112,7 +112,7 @@ export function OverviewSection({
               Published on
             </dt>
             <dd className="font-medium text-[var(--text-primary)] break-words">
-              {formatUtcTimestamp(overview.publishedAt)}
+              {formatDateTime(overview.publishedAt)}
             </dd>
           </div>
         </dl>
@@ -309,7 +309,7 @@ export function OverviewSection({
                   </span>
                 </div>
                 <div className="text-[11px] text-[var(--text-tertiary)] sm:text-right break-words">
-                  {ev.actorEmail} • {formatUtcTimestamp(ev.timestamp)}
+                  {ev.actorEmail} • {formatDateTime(ev.timestamp)}
                 </div>
               </div>
             ))}

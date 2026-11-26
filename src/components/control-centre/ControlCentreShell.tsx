@@ -1,6 +1,22 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
+import {
+  Activity01Icon,
+  Cancel01Icon,
+  ChartBarLineIcon,
+  DashboardSquare01Icon,
+  HistoryIcon,
+  Layout01Icon,
+  Logout01Icon,
+  Menu01Icon,
+  Notification01Icon,
+  Settings01Icon,
+  Shield01Icon,
+  ToggleOnIcon,
+  Wrench01Icon,
+} from "@hugeicons/core-free-icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ControlCentreAuthGate } from "@/components/control-centre/ControlCentreAuthGate";
 import { PublishDiffModal } from "@/components/control-centre/PublishDiffModal";
@@ -67,7 +83,12 @@ interface ControlCentreShellProps {
 
 const NAV_GROUPS: Array<{
   group: string;
-  items: Array<{ id: AdminSectionId; label: string; description: string }>;
+  items: Array<{
+    id: AdminSectionId;
+    label: string;
+    description: string;
+    icon: IconSvgElement;
+  }>;
 }> = [
   {
     group: "Monitor",
@@ -76,11 +97,13 @@ const NAV_GROUPS: Array<{
         id: "overview",
         label: "Overview",
         description: "See whether services are running, active notices, and app updates.",
+        icon: DashboardSquare01Icon,
       },
       {
         id: "analytics",
         label: "Analytics & Data",
         description: "Built-in usage trends, reliability metrics, and collection controls.",
+        icon: ChartBarLineIcon,
       },
     ],
   },
@@ -91,21 +114,25 @@ const NAV_GROUPS: Array<{
         id: "features",
         label: "Features & Services",
         description: "Turn online services on or pause them when needed.",
+        icon: ToggleOnIcon,
       },
       {
         id: "maintenance",
         label: "Notices & Maintenance",
         description: "Pause online services for maintenance or post notices inside the app.",
+        icon: Notification01Icon,
       },
       {
         id: "ui",
         label: "Home Layout",
         description: "Manage the Hero Carousel and Featured Card on the Movies & TV home screen.",
+        icon: Layout01Icon,
       },
       {
         id: "version",
         label: "App Version Rules",
         description: "Choose the minimum required version and recommended app update.",
+        icon: Shield01Icon,
       },
     ],
   },
@@ -116,16 +143,19 @@ const NAV_GROUPS: Array<{
         id: "history",
         label: "Published Changes",
         description: "Review past published updates and restore an earlier version if needed.",
+        icon: HistoryIcon,
       },
       {
         id: "audit",
         label: "Activity Log",
         description: "Chronological record of published updates, maintenance changes, and restores.",
+        icon: Activity01Icon,
       },
       {
         id: "settings",
         label: "Account & Security",
         description: "Signed-in administrator account and session controls.",
+        icon: Settings01Icon,
       },
     ],
   },
@@ -136,6 +166,7 @@ const NAV_GROUPS: Array<{
         id: "application",
         label: "Advanced & Developer",
         description: "Refresh timing, offline cache limits, and technical diagnostics.",
+        icon: Wrench01Icon,
       },
     ],
   },
@@ -774,13 +805,22 @@ export function ControlCentreShell({
                       key={item.id}
                       type="button"
                       onClick={() => requestSectionChange(item.id)}
-                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors cursor-pointer ${
+                      className={`flex min-h-[44px] w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors cursor-pointer ${
                         active
                           ? "bg-[var(--accent-container)] text-[var(--accent-primary)] font-semibold"
                           : "text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
-                      <span className="truncate">{item.label}</span>
+                      <span className="flex min-w-0 items-center gap-3">
+                        <HugeiconsIcon
+                          icon={item.icon}
+                          size={20}
+                          color="currentColor"
+                          strokeWidth={1.5}
+                          className="shrink-0"
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
                       {sectionHasError && (
                         <span
                           aria-label="Section has validation errors"
@@ -814,9 +854,16 @@ export function ControlCentreShell({
           type="button"
           onClick={() => void handleSignOut(false)}
           disabled={signingOut}
-          className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="flex min-h-[44px] w-full items-center gap-3 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
         >
-          {signingOut ? "Signing out…" : "Sign Out"}
+          <HugeiconsIcon
+            icon={Logout01Icon}
+            size={20}
+            color="currentColor"
+            strokeWidth={1.5}
+            className="shrink-0"
+          />
+          <span>{signingOut ? "Signing out…" : "Sign Out"}</span>
         </button>
       </div>
     </div>
@@ -841,10 +888,17 @@ export function ControlCentreShell({
             <div className="mb-3 flex justify-end">
               <button
                 type="button"
+                aria-label="Close navigation menu"
                 onClick={() => setMobileNavOpen(false)}
-                className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)]"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-lg border border-[var(--border-subtle)] px-3 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
-                Close
+                <HugeiconsIcon
+                  icon={Cancel01Icon}
+                  size={18}
+                  color="currentColor"
+                  strokeWidth={1.5}
+                />
+                <span>Close</span>
               </button>
             </div>
             {sidebarContent}
@@ -862,11 +916,14 @@ export function ControlCentreShell({
                 type="button"
                 aria-label="Open navigation menu"
                 onClick={() => setMobileNavOpen(true)}
-                className="lg:hidden inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] cursor-pointer"
+                className="lg:hidden inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
               >
-                <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M4 6h16M4 12h16M4 18h16" strokeLinecap="round" />
-                </svg>
+                <HugeiconsIcon
+                  icon={Menu01Icon}
+                  size={20}
+                  color="currentColor"
+                  strokeWidth={1.5}
+                />
               </button>
 
               <div className="min-w-0 flex-1">
@@ -904,7 +961,7 @@ export function ControlCentreShell({
                     loadingWorkspace ||
                     validationErrors.length > 0
                   }
-                  className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-2 text-xs font-medium text-[var(--accent-on)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                  className="min-h-[44px] rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-2 text-xs font-medium text-[var(--accent-on)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
                 >
                   {validating
                     ? "Checking changes…"
@@ -918,7 +975,7 @@ export function ControlCentreShell({
         </header>
 
         {/* Main Workspace Canvas */}
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 lg:px-8 pt-6 pb-24 lg:pb-6 space-y-5">
           {bannerMessage && (
             <AlertBanner
               tone={bannerMessage.kind}
@@ -1052,6 +1109,49 @@ export function ControlCentreShell({
           )}
         </main>
       </div>
+
+      {/* Mobile Icon-Only Bottom Navigation */}
+      <nav
+        aria-label="Mobile quick sections"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--surface-primary)]/95 backdrop-blur px-2 py-1.5"
+      >
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-1 overflow-x-auto">
+          {ALL_NAV_ITEMS.map((item) => {
+            const active = activeSection === item.id;
+            const sectionHasError = describedValidationIssues.some(
+              (i) => i.section === item.id
+            );
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={item.label}
+                aria-current={active ? "page" : undefined}
+                title={item.label}
+                onClick={() => requestSectionChange(item.id)}
+                className={`relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  active
+                    ? "bg-[var(--accent-container)] text-[var(--accent-primary)]"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <HugeiconsIcon
+                  icon={item.icon}
+                  size={20}
+                  color="currentColor"
+                  strokeWidth={1.5}
+                />
+                {sectionHasError && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[var(--status-danger)]"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       <PublishDiffModal
         open={publishModalOpen}

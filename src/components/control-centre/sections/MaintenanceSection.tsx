@@ -85,7 +85,7 @@ function NoticeScheduleFields({
                 duration_hours: 0,
               })
             }
-            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="min-h-[44px] rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             Clear Schedule
           </button>
@@ -94,9 +94,9 @@ function NoticeScheduleFields({
 
       <div className="grid gap-3 sm:grid-cols-3">
         <FormField
-          label="Starts at"
+          label="Starts at (WAT)"
           htmlFor={`${idPrefix}.starts_at`}
-          helperText="Optional — defaults to immediately"
+          helperText="Nigeria time (WAT, UTC+1) — defaults to immediately"
           error={startsAtError}
         >
           <input
@@ -111,9 +111,9 @@ function NoticeScheduleFields({
         </FormField>
 
         <FormField
-          label="Ends at"
+          label="Ends at (WAT)"
           htmlFor={`${idPrefix}.ends_at`}
-          helperText="Optional — defaults to no expiry"
+          helperText="Nigeria time (WAT, UTC+1) — defaults to no expiry"
           error={endsAtError}
         >
           <input

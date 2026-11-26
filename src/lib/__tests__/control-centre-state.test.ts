@@ -702,3 +702,44 @@ test("notice schedule helpers compute expires_at from duration_hours or ends_at 
   assert.equal(cleared.duration_hours, 0);
 });
 
+test("format-datetime helpers render Africa/Lagos 12h WAT and round-trip datetime-local safely", async () => {
+  const {
+    formatDate,
+    formatDateTime,
+    formatTime,
+    isoToLagosDateTimeInput,
+    lagosDateTimeInputToIso,
+  } = await import("../control-centre/format-datetime.ts");
+  const {
+    formatScheduleSummary,
+    isoToLocalDateTimeInput,
+    localDateTimeInputToIso,
+  } = await import("../control-centre/maintenance-state.ts");
+
+  // 14:45 UTC = 15:45 WAT (3:45 PM)
+  const sampleUtc = "2026-11-26T14:45:00Z";
+  const dt = formatDateTime(sampleUtc);
+  const tm = formatTime(sampleUtc);
+  const d = formatDate(sampleUtc);
+  assert.match(dt, /26\s+Nov\s+2026.*3:45/i);
+  assert.match(dt, /pm/i);
+  assert.match(tm, /3:45.*pm/i);
+  assert.match(d, /26\s+Nov\s+2026/);
+
+  // WAT datetime-local round-trip must be timezone-independent (UTC+1)
+  assert.equal(isoToLagosDateTimeInput(sampleUtc), "2026-11-26T15:45");
+  assert.equal(isoToLocalDateTimeInput(sampleUtc), "2026-11-26T15:45");
+  assert.equal(lagosDateTimeInputToIso("2026-11-26T15:45"), sampleUtc);
+  assert.equal(localDateTimeInputToIso("2026-11-26T15:45"), sampleUtc);
+
+  const summary = formatScheduleSummary({
+    starts_at: "2026-11-26T14:45:00Z",
+    ends_at: "2026-11-26T16:00:00Z",
+    duration_hours: 0,
+  });
+  assert.ok(summary.includes("WAT"));
+  assert.match(summary, /3:45.*pm/i);
+  assert.match(summary, /5:00.*pm/i);
+});
+
+

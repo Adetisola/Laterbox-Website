@@ -77,7 +77,7 @@ export function FeatureManagementSection({
                       features: { ...prev.features, [spec.key]: nextEnabled },
                     }));
                   }}
-                  className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                  className={`min-h-[44px] min-w-[44px] rounded-lg px-4 py-2 text-xs font-medium transition-colors cursor-pointer ${
                     enabled
                       ? "border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:bg-[var(--surface-secondary)]"
                       : "bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)]"

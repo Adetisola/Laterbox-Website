@@ -259,14 +259,14 @@ export function VersionPolicySection({
                         ),
                       }));
                     }}
-                    className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                    className={`min-h-[44px] rounded-xl border p-3 text-left transition-colors cursor-pointer ${
                       selected
                         ? opt.value === "enforce"
                           ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)]/60"
                           : opt.value === "monitor"
                           ? "border-[var(--status-warning)] bg-[var(--status-warning-bg)]/60"
                           : "border-[var(--accent-primary)] bg-[var(--accent-container)]/40"
-                        : "border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 hover:border-[var(--border-strong)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 hover:border-[var(--border-strong)] hover:bg-[var(--surface-secondary)]"
                     }`}
                   >
                     <p className="text-xs font-semibold text-[var(--text-primary)]">

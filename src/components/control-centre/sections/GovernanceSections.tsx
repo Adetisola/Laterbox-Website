@@ -7,7 +7,7 @@ import type {
   CapabilitiesCatalog,
   RevisionRecord,
 } from "@/lib/control-centre/types";
-import { formatUtcTimestamp } from "@/lib/control-centre/bff-helpers";
+import { formatDateTime } from "@/lib/control-centre/format-datetime";
 import { SectionCard, StatusBadge } from "@/components/control-centre/ui/AdminPrimitives";
 
 export function HistorySection({
@@ -55,7 +55,7 @@ export function HistorySection({
                   </p>
                   <p className="text-xs text-[var(--text-tertiary)] break-words">
                     Published by {rev.publishedByEmail || "Administrator"} on{" "}
-                    {formatUtcTimestamp(rev.publishedAt)}
+                    {formatDateTime(rev.publishedAt)}
                   </p>
                   <details className="text-[11px] text-[var(--text-tertiary)]">
                     <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
@@ -75,7 +75,7 @@ export function HistorySection({
                     type="button"
                     disabled={rollingBackRev !== null}
                     onClick={() => onRollback(rev.revision)}
-                    className="shrink-0 self-start sm:self-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-1.5 text-xs font-medium hover:bg-[var(--surface-secondary)] disabled:opacity-45 cursor-pointer"
+                    className="shrink-0 self-start sm:self-center min-h-[44px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2 text-xs font-medium hover:bg-[var(--surface-secondary)] disabled:opacity-45 cursor-pointer"
                   >
                     {rollingBackRev === rev.revision ? "Restoring…" : "Restore these settings"}
                   </button>
@@ -124,7 +124,7 @@ export function AuditSection({ events }: { events: AuditEventRecord[] }) {
                     </span>
                   </div>
                   <span className="text-[11px] text-[var(--text-tertiary)] break-words">
-                    {ev.actorEmail} • {formatUtcTimestamp(ev.timestamp)}
+                    {ev.actorEmail} • {formatDateTime(ev.timestamp)}
                   </span>
                 </div>
                 {(ev.diffSummary.length > 0 || ev.revision != null) && (
