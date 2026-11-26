@@ -66,6 +66,10 @@ export interface MaintenanceConfig {
   message: string;
   allowLocalOfflineAccess: boolean;
   showBannerInNormalMode?: boolean;
+  duration_hours?: number;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  expires_at?: string | null;
 }
 
 export interface AnnouncementItem {
@@ -81,6 +85,10 @@ export interface AnnouncementItem {
   minVersionCode: number;
   maxVersionCode: number;
   enabled: boolean;
+  duration_hours?: number;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  expires_at?: string | null;
 }
 
 export interface UiComponentConfig {

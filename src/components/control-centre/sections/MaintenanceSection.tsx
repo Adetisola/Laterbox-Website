@@ -12,9 +12,14 @@ import {
   APP_SURFACE_OPTIONS,
   MAINTENANCE_MODE_DESCRIPTIONS,
   applyMaintenanceModeSelection,
+  applyNoticeScheduleUpdate,
   formatNoticeVersionRangeShort,
   formatNoticeVersionRangeSummary,
+  formatScheduleSummary,
   formatSurfaceList,
+  isoToLocalDateTimeInput,
+  localDateTimeInputToIso,
+  type NoticeScheduleFieldsState,
   validateMaintenanceInline,
 } from "@/lib/control-centre/maintenance-state";
 import {
@@ -38,6 +43,113 @@ const MODE_OPTIONS: MaintenanceMode[] = ["none", "partial", "full"];
 function getNoticeSurfaces(ann: AnnouncementItem): UiSurface[] {
   if (ann.surfaces && ann.surfaces.length > 0) return ann.surfaces;
   return [ann.surface || "inbox"];
+}
+
+interface NoticeScheduleFieldsProps {
+  idPrefix: string;
+  value: NoticeScheduleFieldsState;
+  startsAtError?: string | null;
+  endsAtError?: string | null;
+  onPatch: (patch: Partial<NoticeScheduleFieldsState>) => void;
+}
+
+function NoticeScheduleFields({
+  idPrefix,
+  value,
+  startsAtError,
+  endsAtError,
+  onPatch,
+}: NoticeScheduleFieldsProps) {
+  const hasSchedule = Boolean(
+    value.starts_at || value.ends_at || (value.duration_hours ?? 0) > 0
+  );
+
+  return (
+    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)]/70 p-3.5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-xs font-semibold text-[var(--text-primary)]">
+            Schedule
+          </p>
+          <p className="text-[11px] text-[var(--text-secondary)]">
+            {formatScheduleSummary(value)}
+          </p>
+        </div>
+        {hasSchedule ? (
+          <button
+            type="button"
+            onClick={() =>
+              onPatch({
+                starts_at: null,
+                ends_at: null,
+                duration_hours: 0,
+              })
+            }
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            Clear Schedule
+          </button>
+        ) : null}
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <FormField
+          label="Starts at"
+          htmlFor={`${idPrefix}.starts_at`}
+          helperText="Optional — defaults to immediately"
+          error={startsAtError}
+        >
+          <input
+            id={`${idPrefix}.starts_at`}
+            type="datetime-local"
+            value={isoToLocalDateTimeInput(value.starts_at)}
+            onChange={(e) =>
+              onPatch({ starts_at: localDateTimeInputToIso(e.target.value) })
+            }
+            className={inputClassName(Boolean(startsAtError))}
+          />
+        </FormField>
+
+        <FormField
+          label="Ends at"
+          htmlFor={`${idPrefix}.ends_at`}
+          helperText="Optional — defaults to no expiry"
+          error={endsAtError}
+        >
+          <input
+            id={`${idPrefix}.ends_at`}
+            type="datetime-local"
+            value={isoToLocalDateTimeInput(value.ends_at)}
+            onChange={(e) =>
+              onPatch({ ends_at: localDateTimeInputToIso(e.target.value) })
+            }
+            className={inputClassName(Boolean(endsAtError))}
+          />
+        </FormField>
+
+        <FormField
+          label="Duration (hours)"
+          htmlFor={`${idPrefix}.duration_hours`}
+          helperText="0 = no expiry (ignored if Ends at set)"
+        >
+          <input
+            id={`${idPrefix}.duration_hours`}
+            type="number"
+            min={0}
+            step="0.5"
+            placeholder="0"
+            value={value.duration_hours ?? 0}
+            onChange={(e) =>
+              onPatch({
+                duration_hours: Math.max(0, Number(e.target.value) || 0),
+              })
+            }
+            className={`${inputClassName(false)} font-mono-meta`}
+          />
+        </FormField>
+      </div>
+    </div>
+  );
 }
 
 export function MaintenanceSection({
@@ -299,6 +411,19 @@ export function MaintenanceSection({
             </label>
           ) : null}
 
+          <NoticeScheduleFields
+            idPrefix="field-maintenance"
+            value={maintenance}
+            startsAtError={fieldErrors["maintenance.starts_at"]}
+            endsAtError={fieldErrors["maintenance.ends_at"] || inlineMap["maintenance.ends_at"]}
+            onPatch={(patch) =>
+              onChange((prev) => ({
+                ...prev,
+                maintenance: applyNoticeScheduleUpdate(prev.maintenance, patch),
+              }))
+            }
+          />
+
           <ul className="space-y-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 px-3.5 py-2.5 text-[11px] text-[var(--text-secondary)]">
             {activeModeInfo.impact.map((line) => (
               <li key={line}>• {line}</li>
@@ -523,6 +648,23 @@ export function MaintenanceSection({
                       <span className="font-mono-meta">{rangeFullSummary}</span>
                     </p>
                   </div>
+
+                  {/* Inline Schedule section */}
+                  <NoticeScheduleFields
+                    idPrefix={`field-announcements[${idx}]`}
+                    value={ann}
+                    startsAtError={fieldErrors[`announcements[${idx}].starts_at`]}
+                    endsAtError={fieldErrors[`announcements[${idx}].ends_at`]}
+                    onPatch={(patch) => {
+                      const updated = applyNoticeScheduleUpdate(ann, patch);
+                      updateThis({
+                        starts_at: updated.starts_at,
+                        ends_at: updated.ends_at,
+                        duration_hours: updated.duration_hours,
+                        expires_at: updated.expires_at,
+                      });
+                    }}
+                  />
 
                   {/* Optional title, button, dismissal & version filter */}
                   <details

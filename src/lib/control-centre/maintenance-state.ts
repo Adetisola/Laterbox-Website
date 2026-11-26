@@ -64,6 +64,79 @@ export function applyMaintenanceEnabledToggle(
   };
 }
 
+export interface NoticeScheduleFieldsState {
+  duration_hours?: number;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  expires_at?: string | null;
+}
+
+export function isoToLocalDateTimeInput(iso?: string | null): string {
+  if (!iso || !iso.trim()) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
+export function localDateTimeInputToIso(localVal: string): string | null {
+  const clean = localVal.trim();
+  if (!clean) return null;
+  const d = new Date(clean);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+export function applyNoticeScheduleUpdate<T extends NoticeScheduleFieldsState>(
+  current: T,
+  patch: Partial<NoticeScheduleFieldsState>,
+  nowMs: number = Date.now()
+): T {
+  const startsAt =
+    patch.starts_at !== undefined ? patch.starts_at : current.starts_at ?? null;
+  const endsAt =
+    patch.ends_at !== undefined ? patch.ends_at : current.ends_at ?? null;
+  const durationHours =
+    patch.duration_hours !== undefined
+      ? Math.max(0, Number(patch.duration_hours) || 0)
+      : Math.max(0, Number(current.duration_hours) || 0);
+
+  let expiresAt: string | null = null;
+  if (endsAt) {
+    expiresAt = endsAt;
+  } else if (durationHours > 0) {
+    const baseMs = startsAt ? Date.parse(startsAt) : nowMs;
+    const refMs = Number.isNaN(baseMs) ? nowMs : baseMs;
+    expiresAt = new Date(refMs + durationHours * 3600_000)
+      .toISOString()
+      .replace(/\.\d{3}Z$/, "Z");
+  }
+
+  return {
+    ...current,
+    starts_at: startsAt,
+    ends_at: endsAt,
+    duration_hours: durationHours,
+    expires_at: expiresAt,
+  };
+}
+
+export function formatScheduleSummary(schedule: NoticeScheduleFieldsState): string {
+  const startText = schedule.starts_at
+    ? `Starts ${new Date(schedule.starts_at).toLocaleString()}`
+    : "Starts immediately";
+  const endSource = schedule.ends_at || schedule.expires_at;
+  if (endSource) {
+    return `${startText} • Ends ${new Date(endSource).toLocaleString()}`;
+  }
+  if ((schedule.duration_hours ?? 0) > 0) {
+    return `${startText} • Lasts ${schedule.duration_hours}h`;
+  }
+  return `${startText} • No expiry`;
+}
+
 /**
  * Validates maintenance configuration inline so administrators get immediate field-level feedback.
  */
@@ -93,6 +166,16 @@ export function validateMaintenanceInline(
         ? "Enter the notice message shown in the top app bar during maintenance."
         : "Enter the announcement message to display in the top app bar.",
     });
+  }
+  if (maintenance.starts_at && maintenance.ends_at) {
+    const startMs = Date.parse(maintenance.starts_at);
+    const endMs = Date.parse(maintenance.ends_at);
+    if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs <= startMs) {
+      errors.push({
+        field: "maintenance.ends_at",
+        message: "End time must be after start time.",
+      });
+    }
   }
   return errors;
 }

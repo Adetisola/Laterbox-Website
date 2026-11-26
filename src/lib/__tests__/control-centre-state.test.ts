@@ -653,3 +653,52 @@ test("63->72 and 194->206 blocking version policy transitions validate and norma
   assert.equal(err504.code, "firestore_timeout");
   assert.match(err504.message, /No partial changes were committed/i);
 });
+
+test("notice schedule helpers compute expires_at from duration_hours or ends_at and validate ordering", async () => {
+  const {
+    applyNoticeScheduleUpdate,
+    validateMaintenanceInline,
+  } = await import("../control-centre/maintenance-state.ts");
+
+  const fixedNow = Date.parse("2026-11-26T10:00:00Z");
+  const initial: import("../control-centre/types.ts").MaintenanceConfig = {
+    enabled: true,
+    mode: "partial",
+    title: "",
+    message: "Scheduled maintenance",
+    allowLocalOfflineAccess: true,
+    showBannerInNormalMode: false,
+    duration_hours: 0,
+    starts_at: null,
+    ends_at: null,
+    expires_at: null,
+  };
+
+  const withDuration = applyNoticeScheduleUpdate(initial, { duration_hours: 2 }, fixedNow);
+  assert.equal(withDuration.duration_hours, 2);
+  assert.equal(withDuration.expires_at, "2026-11-26T12:00:00Z");
+
+  const withStartAndDuration = applyNoticeScheduleUpdate(
+    withDuration,
+    { starts_at: "2026-11-26T15:00:00Z" },
+    fixedNow
+  );
+  assert.equal(withStartAndDuration.expires_at, "2026-11-26T17:00:00Z");
+
+  const withInvalidEnds = applyNoticeScheduleUpdate(
+    withStartAndDuration,
+    { ends_at: "2026-11-26T14:00:00Z" },
+    fixedNow
+  );
+  const errs = validateMaintenanceInline(withInvalidEnds);
+  assert.ok(errs.some((e) => e.field === "maintenance.ends_at"));
+
+  const cleared = applyNoticeScheduleUpdate(
+    withStartAndDuration,
+    { starts_at: null, ends_at: null, duration_hours: 0 },
+    fixedNow
+  );
+  assert.equal(cleared.expires_at, null);
+  assert.equal(cleared.duration_hours, 0);
+});
+
