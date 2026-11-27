@@ -36,7 +36,7 @@ export function ReleaseNotesMarkdown({ markdown }: ReleaseNotesMarkdownProps) {
       blocks.push(
         <h4
           key={`h4-${idx}`}
-          className="pt-3 text-sm font-semibold uppercase tracking-wide text-[var(--text-primary)]"
+          className="pt-3 text-sm font-semibold text-[var(--text-primary)]"
         >
           {trimmed.slice(4).trim()}
         </h4>

@@ -50,7 +50,7 @@ export function DownloadSelector({
     return (
       <div
         role="status"
-        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-sm text-[var(--text-secondary)]"
+        className="surface-folio mx-auto max-w-md rounded-[24px] p-5 text-left text-sm text-[var(--text-secondary)]"
       >
         <p className="font-medium text-[var(--text-primary)]">
           Release download is temporarily unavailable
@@ -63,7 +63,7 @@ export function DownloadSelector({
             href={fallbackReleasesUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="mt-3 inline-flex items-center gap-1.5 font-medium text-[var(--accent-primary)] hover:underline"
+            className="mt-3 inline-flex items-center gap-1.5 font-medium text-[var(--accent-primary)] hover:underline underline-offset-4"
           >
             Check GitHub Releases directly
             <span aria-hidden="true">↗</span>
@@ -74,11 +74,13 @@ export function DownloadSelector({
   }
 
   return (
-    <div ref={containerRef} className="relative inline-flex w-full flex-col sm:w-auto">
+    <div ref={containerRef} className="relative inline-flex w-full flex-col items-center sm:w-auto">
       <div className="inline-flex w-full items-stretch sm:w-auto">
         <a
           href={primaryApk.downloadUrl}
-          className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2.5 rounded-l-xl bg-[var(--accent-primary)] px-5 py-3 text-sm font-medium text-[var(--accent-on)] transition-colors hover:bg-[var(--accent-hover)] sm:flex-initial sm:text-base"
+          className={`btn-paper-primary inline-flex min-h-[50px] flex-1 items-center justify-center gap-2.5 px-6 py-3 text-sm font-medium sm:flex-initial sm:text-base ${
+            apks.length > 1 ? "btn-split-left" : ""
+          }`}
         >
           <svg
             viewBox="0 0 24 24"
@@ -88,11 +90,11 @@ export function DownloadSelector({
             strokeWidth="2"
             aria-hidden="true"
           >
-            <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+            <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           <span>Download {primaryApk.label}</span>
           {version && (
-            <span className="font-mono-meta rounded-md bg-black/20 px-1.5 py-0.5 text-xs">
+            <span className="font-mono-meta rounded-full bg-black/20 px-2 py-0.5 text-xs">
               v{version}
             </span>
           )}
@@ -106,11 +108,11 @@ export function DownloadSelector({
             aria-haspopup="menu"
             aria-expanded={open}
             onClick={() => setOpen((prev) => !prev)}
-            className="inline-flex min-h-[48px] items-center justify-center rounded-r-xl border-l border-white/25 bg-[var(--accent-primary)] px-3.5 text-[var(--accent-on)] transition-colors hover:bg-[var(--accent-hover)]"
+            className="btn-paper-primary btn-split-right inline-flex min-h-[50px] items-center justify-center px-4"
           >
             <svg
               viewBox="0 0 24 24"
-              className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`}
+              className={`h-4 w-4 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
               fill="none"
               stroke="currentColor"
               strokeWidth="2.2"
@@ -122,19 +124,22 @@ export function DownloadSelector({
         )}
       </div>
 
-      {open && apks.length > 1 && (
+      {apks.length > 1 && (
         <div
           role="menu"
+          aria-hidden={!open}
           aria-label="Available APK architecture builds"
-          className="absolute left-0 top-full z-30 mt-2 w-full min-w-[290px] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-lg sm:w-80"
+          data-open={open ? "true" : "false"}
+          className="popover-panel surface-elevated absolute left-1/2 top-full z-30 mt-2.5 w-full min-w-[300px] -translate-x-1/2 rounded-2xl p-1.5 text-left sm:left-0 sm:w-80 sm:translate-x-0"
         >
           {apks.map((apk) => (
             <a
               key={apk.filename}
               role="menuitem"
               href={apk.downloadUrl}
+              tabIndex={open ? 0 : -1}
               onClick={() => setOpen(false)}
-              className="flex items-start justify-between gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-[var(--surface-secondary)]"
+              className="flex min-h-[44px] items-start justify-between gap-3 rounded-xl px-3.5 py-2.5 transition-colors hover:bg-[var(--surface-secondary)]"
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -142,7 +147,7 @@ export function DownloadSelector({
                     {apk.label}
                   </span>
                   {apk.recommended && (
-                    <span className="rounded bg-[var(--accent-container)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-primary)]">
+                    <span className="rounded-full bg-[var(--accent-container)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-primary)]">
                       Recommended
                     </span>
                   )}

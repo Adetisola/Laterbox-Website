@@ -39,13 +39,16 @@ export default async function ChangelogPage({
     <div className="flex min-h-screen flex-col">
       <SiteHeader primaryDownloadUrl={latest?.primaryApk?.downloadUrl} />
 
-      <main className="flex-1 py-12 sm:py-16">
+      <main className="hero-ambient-wash flex-1 py-12 sm:py-16">
         <div className="mx-auto max-w-4xl px-4 sm:px-6">
           <div className="border-b border-[var(--border-subtle)] pb-8">
-            <p className="font-mono-meta text-xs uppercase tracking-wider text-[var(--accent-primary)]">
-              Release Archive
+            <p className="text-sm font-medium text-[var(--accent-primary)]">
+              Release archive
             </p>
-            <h1 className="font-editorial mt-2 text-3xl font-medium tracking-tight text-[var(--text-primary)] sm:text-4xl">
+            <h1
+              className="font-editorial mt-2 text-3xl font-medium text-[var(--text-primary)] sm:text-4xl"
+              style={{ letterSpacing: "-0.02em" }}
+            >
               Laterbox Changelog
             </h1>
             <p className="mt-3 max-w-2xl text-base leading-relaxed text-[var(--text-secondary)]">
@@ -56,7 +59,7 @@ export default async function ChangelogPage({
           </div>
 
           {!result.ok ? (
-            <div className="mt-8 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-6 text-sm text-[var(--text-secondary)]">
+            <div className="surface-folio mt-8 rounded-[24px] p-6 text-sm text-[var(--text-secondary)]">
               <p className="font-medium text-[var(--text-primary)]">
                 Could not retrieve release history
               </p>
@@ -71,37 +74,35 @@ export default async function ChangelogPage({
               </a>
             </div>
           ) : releases.length === 0 ? (
-            <div className="mt-8 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-6 text-sm text-[var(--text-secondary)]">
+            <div className="surface-folio mt-8 rounded-[24px] p-6 text-sm text-[var(--text-secondary)]">
               No published stable releases were found.
             </div>
           ) : (
             <>
-              <div className="mt-8 space-y-4">
+              <div className="mt-8 space-y-5">
                 {visibleReleases.map((release) => {
                   const isLatest = canDownloadReleaseApks(release.tagName, latest?.tagName);
                   return (
                     <article
                       key={release.tagName}
-                      className={`rounded-2xl border p-5 transition-colors sm:p-6 ${
-                        isLatest
-                          ? "border-[var(--accent-primary)]/50 bg-[var(--surface-primary)]"
-                          : "border-[var(--border-subtle)] bg-[var(--surface-primary)]"
+                      className={`surface-folio surface-folio-interactive rounded-[24px] p-6 sm:p-7 ${
+                        isLatest ? "border-[var(--accent-primary)]/45" : ""
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-2.5">
                           <Link
                             href={`/releases/${release.tagName}`}
-                            className="font-editorial text-2xl font-medium text-[var(--text-primary)] hover:text-[var(--accent-primary)]"
+                            className="font-editorial text-2xl font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-primary)]"
                           >
                             {release.title}
                           </Link>
                           {isLatest ? (
-                            <span className="rounded-md bg-[var(--accent-container)] px-2 py-0.5 font-mono-meta text-xs font-medium text-[var(--accent-primary)]">
+                            <span className="rounded-full bg-[var(--accent-container)] px-3 py-0.5 font-mono-meta text-xs font-medium text-[var(--accent-primary)]">
                               Latest Stable
                             </span>
                           ) : (
-                            <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-2 py-0.5 font-mono-meta text-xs text-[var(--text-tertiary)]">
+                            <span className="surface-recessed rounded-full px-3 py-0.5 font-mono-meta text-xs text-[var(--text-tertiary)]">
                               Archived
                             </span>
                           )}
@@ -116,24 +117,24 @@ export default async function ChangelogPage({
                       </div>
 
                       {release.summaryPoints.length > 0 && (
-                        <ul className="mt-3 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-[var(--text-secondary)] marker:text-[var(--accent-primary)]">
+                        <ul className="mt-4 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-[var(--text-secondary)] marker:text-[var(--accent-primary)]">
                           {release.summaryPoints.slice(0, 3).map((pt, idx) => (
                             <li key={idx}>{pt}</li>
                           ))}
                         </ul>
                       )}
 
-                      <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-[var(--border-subtle)] pt-4">
+                      <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-[var(--border-subtle)] pt-4">
                         <Link
                           href={`/releases/${release.tagName}`}
-                          className="inline-flex h-9 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-3.5 text-sm font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                          className="btn-paper-secondary inline-flex min-h-[40px] items-center px-4 py-2 text-sm font-medium"
                         >
                           Release details &amp; hashes
                         </Link>
                         {isLatest && release.primaryApk ? (
                           <a
                             href={release.primaryApk.downloadUrl}
-                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 text-sm font-medium text-[var(--accent-on)] transition-colors hover:bg-[var(--accent-hover)]"
+                            className="btn-paper-primary inline-flex min-h-[40px] items-center gap-1.5 px-4 py-2 text-sm font-medium"
                           >
                             Download {release.primaryApk.shortLabel} ({release.primaryApk.sizeFormatted})
                           </a>
@@ -157,7 +158,7 @@ export default async function ChangelogPage({
                     {currentPage > 1 ? (
                       <Link
                         href={`/changelog?page=${currentPage - 1}`}
-                        className="inline-flex h-9 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] px-3.5 font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                        className="btn-paper-secondary inline-flex min-h-[40px] items-center px-4 py-2 font-medium"
                       >
                         ← Newer releases
                       </Link>
@@ -174,7 +175,7 @@ export default async function ChangelogPage({
                     {currentPage < totalPages ? (
                       <Link
                         href={`/changelog?page=${currentPage + 1}`}
-                        className="inline-flex h-9 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] px-3.5 font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                        className="btn-paper-secondary inline-flex min-h-[40px] items-center px-4 py-2 font-medium"
                       >
                         Older releases →
                       </Link>

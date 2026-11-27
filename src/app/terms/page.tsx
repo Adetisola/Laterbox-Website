@@ -18,8 +18,8 @@ export default function TermsPage() {
       <main className="flex-1 py-12 sm:py-16">
         <article className="mx-auto max-w-3xl px-4 sm:px-6 space-y-10">
           <header className="border-b border-[var(--border-subtle)] pb-8">
-            <p className="font-mono-meta text-xs uppercase tracking-wider text-[var(--accent-primary)]">
-              Legal &amp; Usage
+            <p className="text-sm font-medium text-[var(--accent-primary)]">
+              Legal &amp; usage
             </p>
             <h1 className="font-editorial mt-2 text-3xl font-medium tracking-tight text-[var(--text-primary)] sm:text-4xl">
               Terms &amp; Conditions

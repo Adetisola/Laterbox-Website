@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface CopyHashButtonProps {
   value: string;
@@ -9,12 +9,24 @@ interface CopyHashButtonProps {
 
 export function CopyHashButton({ value, label = "Copy SHA-256" }: CopyHashButtonProps) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => setCopied(false), 2000);
     } catch {
       // Fallback ignored if clipboard permission denied
     }
@@ -24,15 +36,16 @@ export function CopyHashButton({ value, label = "Copy SHA-256" }: CopyHashButton
     <button
       type="button"
       onClick={handleCopy}
+      data-copied={copied ? "true" : "false"}
       aria-label={copied ? "Copied to clipboard" : label}
-      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+      className="btn-paper-secondary btn-copy-pill inline-flex h-9 shrink-0 items-center gap-1.5 px-3.5 font-mono-meta text-xs font-medium"
     >
       {copied ? (
         <>
-          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 text-[var(--status-success)]" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
             <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          <span>Copied</span>
+          <span>Copied ✓</span>
         </>
       ) : (
         <>

@@ -18,8 +18,8 @@ export default function PrivacyPolicyPage() {
       <main className="flex-1 py-12 sm:py-16">
         <article className="mx-auto max-w-3xl px-4 sm:px-6 space-y-10">
           <header className="border-b border-[var(--border-subtle)] pb-8">
-            <p className="font-mono-meta text-xs uppercase tracking-wider text-[var(--accent-primary)]">
-              Legal &amp; Transparency
+            <p className="text-sm font-medium text-[var(--accent-primary)]">
+              Legal &amp; transparency
             </p>
             <h1 className="font-editorial mt-2 text-3xl font-medium tracking-tight text-[var(--text-primary)] sm:text-4xl">
               Laterbox Privacy Policy
@@ -72,7 +72,7 @@ export default function PrivacyPolicyPage() {
               and latency so Laterbox can remain reliable.
             </p>
 
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 sm:p-5 space-y-2 text-sm text-[var(--text-secondary)]">
+            <div className="surface-recessed rounded-2xl p-4 sm:p-5 space-y-2 text-sm text-[var(--text-secondary)]">
               <p className="font-medium text-[var(--text-primary)]">
                 Data elements collected by built-in analytics:
               </p>
@@ -100,7 +100,7 @@ export default function PrivacyPolicyPage() {
               </ul>
             </div>
 
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 sm:p-5 space-y-2 text-sm text-[var(--text-secondary)]">
+            <div className="surface-recessed rounded-2xl p-4 sm:p-5 space-y-2 text-sm text-[var(--text-secondary)]">
               <p className="font-medium text-[var(--text-primary)]">What Laterbox never collects:</p>
               <ul className="list-disc pl-5 space-y-1.5">
                 <li>Saved link URLs, webpage titles, notes, or collection names.</li>
