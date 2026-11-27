@@ -65,6 +65,14 @@ const FEATURE_PRESENTATION_MAP: Record<string, FeaturePresentation> = {
     displayName: "Automatic yt-dlp Extractor Updates",
     category: "Media Engine",
   },
+  experience_intelligence_enabled: {
+    displayName: "Experience Intelligence (On-Device)",
+    category: "Discovery & Personalization",
+  },
+  contextual_notification_governor_enabled: {
+    displayName: "Contextual Notification Governor (Tier-3)",
+    category: "Reminders",
+  },
 };
 
 export function getFeaturePresentation(key: string): FeaturePresentation {

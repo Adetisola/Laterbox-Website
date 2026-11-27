@@ -742,4 +742,29 @@ test("format-datetime helpers render Africa/Lagos 12h WAT and round-trip datetim
   assert.match(summary, /5:00.*pm/i);
 });
 
+test("getFeaturePresentation and assessFeatureCompatibility handle Experience Intelligence kill-switches", async () => {
+  const { getFeaturePresentation, assessFeatureCompatibility } = await import("../control-centre/compatibility.ts");
+  const exp = getFeaturePresentation("experience_intelligence_enabled");
+  assert.equal(exp.displayName, "Experience Intelligence (On-Device)");
+  assert.equal(exp.category, "Discovery & Personalization");
+
+  const gov = getFeaturePresentation("contextual_notification_governor_enabled");
+  assert.equal(gov.displayName, "Contextual Notification Governor (Tier-3)");
+  assert.equal(gov.category, "Reminders");
+
+  const compat84 = assessFeatureCompatibility(
+    {
+      key: "experience_intelligence_enabled",
+      default_enabled: true,
+      description: "On-device intelligence",
+      min_supported_version_code: 84,
+      safe_to_disable: true,
+      fallback_behaviour: "Disables personalized ranking",
+    },
+    84
+  );
+  assert.equal(compat84.tier, "supported_installed");
+});
+
+
 
