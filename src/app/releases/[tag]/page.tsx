@@ -60,7 +60,7 @@ export default async function ReleaseDetailPage({
               href="/changelog"
               className="btn-paper-quiet inline-flex min-h-[38px] items-center gap-1.5 px-3.5 py-1.5 text-sm font-medium"
             >
-              <span aria-hidden="true">←</span>
+              <span className="arrow-nudge-left" aria-hidden="true">←</span>
               <span>Back to Changelog</span>
             </Link>
           </div>

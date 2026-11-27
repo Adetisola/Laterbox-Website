@@ -2,6 +2,7 @@ import Link from "next/link";
 import { CopyHashButton } from "@/components/CopyHashButton";
 import { DownloadSelector } from "@/components/DownloadSelector";
 import { FaqSection } from "@/components/FaqAccordion";
+import { HeroSanctuaryStage } from "@/components/HeroSanctuaryStage";
 import { InstallGuideRail, type InstallStep } from "@/components/InstallGuideRail";
 import { ScreenshotGallery } from "@/components/ScreenshotGallery";
 import { SiteFooter } from "@/components/SiteFooter";
@@ -82,68 +83,70 @@ export default async function HomePage() {
       <SiteHeader primaryDownloadUrl={primaryApk?.downloadUrl} />
 
       <main className="flex-1">
-        {/* SECTION 1 — SUNLIT FLAGSHIP HERO & PRODUCT STAGE */}
-        <section id="download" className="hero-ambient-wash overflow-x-clip border-b border-[var(--border-subtle)] pb-16 pt-14 sm:pb-24 sm:pt-20">
-          <div className="mx-auto max-w-5xl px-4 sm:px-6">
-            <div className="mx-auto max-w-3xl text-center">
-              <h1
-                className="font-editorial text-4xl font-medium text-[var(--text-primary)] sm:text-6xl"
-                style={{ letterSpacing: "-0.025em", lineHeight: 1.08 }}
-              >
-                Save what matters. Revisit it in a{" "}
-                <span className="italic font-normal">calmer space.</span>
-              </h1>
+        {/* SECTION 1 — SANCTUARY PHOTO HERO & PRODUCT STAGE */}
+        <HeroSanctuaryStage className="border-b border-[var(--border-subtle)] pb-16 pt-12 sm:pb-20 sm:pt-16 lg:py-20">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+            <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-10 xl:gap-14">
+              <div className="mx-auto flex max-w-2xl flex-col items-center text-center lg:mx-0 lg:max-w-xl lg:items-start lg:text-left">
+                <h1
+                  className="font-editorial text-4xl font-medium text-[var(--text-primary)] sm:text-5xl xl:text-[3.5rem]"
+                  style={{ letterSpacing: "-0.025em", lineHeight: 1.08 }}
+                >
+                  Save what matters. Revisit it in a{" "}
+                  <span className="italic font-normal">calmer space.</span>
+                </h1>
 
-              <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-[var(--text-secondary)] sm:text-lg">
-                Laterbox is a calm Android library for saving links, reading articles without
-                clutter, organizing collections, and keeping downloaded media offline—saved on your
-                phone with no user accounts, no ads, and lightweight pseudonymous reliability
-                analytics only.
-              </p>
+                <p className="mt-5 max-w-xl text-base leading-relaxed text-[var(--text-secondary)] sm:text-lg">
+                  Laterbox is a calm Android library for saving links, reading articles without
+                  clutter, organizing collections, and keeping downloaded media offline—saved on your
+                  phone with no user accounts, no ads, and lightweight pseudonymous reliability
+                  analytics only.
+                </p>
 
-              <div className="mt-9 flex flex-col items-center">
-                <DownloadSelector
-                  apks={latest?.apks ?? []}
-                  primaryApk={primaryApk}
-                  version={latest?.version ?? null}
-                  errorMessage={
-                    !result.ok
-                      ? result.message
-                      : latest === null
-                        ? "No published stable release was found."
-                        : null
-                  }
-                  fallbackReleasesUrl={`${publicRepoUrl}/releases`}
-                />
+                <div className="mt-8 flex w-full flex-col items-center lg:items-start">
+                  <DownloadSelector
+                    apks={latest?.apks ?? []}
+                    primaryApk={primaryApk}
+                    version={latest?.version ?? null}
+                    errorMessage={
+                      !result.ok
+                        ? result.message
+                        : latest === null
+                          ? "No published stable release was found."
+                          : null
+                    }
+                    fallbackReleasesUrl={`${publicRepoUrl}/releases`}
+                  />
 
-                {latest && primaryApk && (
-                  <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-[var(--text-secondary)]">
-                    <span className="font-mono-meta">
-                      {primaryApk.sizeFormatted} · {primaryApk.shortLabel}
-                    </span>
-                    <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
-                    <Link
-                      href={`/releases/${latest.tagName}`}
-                      className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-primary)]"
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)]" aria-hidden="true" />
-                      <span>SHA-256 Verified</span>
-                    </Link>
-                    <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
-                    <a
-                      href="#install"
-                      className="font-medium text-[var(--accent-primary)] underline-offset-4 hover:underline"
-                    >
-                      How to install
-                    </a>
-                  </div>
-                )}
+                  {latest && primaryApk && (
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-[var(--text-secondary)] lg:justify-start">
+                      <span className="font-mono-meta">
+                        {primaryApk.sizeFormatted} · {primaryApk.shortLabel}
+                      </span>
+                      <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
+                      <Link
+                        href={`/releases/${latest.tagName}`}
+                        className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-primary)]"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)]" aria-hidden="true" />
+                        <span>SHA-256 Verified</span>
+                      </Link>
+                      <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
+                      <a
+                        href="#install"
+                        className="btn-paper-quiet btn-paper-quiet-compact inline-flex items-center font-medium text-[var(--accent-primary)]"
+                      >
+                        How to install
+                      </a>
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
 
-            <ScreenshotGallery />
+              <ScreenshotGallery />
+            </div>
           </div>
-        </section>
+        </HeroSanctuaryStage>
 
         {/* SECTION 2 — PRODUCT OVERVIEW */}
         <section id="overview" aria-labelledby="overview-heading" className="border-b border-[var(--border-subtle)] py-16 sm:py-24">

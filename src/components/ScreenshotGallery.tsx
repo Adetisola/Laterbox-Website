@@ -61,7 +61,7 @@ const HERO_CHIPS: HeroChip[] = [
     id: "reader",
     title: "Read without clutter",
     subtitle: "Articles saved for offline",
-    desktopClassName: "left-2 top-16 lg:left-6",
+    desktopClassName: "left-0 top-14 lg:-left-2 xl:left-0",
     iconBgClassName: "bg-[var(--accent-container)] text-[var(--accent-primary)]",
     icon: (
       <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -73,7 +73,7 @@ const HERO_CHIPS: HeroChip[] = [
     id: "media",
     title: "Watch & listen offline",
     subtitle: "Videos, movies & subtitles",
-    desktopClassName: "bottom-20 left-0 lg:left-4",
+    desktopClassName: "bottom-20 left-0 lg:-left-2 xl:left-0",
     iconBgClassName: "bg-[var(--status-success)]/15 text-[var(--status-success)]",
     icon: (
       <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -86,7 +86,7 @@ const HERO_CHIPS: HeroChip[] = [
     id: "private",
     title: "Saved on your phone",
     subtitle: "No sign-up, no ads, ever",
-    desktopClassName: "right-0 top-32 lg:right-4",
+    desktopClassName: "right-0 top-28 lg:-right-2 xl:right-0",
     iconBgClassName: "bg-[var(--surface-secondary)] text-[var(--text-primary)]",
     icon: (
       <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -120,7 +120,7 @@ export function ScreenshotGallery() {
   }, [syncThumb]);
 
   return (
-    <div className="mt-12 flex flex-col items-center sm:mt-14">
+    <div className="flex flex-col items-center">
       {/* Gliding Soft-Paper Segmented Switcher */}
       <div
         role="tablist"
@@ -158,11 +158,16 @@ export function ScreenshotGallery() {
       </div>
 
       {/* Staged Android Device + Consumer-Friendly Micro-Chips */}
-      <div className="relative mt-8 flex w-full max-w-3xl items-center justify-center py-2">
+      <div className="hero-depth-stage relative mt-8 flex w-full max-w-3xl items-center justify-center py-2">
+        <div
+          aria-hidden="true"
+          className="hero-sanctuary-halo pointer-events-none absolute left-1/2 top-1/2 h-[340px] w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-full"
+        />
+
         {HERO_CHIPS.map((chip) => (
           <div
             key={chip.id}
-            className={`surface-elevated absolute z-20 hidden max-w-[220px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 md:flex ${chip.desktopClassName}`}
+            className={`surface-elevated hero-depth-chip absolute z-20 hidden max-w-[200px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 md:flex ${chip.desktopClassName}`}
           >
             <span
               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
@@ -177,7 +182,7 @@ export function ScreenshotGallery() {
         ))}
 
         {/* Android Device Bezel */}
-        <div className="device-bezel w-[268px] sm:w-[292px]">
+        <div className="device-bezel hero-depth-device relative z-10 w-[264px] sm:w-[278px]">
           <div className="device-screen relative aspect-[720/1530] w-full">
             <Image
               key={selected.id}
@@ -187,7 +192,7 @@ export function ScreenshotGallery() {
               height={1530}
               priority={selected.id === "inbox"}
               className="h-full w-full object-cover transition-opacity duration-200"
-              sizes="(min-width: 640px) 292px, 268px"
+              sizes="(min-width: 640px) 278px, 264px"
             />
           </div>
         </div>
