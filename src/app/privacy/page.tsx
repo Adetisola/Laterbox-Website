@@ -25,7 +25,7 @@ export default function PrivacyPolicyPage() {
               Laterbox Privacy Policy
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-              Last updated: November 22, 2026
+              Last updated: November 27, 2026
             </p>
             <p className="mt-4 text-base leading-relaxed text-[var(--text-secondary)]">
               Laterbox is built as a local-first Android application without user accounts,
@@ -155,7 +155,24 @@ export default function PrivacyPolicyPage() {
                 </strong>{" "}
                 Only when you actively submit a prompt to Laterbox Assistant are your prompt and
                 relevant bounded library context routed through Laterbox&apos;s backend to Google
-                Gemini (and optional Google Search grounding when enabled).
+                Gemini (and optional Google Search grounding when enabled). Raw collection names
+                stay excluded from always-on summaries unless you explicitly ask about or list your
+                collections. If you explicitly opt in to{" "}
+                <strong className="font-medium text-[var(--text-primary)]">
+                  Assistant Taste Context
+                </strong>{" "}
+                (disabled by default), only non-sensitive high-level topic and genre labels you
+                approve are included in that prompt context.
+              </li>
+              <li>
+                <strong className="font-medium text-[var(--text-primary)]">
+                  On-Device Personalization (Experience Intelligence):
+                </strong>{" "}
+                Discovery ranking, &ldquo;Why this?&rdquo; rationales, and watch-taste facets
+                are computed 100% locally on your Android device (bounded to 30 days / 500 local
+                interaction signals, strictly non-sensitive topic categories, with general saved
+                articles isolated from Movies &amp; TV signals). Laterbox never syncs behavioural
+                taste profiles to cloud servers or Firestore.
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
@@ -172,12 +189,18 @@ export default function PrivacyPolicyPage() {
               5. Your Privacy Controls &amp; Global Governance
             </h2>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-              Built-in product and reliability analytics are active by default for all app
-              installations, and Laterbox does not provide an individual per-device analytics toggle.
-              Collection can only be paused globally across installations by an authorised
-              administrator via the Laterbox Control Centre during operational incidents or
-              maintenance. You can inspect this policy and rotate your pseudonymous installation
-              identifier at any time inside the app under{" "}
+              You can inspect every locally learned taste facet, pin or mute topics, pause local
+              personalization, control opt-in Assistant Taste Context, or trigger a 1-tap wipe of all
+              learned facets and signals at any time under{" "}
+              <strong className="font-medium text-[var(--text-primary)]">
+                Settings → Privacy &amp; Data Rights → Personalization &amp; Privacy
+              </strong>{" "}
+              (without affecting your saved links, collections, watchlist, or downloads). Built-in
+              product and reliability analytics are active by default for all app installations, and
+              Laterbox does not provide an individual per-device analytics toggle. Collection can only
+              be paused globally across installations by an authorised administrator via the Laterbox
+              Control Centre during operational incidents or maintenance. You can inspect this policy
+              and rotate your pseudonymous installation identifier at any time inside the app under{" "}
               <strong className="font-medium text-[var(--text-primary)]">
                 Settings → About Laterbox → Privacy &amp; Data Rights
               </strong>
