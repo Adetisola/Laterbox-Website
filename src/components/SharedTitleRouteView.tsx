@@ -7,9 +7,24 @@ import {
   buildNotFoundTitleMetadata,
   buildSharedTitleNextMetadata,
   resolveSharedTitleMetadata,
+  validateNeutralSharedTitleParams,
+  validateSharedTitleParams,
   type SharedMediaKind,
   type SharedTitleParams,
 } from "@/lib/shared-title";
+
+export function resolveSharedTitleSegments(
+  kind: SharedMediaKind,
+  segments: string[]
+): SharedTitleParams | null {
+  if (segments.length === 1) {
+    return validateNeutralSharedTitleParams(kind, segments[0]);
+  }
+  if (segments.length === 2) {
+    return validateSharedTitleParams(kind, segments[0], segments[1]);
+  }
+  return null;
+}
 
 const getCachedSharedTitleMetadata = cache(
   async (

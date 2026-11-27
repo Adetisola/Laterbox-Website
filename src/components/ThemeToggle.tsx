@@ -29,8 +29,8 @@ export function ThemeToggle() {
     () => false
   );
 
-  function toggleTheme() {
-    const next: ThemeMode = theme === "dark" ? "light" : "dark";
+  function setTheme(next: ThemeMode) {
+    if (mounted && theme === next) return;
     document.documentElement.setAttribute("data-theme", next);
     try {
       window.localStorage.setItem("laterbox-theme", next);
@@ -43,23 +43,41 @@ export function ThemeToggle() {
   const isDark = !mounted || theme === "dark";
 
   return (
-    <button
-      type="button"
-      onClick={toggleTheme}
-      aria-label={isDark ? "Switch to Calm Daylight mode" : "Switch to Warm Obsidian mode"}
-      title={isDark ? "Switch to Calm Daylight" : "Switch to Warm Obsidian"}
-      className="btn-paper-secondary inline-flex h-9 w-9 items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+    <div
+      role="group"
+      aria-label="Color theme"
+      className="seg-track h-9 grid-cols-2 items-center p-[3px]"
     >
-      {isDark ? (
-        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-        </svg>
-      ) : (
-        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-          <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
-        </svg>
-      )}
-    </button>
+      <span
+        aria-hidden="true"
+        className={`seg-thumb top-[3px] bottom-[3px] left-[3px] w-[calc(50%-3px)] ${
+          isDark ? "translate-x-0" : "translate-x-full"
+        }`}
+      />
+      <button
+        type="button"
+        aria-pressed={isDark}
+        onClick={() => setTheme("dark")}
+        className={`relative z-10 inline-flex h-full cursor-pointer items-center justify-center rounded-full px-2.5 text-[11px] font-medium transition-colors sm:px-3 sm:text-xs ${
+          isDark
+            ? "text-[var(--text-primary)]"
+            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        Dark
+      </button>
+      <button
+        type="button"
+        aria-pressed={!isDark}
+        onClick={() => setTheme("light")}
+        className={`relative z-10 inline-flex h-full cursor-pointer items-center justify-center rounded-full px-2.5 text-[11px] font-medium transition-colors sm:px-3 sm:text-xs ${
+          !isDark
+            ? "text-[var(--text-primary)]"
+            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        Light
+      </button>
+    </div>
   );
 }

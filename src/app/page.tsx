@@ -20,7 +20,7 @@ const INSTALL_STEPS: InstallStep[] = [
     step: "01",
     title: "Download the APK",
     description:
-      "Tap Download Universal APK above (recommended for all devices) or pick ARM64 / ARM32 from the architecture menu.",
+      "Download the Universal APK below (recommended for all Android phones), or pick ARM64 / ARM32 from the selector at the top.",
   },
   {
     step: "02",
@@ -83,22 +83,11 @@ export default async function HomePage() {
 
       <main className="flex-1">
         {/* SECTION 1 — SUNLIT FLAGSHIP HERO & PRODUCT STAGE */}
-        <section id="download" className="hero-ambient-wash border-b border-[var(--border-subtle)] pb-16 pt-12 sm:pb-24 sm:pt-16">
+        <section id="download" className="hero-ambient-wash overflow-x-clip border-b border-[var(--border-subtle)] pb-16 pt-14 sm:pb-24 sm:pt-20">
           <div className="mx-auto max-w-5xl px-4 sm:px-6">
             <div className="mx-auto max-w-3xl text-center">
-              <div className="surface-folio inline-flex items-center gap-2.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)]">
-                <span className="h-2 w-2 rounded-full bg-[var(--accent-primary)]" aria-hidden="true" />
-                <span>{ANDROID_MIN_VERSION_LABEL} · Signed APK</span>
-                {latest && (
-                  <>
-                    <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
-                    <span className="font-mono-meta text-[var(--text-primary)]">v{latest.version}</span>
-                  </>
-                )}
-              </div>
-
               <h1
-                className="font-editorial mt-7 text-4xl font-medium text-[var(--text-primary)] sm:text-6xl"
+                className="font-editorial text-4xl font-medium text-[var(--text-primary)] sm:text-6xl"
                 style={{ letterSpacing: "-0.025em", lineHeight: 1.08 }}
               >
                 Save what matters. Revisit it in a{" "}
@@ -213,7 +202,12 @@ export default async function HomePage() {
               </p>
             </div>
 
-            <InstallGuideRail steps={INSTALL_STEPS} />
+            <InstallGuideRail
+              steps={INSTALL_STEPS}
+              primaryDownloadUrl={primaryApk?.downloadUrl}
+              primaryDownloadLabel={primaryApk?.label}
+              primaryDownloadSize={primaryApk?.sizeFormatted}
+            />
 
             {/* Tier 0 Recessed Authenticity & Signing Certificate Plate */}
             <div className="surface-recessed mt-6 rounded-[22px] p-5 sm:p-6">
@@ -223,7 +217,8 @@ export default async function HomePage() {
                     Authenticity &amp; Signing Certificate Fingerprint
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    Every official Laterbox APK from v1.0.0 onward is signed with this exact release key.
+                    Signed APK for {ANDROID_MIN_VERSION_LABEL}. Every official Laterbox build from
+                    v1.0.0 onward is signed with this exact release key.
                   </p>
                 </div>
                 <CopyHashButton

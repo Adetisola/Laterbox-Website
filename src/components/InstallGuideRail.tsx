@@ -10,9 +10,17 @@ export interface InstallStep {
 
 interface InstallGuideRailProps {
   steps: InstallStep[];
+  primaryDownloadUrl?: string | null;
+  primaryDownloadLabel?: string | null;
+  primaryDownloadSize?: string | null;
 }
 
-export function InstallGuideRail({ steps }: InstallGuideRailProps) {
+export function InstallGuideRail({
+  steps,
+  primaryDownloadUrl,
+  primaryDownloadLabel,
+  primaryDownloadSize,
+}: InstallGuideRailProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const current = steps[activeIndex] ?? steps[0];
 
@@ -55,7 +63,7 @@ export function InstallGuideRail({ steps }: InstallGuideRailProps) {
         id="install-step-detail"
         role="tabpanel"
         aria-labelledby={`install-step-tab-${current.step}`}
-        className="surface-recessed flex flex-col justify-between rounded-2xl p-6 lg:col-span-7"
+        className="surface-recessed flex flex-col justify-between rounded-2xl p-5 sm:p-6 lg:col-span-7"
       >
         <div>
           <span className="font-mono-meta inline-flex items-center rounded-full bg-[var(--accent-container)] px-3 py-0.5 text-xs font-medium text-[var(--accent-primary)]">
@@ -67,6 +75,31 @@ export function InstallGuideRail({ steps }: InstallGuideRailProps) {
           <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
             {current.description}
           </p>
+
+          {current.step === "01" && (
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              {primaryDownloadUrl ? (
+                <a
+                  href={primaryDownloadUrl}
+                  className="btn-paper-primary inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap px-4 py-2.5 text-xs font-medium sm:px-5 sm:text-sm"
+                >
+                  <span>Download {primaryDownloadLabel ?? "Universal APK"}</span>
+                  {primaryDownloadSize && (
+                    <span className="font-mono-meta shrink-0 whitespace-nowrap rounded-full bg-black/20 px-2.5 py-0.5 text-[11px] sm:text-xs">
+                      {primaryDownloadSize}
+                    </span>
+                  )}
+                </a>
+              ) : (
+                <a
+                  href="#download"
+                  className="btn-paper-secondary inline-flex min-h-[44px] items-center px-5 py-2.5 text-sm font-medium"
+                >
+                  View Download Options
+                </a>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="mt-6 flex items-start gap-2.5 border-t border-[var(--border-subtle)] pt-4 text-xs leading-relaxed text-[var(--text-secondary)]">

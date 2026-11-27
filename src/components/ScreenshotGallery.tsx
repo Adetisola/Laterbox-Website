@@ -12,6 +12,15 @@ interface ScreenshotItem {
   alt: string;
 }
 
+interface HeroChip {
+  id: string;
+  title: string;
+  subtitle: string;
+  desktopClassName: string;
+  iconBgClassName: string;
+  icon: React.ReactNode;
+}
+
 const SCREENSHOTS: ScreenshotItem[] = [
   {
     id: "inbox",
@@ -44,6 +53,47 @@ const SCREENSHOTS: ScreenshotItem[] = [
     shortTitle: "Downloads",
     caption: "On-device video, audio, movies, subtitles, and YouTube transcripts ready offline.",
     alt: "Laterbox Downloads Library screen listing downloaded offline media and subtitles",
+  },
+];
+
+const HERO_CHIPS: HeroChip[] = [
+  {
+    id: "reader",
+    title: "Read without clutter",
+    subtitle: "Articles saved for offline",
+    desktopClassName: "left-2 top-16 lg:left-6",
+    iconBgClassName: "bg-[var(--accent-container)] text-[var(--accent-primary)]",
+    icon: (
+      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+        <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "media",
+    title: "Watch & listen offline",
+    subtitle: "Videos, movies & subtitles",
+    desktopClassName: "bottom-20 left-0 lg:left-4",
+    iconBgClassName: "bg-[var(--status-success)]/15 text-[var(--status-success)]",
+    icon: (
+      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d="m10 8.5 6 3.5-6 3.5V8.5Z" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "private",
+    title: "Saved on your phone",
+    subtitle: "No sign-up, no ads, ever",
+    desktopClassName: "right-0 top-32 lg:right-4",
+    iconBgClassName: "bg-[var(--surface-secondary)] text-[var(--text-primary)]",
+    icon: (
+      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+        <rect width="18" height="11" x="3" y="11" rx="2" />
+        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+      </svg>
+    ),
   },
 ];
 
@@ -95,10 +145,11 @@ export function ScreenshotGallery() {
               role="tab"
               aria-selected={active}
               onClick={() => setSelectedId(shot.id)}
-              className={`relative z-10 min-h-[36px] px-3 py-1.5 text-xs font-medium transition-colors sm:px-5 sm:text-sm ${active
-                ? "text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
+              className={`relative z-10 min-h-[36px] px-3 py-1.5 text-xs font-medium transition-colors sm:px-5 sm:text-sm ${
+                active
+                  ? "text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
             >
               {shot.shortTitle}
             </button>
@@ -108,41 +159,22 @@ export function ScreenshotGallery() {
 
       {/* Staged Android Device + Consumer-Friendly Micro-Chips */}
       <div className="relative mt-8 flex w-full max-w-3xl items-center justify-center py-2">
-        {/* Left Chip 1 */}
-        <div className="surface-elevated absolute left-2 top-16 z-20 hidden max-w-[215px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 md:flex lg:left-6">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--accent-container)] text-[var(--accent-primary)]">
-            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </span>
-          <div className="text-left">
-            <p className="text-xs font-medium text-[var(--text-primary)]">5 min read · Cached</p>
-            <p className="text-[11px] text-[var(--text-secondary)]">7-day offline reader</p>
+        {HERO_CHIPS.map((chip) => (
+          <div
+            key={chip.id}
+            className={`surface-elevated absolute z-20 hidden max-w-[220px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 md:flex ${chip.desktopClassName}`}
+          >
+            <span
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
+            >
+              {chip.icon}
+            </span>
+            <div className="text-left">
+              <p className="text-xs font-medium text-[var(--text-primary)]">{chip.title}</p>
+              <p className="text-[11px] text-[var(--text-secondary)]">{chip.subtitle}</p>
+            </div>
           </div>
-        </div>
-
-        {/* Left Chip 2 */}
-        <div className="surface-elevated absolute bottom-20 left-0 z-20 hidden max-w-[215px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 md:flex lg:left-4">
-          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--status-success)]" aria-hidden="true" />
-          <div className="text-left">
-            <p className="text-xs font-medium text-[var(--text-primary)]">24 subtitles offline</p>
-            <p className="text-[11px] text-[var(--text-secondary)]">Media &amp; transcripts on-device</p>
-          </div>
-        </div>
-
-        {/* Right Chip 3 (Consumer-Friendly Wording) */}
-        <div className="surface-elevated absolute right-0 top-32 z-20 hidden max-w-[215px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 md:flex lg:right-4">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-[var(--text-primary)]">
-            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <rect width="18" height="11" x="3" y="11" rx="2" />
-              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-            </svg>
-          </span>
-          <div className="text-left">
-            <p className="text-xs font-medium text-[var(--text-primary)]">Saved on your phone</p>
-            <p className="text-[11px] text-[var(--text-secondary)]">No sign-up, no ads, ever</p>
-          </div>
-        </div>
+        ))}
 
         {/* Android Device Bezel */}
         <div className="device-bezel w-[268px] sm:w-[292px]">
@@ -166,25 +198,53 @@ export function ScreenshotGallery() {
         {selected.caption}
       </p>
 
-      {/* Mobile summary strip for the 3 consumer micro-chips */}
-      <div className="mt-5 grid w-full max-w-sm gap-2.5 md:hidden">
-        <div className="surface-folio flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left">
-          <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-primary)]" aria-hidden="true" />
-          <p className="text-xs text-[var(--text-secondary)]">
-            <strong className="font-medium text-[var(--text-primary)]">5 min read · Cached</strong> — 7-day offline reader
-          </p>
-        </div>
-        <div className="surface-folio flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left">
-          <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--status-success)]" aria-hidden="true" />
-          <p className="text-xs text-[var(--text-secondary)]">
-            <strong className="font-medium text-[var(--text-primary)]">24 subtitles offline</strong> — Media &amp; transcripts on-device
-          </p>
-        </div>
-        <div className="surface-folio flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left">
-          <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--text-secondary)]" aria-hidden="true" />
-          <p className="text-xs text-[var(--text-secondary)]">
-            <strong className="font-medium text-[var(--text-primary)]">Saved on your phone</strong> — No sign-up, no ads, ever
-          </p>
+      {/* Mobile seamless marquee of Soft Paper chip cards */}
+      <div
+        aria-label="Laterbox highlights"
+        className="chip-marquee-viewport no-scrollbar -mx-4 mt-6 w-[calc(100%+2rem)] max-w-[100vw] overflow-hidden py-1.5 md:hidden"
+      >
+        <div className="chip-marquee-track flex w-max flex-nowrap items-stretch">
+          <div className="flex shrink-0 gap-3 pr-3">
+            {HERO_CHIPS.map((chip) => (
+              <div
+                key={chip.id}
+                className="surface-elevated flex w-[236px] shrink-0 items-center gap-3 rounded-2xl px-3.5 py-3 text-left"
+              >
+                <span
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
+                >
+                  {chip.icon}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[var(--text-primary)]">{chip.title}</p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-secondary)]">
+                    {chip.subtitle}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div aria-hidden="true" className="chip-marquee-duplicate flex shrink-0 gap-3 pr-3">
+            {HERO_CHIPS.map((chip) => (
+              <div
+                key={`dup-${chip.id}`}
+                className="surface-elevated flex w-[236px] shrink-0 items-center gap-3 rounded-2xl px-3.5 py-3 text-left"
+              >
+                <span
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
+                >
+                  {chip.icon}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[var(--text-primary)]">{chip.title}</p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-secondary)]">
+                    {chip.subtitle}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </div>
