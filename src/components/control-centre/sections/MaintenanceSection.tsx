@@ -63,6 +63,19 @@ function NoticeScheduleFields({
   const hasSchedule = Boolean(
     value.starts_at || value.ends_at || (value.duration_hours ?? 0) > 0
   );
+  const tzLabel = React.useMemo(() => {
+    try {
+      const tzName = new Intl.DateTimeFormat(undefined, {
+        timeZoneName: "short",
+      })
+        .formatToParts(new Date())
+        .find((p) => p.type === "timeZoneName")
+        ?.value?.trim();
+      return tzName || "Local";
+    } catch {
+      return "Local";
+    }
+  }, []);
 
   return (
     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)]/70 p-3.5 space-y-3">
@@ -94,9 +107,9 @@ function NoticeScheduleFields({
 
       <div className="grid gap-3 sm:grid-cols-3">
         <FormField
-          label="Starts at (WAT)"
+          label={`Starts at (${tzLabel})`}
           htmlFor={`${idPrefix}.starts_at`}
-          helperText="Nigeria time (WAT, UTC+1) — defaults to immediately"
+          helperText="Your browser's local time — defaults to immediately"
           error={startsAtError}
         >
           <input
@@ -111,9 +124,9 @@ function NoticeScheduleFields({
         </FormField>
 
         <FormField
-          label="Ends at (WAT)"
+          label={`Ends at (${tzLabel})`}
           htmlFor={`${idPrefix}.ends_at`}
-          helperText="Nigeria time (WAT, UTC+1) — defaults to no expiry"
+          helperText="Your browser's local time — defaults to no expiry"
           error={endsAtError}
         >
           <input

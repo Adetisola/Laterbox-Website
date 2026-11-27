@@ -1,7 +1,8 @@
 import {
-  formatDateTime,
-  isoToLagosDateTimeInput,
-  lagosDateTimeInputToIso,
+  browserDateTimeInputToIso,
+  formatLocalDateTime,
+  getBrowserTimeZoneLabel,
+  isoToBrowserDateTimeInput,
 } from "./format-datetime.ts";
 import type {
   MaintenanceConfig,
@@ -77,11 +78,11 @@ export interface NoticeScheduleFieldsState {
 }
 
 export function isoToLocalDateTimeInput(iso?: string | null): string {
-  return isoToLagosDateTimeInput(iso);
+  return isoToBrowserDateTimeInput(iso);
 }
 
 export function localDateTimeInputToIso(localVal: string): string | null {
-  return lagosDateTimeInputToIso(localVal);
+  return browserDateTimeInputToIso(localVal);
 }
 
 export function applyNoticeScheduleUpdate<T extends NoticeScheduleFieldsState>(
@@ -118,13 +119,30 @@ export function applyNoticeScheduleUpdate<T extends NoticeScheduleFieldsState>(
   };
 }
 
+export function isNoticeActiveNow(
+  schedule: NoticeScheduleFieldsState,
+  nowMs: number = Date.now()
+): boolean {
+  if (schedule.starts_at) {
+    const startMs = Date.parse(schedule.starts_at);
+    if (Number.isNaN(startMs) || startMs > nowMs) return false;
+  }
+  const endSource = schedule.ends_at || schedule.expires_at;
+  if (endSource) {
+    const endMs = Date.parse(endSource);
+    if (Number.isNaN(endMs) || endMs < nowMs) return false;
+  }
+  return true;
+}
+
 export function formatScheduleSummary(schedule: NoticeScheduleFieldsState): string {
+  const tzLabel = getBrowserTimeZoneLabel();
   const startText = schedule.starts_at
-    ? `Starts ${formatDateTime(schedule.starts_at)} WAT`
+    ? `Starts ${formatLocalDateTime(schedule.starts_at)} (${tzLabel})`
     : "Starts immediately";
   const endSource = schedule.ends_at || schedule.expires_at;
   if (endSource) {
-    return `${startText} • Ends ${formatDateTime(endSource)} WAT`;
+    return `${startText} • Ends ${formatLocalDateTime(endSource)} (${tzLabel})`;
   }
   if ((schedule.duration_hours ?? 0) > 0) {
     return `${startText} • Lasts ${schedule.duration_hours}h`;

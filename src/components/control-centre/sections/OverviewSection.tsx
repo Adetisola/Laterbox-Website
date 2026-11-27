@@ -3,7 +3,8 @@
 import React from "react";
 import type { AdminOverview, PublishedConfigRecord } from "@/lib/control-centre/types";
 import type { AdminSectionId } from "@/lib/control-centre/error-normalization";
-import { formatDateTime } from "@/lib/control-centre/format-datetime";
+import { formatLocalDateTime } from "@/lib/control-centre/format-datetime";
+import { isNoticeActiveNow } from "@/lib/control-centre/maintenance-state";
 import {
   LATEST_PUBLISHED_FALLBACK,
   REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE,
@@ -33,10 +34,27 @@ export function OverviewSection({
   onOpenSection,
   onOpenPublish,
 }: OverviewSectionProps) {
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const isClientCompatible =
     latestAndroidVersionCode >= REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE;
+  const maintenanceWindowActive = isNoticeActiveNow(overview.maintenance, nowMs);
+  const effectiveMaintenanceActive =
+    overview.maintenance.enabled && maintenanceWindowActive;
+  const effectiveMaintenanceMode = effectiveMaintenanceActive
+    ? overview.maintenance.mode
+    : "none";
+  const effectiveNormalStripActive =
+    !effectiveMaintenanceActive &&
+    overview.maintenance.showBannerInNormalMode &&
+    overview.maintenance.message.trim().length > 0 &&
+    maintenanceWindowActive;
   const activeAnnouncementsCount = (published.config.announcements || []).filter(
-    (item) => item.enabled
+    (item) => item.enabled && isNoticeActiveNow(item, nowMs)
   ).length;
   const pausedFeatureCount = Math.max(
     0,
@@ -44,25 +62,25 @@ export function OverviewSection({
   );
 
   const operatingHeadline =
-    overview.maintenance.enabled && overview.maintenance.mode === "full"
+    effectiveMaintenanceActive && effectiveMaintenanceMode === "full"
       ? "Full maintenance mode is active"
-      : overview.maintenance.enabled && overview.maintenance.mode === "partial"
+      : effectiveMaintenanceActive && effectiveMaintenanceMode === "partial"
       ? "Some online services are paused"
       : pausedFeatureCount > 0
       ? "Operating with paused features"
       : "Laterbox is operating normally";
 
   const operatingTone: "success" | "warning" | "danger" =
-    overview.maintenance.enabled && overview.maintenance.mode === "full"
+    effectiveMaintenanceActive && effectiveMaintenanceMode === "full"
       ? "danger"
-      : overview.maintenance.enabled || pausedFeatureCount > 0
+      : effectiveMaintenanceActive || pausedFeatureCount > 0
       ? "warning"
       : "success";
 
   const operatingBadgeLabel =
-    overview.maintenance.enabled && overview.maintenance.mode === "full"
+    effectiveMaintenanceActive && effectiveMaintenanceMode === "full"
       ? "Maintenance Active"
-      : overview.maintenance.enabled
+      : effectiveMaintenanceActive
       ? "Partial Maintenance"
       : "Running Normally";
 
@@ -112,7 +130,7 @@ export function OverviewSection({
               Published on
             </dt>
             <dd className="font-medium text-[var(--text-primary)] break-words">
-              {formatDateTime(overview.publishedAt)}
+              {formatLocalDateTime(overview.publishedAt)}
             </dd>
           </div>
         </dl>
@@ -141,10 +159,16 @@ export function OverviewSection({
           <MetricCard
             label="Notices & Maintenance"
             value={
-              overview.maintenance.enabled
-                ? overview.maintenance.mode === "full"
+              effectiveMaintenanceActive
+                ? effectiveMaintenanceMode === "full"
                   ? "Full maintenance"
                   : "Partial pause"
+                : effectiveNormalStripActive
+                ? activeAnnouncementsCount > 0
+                  ? `Top strip + ${activeAnnouncementsCount} ${
+                      activeAnnouncementsCount === 1 ? "notice" : "notices"
+                    }`
+                  : "Top strip active"
                 : activeAnnouncementsCount > 0
                 ? `${activeAnnouncementsCount} active ${
                     activeAnnouncementsCount === 1 ? "notice" : "notices"
@@ -152,9 +176,11 @@ export function OverviewSection({
                 : "No notices active"
             }
             hint={
-              overview.maintenance.enabled
+              effectiveMaintenanceActive
                 ? overview.maintenance.message.trim() ||
                   "Maintenance strip is displayed across the app"
+                : effectiveNormalStripActive
+                ? overview.maintenance.message.trim()
                 : activeAnnouncementsCount > 0
                 ? "Targeted announcements are visible inside Laterbox"
                 : "Normal operation with no visible banners"
@@ -162,19 +188,19 @@ export function OverviewSection({
             badge={
               <StatusBadge
                 tone={
-                  overview.maintenance.enabled
-                    ? overview.maintenance.mode === "full"
+                  effectiveMaintenanceActive
+                    ? effectiveMaintenanceMode === "full"
                       ? "danger"
                       : "warning"
-                    : activeAnnouncementsCount > 0
+                    : effectiveNormalStripActive || activeAnnouncementsCount > 0
                     ? "accent"
                     : "success"
                 }
               >
-                {overview.maintenance.enabled
+                {effectiveMaintenanceActive
                   ? "Maintenance"
-                  : activeAnnouncementsCount > 0
-                  ? "Announcement Live"
+                  : effectiveNormalStripActive || activeAnnouncementsCount > 0
+                  ? "Notice Live"
                   : "Clear"}
               </StatusBadge>
             }
@@ -309,7 +335,7 @@ export function OverviewSection({
                   </span>
                 </div>
                 <div className="text-[11px] text-[var(--text-tertiary)] sm:text-right break-words">
-                  {ev.actorEmail} • {formatDateTime(ev.timestamp)}
+                  {ev.actorEmail} • {formatLocalDateTime(ev.timestamp)}
                 </div>
               </div>
             ))}

@@ -702,16 +702,18 @@ test("notice schedule helpers compute expires_at from duration_hours or ends_at 
   assert.equal(cleared.duration_hours, 0);
 });
 
-test("format-datetime helpers render Africa/Lagos 12h WAT and round-trip datetime-local safely", async () => {
+test("format-datetime helpers render WAT + browser-local round-trip and isNoticeActiveNow checks schedule windows", async () => {
   const {
     formatDate,
     formatDateTime,
     formatTime,
+    getBrowserTimeZoneLabel,
     isoToLagosDateTimeInput,
     lagosDateTimeInputToIso,
   } = await import("../control-centre/format-datetime.ts");
   const {
     formatScheduleSummary,
+    isNoticeActiveNow,
     isoToLocalDateTimeInput,
     localDateTimeInputToIso,
   } = await import("../control-centre/maintenance-state.ts");
@@ -726,20 +728,45 @@ test("format-datetime helpers render Africa/Lagos 12h WAT and round-trip datetim
   assert.match(tm, /3:45.*pm/i);
   assert.match(d, /26\s+Nov\s+2026/);
 
-  // WAT datetime-local round-trip must be timezone-independent (UTC+1)
+  // Explicit Lagos helper still round-trips UTC+1, while *Local* round-trips browser local timezone
   assert.equal(isoToLagosDateTimeInput(sampleUtc), "2026-11-26T15:45");
-  assert.equal(isoToLocalDateTimeInput(sampleUtc), "2026-11-26T15:45");
   assert.equal(lagosDateTimeInputToIso("2026-11-26T15:45"), sampleUtc);
-  assert.equal(localDateTimeInputToIso("2026-11-26T15:45"), sampleUtc);
+
+  const localInput = isoToLocalDateTimeInput(sampleUtc);
+  assert.match(localInput, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  assert.equal(localDateTimeInputToIso(localInput), sampleUtc);
 
   const summary = formatScheduleSummary({
     starts_at: "2026-11-26T14:45:00Z",
     ends_at: "2026-11-26T16:00:00Z",
     duration_hours: 0,
   });
-  assert.ok(summary.includes("WAT"));
-  assert.match(summary, /3:45.*pm/i);
-  assert.match(summary, /5:00.*pm/i);
+  assert.ok(summary.includes(getBrowserTimeZoneLabel()));
+  assert.ok(summary.startsWith("Starts "));
+  assert.ok(summary.includes("Ends "));
+
+  const baseMs = Date.parse("2026-11-27T12:00:00Z");
+  assert.equal(
+    isNoticeActiveNow(
+      { starts_at: "2026-11-27T12:15:00Z", ends_at: "2026-11-27T13:00:00Z" },
+      baseMs
+    ),
+    false
+  );
+  assert.equal(
+    isNoticeActiveNow(
+      { starts_at: "2026-11-27T11:45:00Z", expires_at: "2026-11-27T13:00:00Z" },
+      baseMs
+    ),
+    true
+  );
+  assert.equal(
+    isNoticeActiveNow(
+      { starts_at: "2026-11-27T10:00:00Z", expires_at: "2026-11-27T11:30:00Z" },
+      baseMs
+    ),
+    false
+  );
 });
 
 test("getFeaturePresentation and assessFeatureCompatibility handle Experience Intelligence kill-switches", async () => {

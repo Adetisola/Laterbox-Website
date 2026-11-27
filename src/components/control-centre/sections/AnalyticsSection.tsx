@@ -339,7 +339,7 @@ export function AnalyticsSection({
 
       <SectionCard
         title={`Activity Trend (${periodLabel} • WAT)`}
-        description="App sessions started, screens opened, and features used over the selected Nigeria time (WAT) reporting window."
+        description="Sessions started = new app foreground. Sessions active = sessions overlapping this hour. Screens opened = navigations during those sessions."
       >
         {trend.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)]">
@@ -656,12 +656,15 @@ function TrendChart({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
+  const sessionsActiveFor = (p: AnalyticsTrendPoint) =>
+    Math.max(p.sessionsActive ?? p.sessionsStarted, p.sessionsStarted);
+
   const maxY = Math.max(
     1,
     ...points.flatMap((p) =>
       showRawSignals
-        ? [p.eventsCount, p.screenViews, p.featureUses, p.sessionsStarted]
-        : [p.screenViews, p.featureUses, p.sessionsStarted]
+        ? [p.eventsCount, p.screenViews, p.featureUses, sessionsActiveFor(p), p.sessionsStarted]
+        : [p.screenViews, p.featureUses, sessionsActiveFor(p), p.sessionsStarted]
     )
   );
 
@@ -678,6 +681,7 @@ function TrendChart({
   const yTicks = [0, Math.round(maxY / 2), maxY];
 
   const totalSessions = points.reduce((sum, p) => sum + p.sessionsStarted, 0);
+  const peakActiveSessions = points.reduce((best, p) => Math.max(best, sessionsActiveFor(p)), 0);
   const totalScreens = points.reduce((sum, p) => sum + p.screenViews, 0);
   const totalFeatures = points.reduce((sum, p) => sum + p.featureUses, 0);
   const hitWidth = points.length > 0 ? Math.max(16, plotW / points.length) : plotW;
@@ -686,7 +690,8 @@ function TrendChart({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-          <LegendItem color="#38bdf8" label="App sessions started" />
+          <LegendItem color="#38bdf8" label="Sessions started" />
+          <LegendItem color="#a855f7" label="Sessions active" />
           <LegendItem color="var(--status-success)" label="Screens opened" />
           <LegendItem color="#f59e0b" label="Features used" />
           {showRawSignals && (
@@ -777,6 +782,14 @@ function TrendChart({
             strokeLinejoin="round"
           />
           <path
+            d={buildPath(sessionsActiveFor)}
+            fill="none"
+            stroke="#a855f7"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
             d={buildPath((p) => p.sessionsStarted)}
             fill="none"
             stroke="#38bdf8"
@@ -789,6 +802,7 @@ function TrendChart({
             const x = xAt(idx);
             const showLabel = idx === 0 || idx === points.length - 1 || idx % labelStep === 0;
             const isSelected = idx === safeIdx;
+            const activeCount = sessionsActiveFor(point);
             return (
               <g key={point.timestampIso}>
                 <circle
@@ -796,6 +810,12 @@ function TrendChart({
                   cy={yAt(point.sessionsStarted)}
                   r={isSelected ? 4.5 : 3}
                   fill="#38bdf8"
+                />
+                <circle
+                  cx={x}
+                  cy={yAt(activeCount)}
+                  r={isSelected ? 4.5 : 3}
+                  fill="#a855f7"
                 />
                 <circle
                   cx={x}
@@ -820,7 +840,7 @@ function TrendChart({
                   onClick={() => setSelectedIndex(idx)}
                 >
                   <title>
-                    {`${formatLagosBucketLabel(point.timestampIso, point.bucketLabel, range)} WAT: ${point.sessionsStarted} sessions started, ${point.screenViews} screens opened, ${point.featureUses} features used`}
+                    {`${formatLagosBucketLabel(point.timestampIso, point.bucketLabel, range)} WAT: ${point.sessionsStarted} sessions started, ${activeCount} sessions active, ${point.screenViews} screens opened, ${point.featureUses} features used`}
                   </title>
                 </rect>
                 {showLabel && (
@@ -867,11 +887,17 @@ function TrendChart({
             </label>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
             <div className="rounded-lg bg-[var(--surface-primary)] px-3 py-2">
-              <p className="text-[11px] text-[var(--text-tertiary)]">App sessions started</p>
+              <p className="text-[11px] text-[var(--text-tertiary)]">Sessions started</p>
               <p className="font-semibold text-[var(--text-primary)]">
                 {formatCount(selectedPoint.sessionsStarted)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-[var(--surface-primary)] px-3 py-2">
+              <p className="text-[11px] text-[var(--text-tertiary)]">Sessions active</p>
+              <p className="font-semibold text-[var(--text-primary)]">
+                {formatCount(sessionsActiveFor(selectedPoint))}
               </p>
             </div>
             <div className="rounded-lg bg-[var(--surface-primary)] px-3 py-2">
@@ -880,7 +906,7 @@ function TrendChart({
                 {formatCount(selectedPoint.screenViews)}
               </p>
             </div>
-            <div className="rounded-lg bg-[var(--surface-primary)] px-3 py-2 col-span-2 sm:col-span-1">
+            <div className="rounded-lg bg-[var(--surface-primary)] px-3 py-2">
               <p className="text-[11px] text-[var(--text-tertiary)]">Features used</p>
               <p className="font-semibold text-[var(--text-primary)]">
                 {formatCount(selectedPoint.featureUses)}
@@ -889,8 +915,11 @@ function TrendChart({
           </div>
 
           <p className="text-[11px] text-[var(--text-tertiary)]">
-            Period totals: {formatCount(totalSessions)} sessions started •{" "}
+            Period summary: {formatCount(totalSessions)} sessions started • peak {formatCount(peakActiveSessions)} active/bucket •{" "}
             {formatCount(totalScreens)} screens opened • {formatCount(totalFeatures)} features used
+          </p>
+          <p className="text-[11px] text-[var(--text-tertiary)]">
+            Sessions started = new app foreground. Sessions active = sessions overlapping this hour. Screens opened = navigations during those sessions.
           </p>
         </div>
       )}

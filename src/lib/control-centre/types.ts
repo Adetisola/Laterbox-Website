@@ -264,6 +264,7 @@ export interface AnalyticsTrendPoint {
   timestampIso: string;
   eventsCount: number;
   sessionsStarted: number;
+  sessionsActive?: number;
   screenViews: number;
   featureUses: number;
 }
