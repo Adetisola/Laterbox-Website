@@ -159,20 +159,27 @@ export default function PrivacyPolicyPage() {
                 stay excluded from always-on summaries unless you explicitly ask about or list your
                 collections. If you explicitly opt in to{" "}
                 <strong className="font-medium text-[var(--text-primary)]">
-                  Assistant Taste Context
+                  Share Taste Context with Assistant
                 </strong>{" "}
-                (disabled by default), only non-sensitive high-level topic and genre labels you
-                approve are included in that prompt context.
+                in{" "}
+                <strong className="font-medium text-[var(--text-primary)]">
+                  Settings → Reminders &amp; AI
+                </strong>{" "}
+                (disabled by default), only a bounded summary of non-sensitive local preferences
+                is included when calling the remote Assistant service.
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
-                  On-Device Personalization (Experience Intelligence):
+                  Always-On On-Device Experience Intelligence:
                 </strong>{" "}
-                Discovery ranking, &ldquo;Why this?&rdquo; rationales, and watch-taste facets
-                are computed 100% locally on your Android device (bounded to 30 days / 500 local
-                interaction signals, strictly non-sensitive topic categories, with general saved
-                articles isolated from Movies &amp; TV signals). Laterbox never syncs behavioural
-                taste profiles to cloud servers or Firestore.
+                Discovery ranking, content understanding, likes/dislikes, and local taste signals
+                operate continuously 100% locally on your Android device (bounded to 30 days / 500
+                local interaction signals in Room, with general saved articles isolated from
+                Movies &amp; TV signals). Laterbox never creates backend taste profiles, never uploads
+                behavioural events or raw search queries to Firestore or Laterbox servers, and never
+                mixes Experience Intelligence signals with operational analytics. Local backup files
+                may carry portable high-level feedback while excluding raw signal logs and device
+                search history.
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
@@ -189,23 +196,23 @@ export default function PrivacyPolicyPage() {
               5. Your Privacy Controls &amp; Global Governance
             </h2>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-              You can inspect every locally learned taste facet, pin or mute topics, pause local
-              personalization, control opt-in Assistant Taste Context, or trigger a 1-tap wipe of all
-              learned facets and signals at any time under{" "}
+              Experience Intelligence runs automatically on-device as part of Laterbox without a
+              separate taste dashboard or pause toggle; clearing Laterbox&apos;s Android application
+              data resets all local on-device data and signals. You manage whether bounded
+              preference summaries are shared externally with Laterbox Assistant under{" "}
               <strong className="font-medium text-[var(--text-primary)]">
-                Settings → Privacy &amp; Data Rights → Personalization &amp; Privacy
-              </strong>{" "}
-              (without affecting your saved links, collections, watchlist, or downloads). Built-in
-              product and reliability analytics are active by default for all app installations, and
-              Laterbox does not provide an individual per-device analytics toggle. Collection can only
-              be paused globally across installations by an authorised administrator via the Laterbox
-              Control Centre during operational incidents or maintenance. You can inspect this policy
-              and rotate your pseudonymous installation identifier at any time inside the app under{" "}
+                Settings → Reminders &amp; AI
+              </strong>
+              . Built-in operational and reliability analytics remain separate from local Experience
+              Intelligence, are active by default without a per-device analytics toggle, and can
+              only be paused globally across installations by an authorised administrator via the
+              Laterbox Control Centre during incidents or maintenance. You can review this policy
+              and rotate your pseudonymous analytics installation identifier under{" "}
               <strong className="font-medium text-[var(--text-primary)]">
                 Settings → About Laterbox → Privacy &amp; Data Rights
               </strong>
-              , which generates a fresh random UUID locally and clears pending queued events on your
-              device.
+              , which generates a fresh random UUID locally and clears pending queued analytics
+              events on your device.
             </p>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
               For privacy questions or requests regarding data processed by Laterbox, email{" "}
