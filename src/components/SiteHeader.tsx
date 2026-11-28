@@ -18,9 +18,19 @@ const NAV_LINKS = [
 
 export function SiteHeader({ primaryDownloadUrl }: SiteHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function updateScroll() {
+      setScrolled(window.scrollY > 12);
+    }
+    updateScroll();
+    window.addEventListener("scroll", updateScroll, { passive: true });
+    return () => window.removeEventListener("scroll", updateScroll);
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -62,18 +72,26 @@ export function SiteHeader({ primaryDownloadUrl }: SiteHeaderProps) {
   }, [menuOpen]);
 
   return (
-    <header className="sticky top-0 z-40 px-4 pt-3 sm:px-6">
+    <header className="fixed inset-x-0 top-0 z-40 px-4 pt-3 sm:px-6">
       <div
-        className="mx-auto flex h-14 max-w-5xl items-center justify-between rounded-[20px] border border-[var(--border-subtle)] px-4 backdrop-blur-md sm:px-5"
-        style={{
-          backgroundColor: "var(--header-bg)",
-          boxShadow:
-            "inset 0 1px 0 var(--specular-top), 0 8px 24px -10px rgba(var(--ink-rgb), 0.14)",
-        }}
+        className={`mx-auto flex h-14 max-w-5xl items-center justify-between rounded-[14px] border px-4 transition-all duration-300 sm:px-5 ${
+          scrolled
+            ? "border-[var(--border-subtle)] backdrop-blur-md"
+            : "border-transparent bg-transparent"
+        }`}
+        style={
+          scrolled
+            ? {
+                backgroundColor: "var(--header-bg)",
+                boxShadow:
+                  "inset 0 1px 0 var(--specular-top), 0 8px 24px -10px rgba(var(--ink-rgb), 0.14)",
+              }
+            : undefined
+        }
       >
         <Link
           href="/"
-          className="inline-flex items-center gap-2.5 rounded-full py-1 pr-2 transition-opacity hover:opacity-85"
+          className="inline-flex items-center gap-2.5 rounded-[6px] py-1 pr-2 transition-opacity hover:opacity-85"
         >
           <Image
             src="/laterbox-icon.svg"

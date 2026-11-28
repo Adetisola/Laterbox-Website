@@ -29,7 +29,7 @@
   --sanctuary-dark-opacity: 1;
   --sanctuary-light-opacity: 0;
   --sanctuary-photo-opacity: 0.72;
-  --header-bg: rgba(20, 20, 20, 0.82);
+  --header-bg: rgba(20, 20, 20, 0.76);
 
   /* Planted Rim Tokens (Warm Obsidian) */
   --rim-overlay-primary: linear-gradient(
@@ -84,7 +84,7 @@
   --sanctuary-dark-opacity: 0;
   --sanctuary-light-opacity: 1;
   --sanctuary-photo-opacity: 0.82;
-  --header-bg: rgba(248, 247, 243, 0.82);
+  --header-bg: rgba(248, 247, 243, 0.8);
 
   /* Planted Rim Tokens (Calm Daylight) */
   --rim-overlay-primary: linear-gradient(
@@ -173,7 +173,7 @@ body {
     position: absolute;
     inset: 0;
     background: radial-gradient(
-      ellipse 68% 54% at 50% 34%,
+      ellipse 74% 58% at 50% 26%,
       rgba(var(--glow-rgb), calc(var(--glow-opacity) * 1.45)) 0%,
       rgba(var(--glow-rgb), calc(var(--glow-opacity) * 0.58)) 44%,
       transparent 76%
@@ -185,7 +185,7 @@ body {
     top: 0;
     right: 0;
     left: 0;
-    height: 610px;
+    height: 660px;
     opacity: var(--sanctuary-photo-opacity);
     -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
     mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
@@ -226,9 +226,9 @@ body {
     inset: 0;
     background: linear-gradient(
       180deg,
-      rgba(var(--scrim-base), 0.62) 0px,
-      rgba(var(--scrim-base), 0.36) 230px,
-      rgba(var(--scrim-base), 0.98) 610px
+      rgba(var(--scrim-base), 0.44) 0px,
+      rgba(var(--scrim-base), 0.34) 240px,
+      rgba(var(--scrim-base), 0.98) 660px
     );
   }
 
@@ -249,15 +249,15 @@ body {
       background:
         linear-gradient(
           90deg,
-          rgba(var(--scrim-base), 0.94) 0%,
-          rgba(var(--scrim-base), 0.8) 40%,
+          rgba(var(--scrim-base), 0.92) 0%,
+          rgba(var(--scrim-base), 0.78) 40%,
           rgba(var(--scrim-base), 0.16) 76%,
-          rgba(var(--scrim-base), 0.48) 100%
+          rgba(var(--scrim-base), 0.46) 100%
         ),
         linear-gradient(
           180deg,
-          rgba(var(--scrim-base), 0.5) 0%,
-          transparent 34%,
+          rgba(var(--scrim-base), 0.36) 0%,
+          transparent 32%,
           rgba(var(--scrim-base), 0.95) 100%
         );
     }
@@ -324,11 +324,11 @@ body {
       0 22px 50px -16px rgba(var(--ink-rgb), 0.14);
   }
 
-  /* Soft Paper Pill Buttons (Planted Rim + Spring Rebound) */
+  /* Square-Corner Tactile Buttons (Planted Rim + Spring Rebound) */
   .btn-paper-primary {
     position: relative;
     isolation: isolate;
-    border-radius: 9999px;
+    border-radius: 6px;
     background: linear-gradient(
       180deg,
       color-mix(in srgb, var(--accent-primary) 92%, #ffffff 8%) 0%,
@@ -368,15 +368,15 @@ body {
   }
 
   .btn-split-left {
-    border-top-left-radius: 9999px;
-    border-bottom-left-radius: 9999px;
+    border-top-left-radius: 6px;
+    border-bottom-left-radius: 6px;
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
   }
 
   .btn-split-right {
-    border-top-right-radius: 9999px;
-    border-bottom-right-radius: 9999px;
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 6px;
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
     border-left: 1px solid rgba(255, 255, 255, 0.22);
@@ -385,7 +385,7 @@ body {
   .btn-paper-secondary {
     position: relative;
     isolation: isolate;
-    border-radius: 9999px;
+    border-radius: 6px;
     background: linear-gradient(180deg, var(--surface-elevated) 0%, var(--surface-primary) 100%);
     color: var(--text-primary);
     border: 1px solid var(--border-subtle);
@@ -453,14 +453,74 @@ body {
     transition: transform calc(200ms * var(--motion-scale)) var(--ease-out);
   }
 
-  /* Copy Confirmation Pill (4px Blur Crossfade) */
+  /* Copy Confirmation Button (4px Blur Crossfade) */
   .btn-copy-pill {
-    border-radius: 9999px;
+    border-radius: 6px;
     transition:
       transform calc(340ms * var(--motion-scale)) var(--ease-rebound),
       background-color calc(180ms * var(--motion-scale)) var(--ease-out),
       border-color calc(180ms * var(--motion-scale)) var(--ease-out),
       color calc(180ms * var(--motion-scale)) var(--ease-out);
+  }
+
+  /* Circular Theme Toggle Button */
+  .btn-theme-toggle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background-color: var(--surface-secondary);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    box-shadow: inset 0 1px 2px rgba(var(--ink-rgb), 0.05);
+    transition:
+      transform calc(340ms * var(--motion-scale)) var(--ease-rebound),
+      border-color calc(160ms * var(--motion-scale)) ease,
+      background-color calc(160ms * var(--motion-scale)) ease,
+      color calc(160ms * var(--motion-scale)) ease;
+    cursor: pointer;
+  }
+
+  .btn-theme-toggle:hover {
+    border-color: var(--border-strong);
+    background-color: var(--surface-elevated);
+  }
+
+  .btn-theme-toggle:active {
+    transform: scale(0.92);
+    transition-timing-function: var(--ease-out);
+    transition-duration: calc(100ms * var(--motion-scale));
+  }
+
+  .theme-icon-sun,
+  .theme-icon-moon {
+    position: absolute;
+    transition:
+      opacity 220ms var(--ease-out),
+      transform 260ms var(--ease-spring);
+  }
+
+  .theme-icon-sun {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+  }
+
+  .theme-icon-moon {
+    opacity: 0;
+    transform: rotate(-35deg) scale(0.75);
+  }
+
+  :root[data-theme="light"] .theme-icon-sun {
+    opacity: 0;
+    transform: rotate(35deg) scale(0.75);
+  }
+
+  :root[data-theme="light"] .theme-icon-moon {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
   }
 
   .btn-copy-pill[data-copied="true"] {

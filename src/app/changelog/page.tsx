@@ -37,7 +37,7 @@ export default async function ChangelogPage({
     <div className="flex min-h-screen flex-col">
       <SiteHeader primaryDownloadUrl={latest?.primaryApk?.downloadUrl} />
 
-      <main className="hero-ambient-wash flex-1 py-12 sm:py-16">
+      <main className="hero-ambient-wash flex-1 pb-12 pt-24 sm:pb-16 sm:pt-28">
         <div className="mx-auto max-w-4xl px-4 sm:px-6">
           <div className="border-b border-[var(--border-subtle)] pb-8">
             <p className="text-sm font-medium text-[var(--accent-primary)]">

@@ -15,7 +15,7 @@ export default function PrivacyPolicyPage() {
     <div className="flex min-h-screen flex-col">
       <SiteHeader />
 
-      <main className="flex-1 py-12 sm:py-16">
+      <main className="flex-1 pb-12 pt-24 sm:pb-16 sm:pt-28">
         <article className="mx-auto max-w-3xl px-4 sm:px-6 space-y-10">
           <header className="border-b border-[var(--border-subtle)] pb-8">
             <p className="text-sm font-medium text-[var(--accent-primary)]">

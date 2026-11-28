@@ -7,7 +7,7 @@ export default function NotFound() {
     <div className="flex min-h-screen flex-col">
       <SiteHeader />
 
-      <main className="hero-ambient-wash flex flex-1 items-center justify-center px-4 py-20">
+      <main className="hero-ambient-wash flex flex-1 items-center justify-center px-4 pb-20 pt-28">
         <div className="surface-folio max-w-md rounded-[24px] p-8 text-center">
           <span className="inline-flex items-center rounded-full bg-[var(--accent-container)] px-3 py-1 font-mono-meta text-xs font-medium text-[var(--accent-primary)]">
             404 · Not Found

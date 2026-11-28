@@ -29,8 +29,8 @@ export function ThemeToggle() {
     () => false
   );
 
-  function setTheme(next: ThemeMode) {
-    if (mounted && theme === next) return;
+  function toggleTheme() {
+    const next: ThemeMode = theme === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
     try {
       window.localStorage.setItem("laterbox-theme", next);
@@ -41,43 +41,45 @@ export function ThemeToggle() {
   }
 
   const isDark = !mounted || theme === "dark";
+  const label = isDark ? "Switch to light mode" : "Switch to dark mode";
 
   return (
-    <div
-      role="group"
-      aria-label="Color theme"
-      className="seg-track h-9 grid-cols-2 items-center p-[3px]"
+    <button
+      type="button"
+      onClick={toggleTheme}
+      aria-label={label}
+      title={label}
+      aria-pressed={!isDark}
+      className="btn-theme-toggle"
     >
-      <span
+      {/* Sun icon shown in dark mode to switch to light */}
+      <svg
+        viewBox="0 0 24 24"
+        className="theme-icon-sun h-4 w-4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
         aria-hidden="true"
-        className={`seg-thumb top-[3px] bottom-[3px] left-[3px] w-[calc(50%-3px)] ${
-          isDark ? "translate-x-0" : "translate-x-full"
-        }`}
-      />
-      <button
-        type="button"
-        aria-pressed={isDark}
-        onClick={() => setTheme("dark")}
-        className={`relative z-10 inline-flex h-full cursor-pointer items-center justify-center rounded-full px-2.5 text-[11px] font-medium transition-colors sm:px-3 sm:text-xs ${
-          isDark
-            ? "text-[var(--text-primary)]"
-            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-        }`}
       >
-        Dark
-      </button>
-      <button
-        type="button"
-        aria-pressed={!isDark}
-        onClick={() => setTheme("light")}
-        className={`relative z-10 inline-flex h-full cursor-pointer items-center justify-center rounded-full px-2.5 text-[11px] font-medium transition-colors sm:px-3 sm:text-xs ${
-          !isDark
-            ? "text-[var(--text-primary)]"
-            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-        }`}
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+      </svg>
+
+      {/* Moon icon shown in light mode to switch to dark */}
+      <svg
+        viewBox="0 0 24 24"
+        className="theme-icon-moon h-4 w-4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
       >
-        Light
-      </button>
-    </div>
+        <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
+      </svg>
+    </button>
   );
 }

@@ -78,23 +78,25 @@ export function DownloadSelector({
       <div className="inline-flex w-full items-stretch sm:w-auto">
         <a
           href={primaryApk.downloadUrl}
-          className={`btn-paper-primary inline-flex min-h-[50px] flex-1 items-center justify-center gap-2.5 px-6 py-3 text-sm font-medium sm:flex-initial sm:text-base ${
+          className={`btn-paper-primary inline-flex min-h-[54px] flex-1 flex-col items-center justify-center gap-0.5 px-4 py-2 text-sm font-medium sm:min-h-[50px] sm:flex-initial sm:flex-row sm:gap-2.5 sm:px-6 sm:py-3 sm:text-base ${
             apks.length > 1 ? "btn-split-left" : ""
           }`}
         >
-          <svg
-            viewBox="0 0 24 24"
-            className="h-4 w-4 shrink-0"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            aria-hidden="true"
-          >
-            <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <span>Download {primaryApk.label}</span>
+          <span className="inline-flex items-center gap-2 whitespace-nowrap">
+            <svg
+              viewBox="0 0 24 24"
+              className="h-4 w-4 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>Download {primaryApk.label}</span>
+          </span>
           {version && (
-            <span className="font-mono-meta rounded-full bg-black/20 px-2 py-0.5 text-xs">
+            <span className="font-mono-meta text-[11px] leading-tight text-white/80 sm:rounded-[4px] sm:bg-black/20 sm:px-2 sm:py-0.5 sm:text-xs sm:text-[var(--accent-on)]">
               v{version}
             </span>
           )}

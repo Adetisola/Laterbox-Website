@@ -3,8 +3,8 @@ import { CopyHashButton } from "@/components/CopyHashButton";
 import { DownloadSelector } from "@/components/DownloadSelector";
 import { FaqSection } from "@/components/FaqAccordion";
 import { HeroSanctuaryStage } from "@/components/HeroSanctuaryStage";
+import { HeroShowcase } from "@/components/HeroShowcase";
 import { InstallGuideRail, type InstallStep } from "@/components/InstallGuideRail";
-import { ScreenshotGallery } from "@/components/ScreenshotGallery";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import {
@@ -39,7 +39,7 @@ const INSTALL_STEPS: InstallStep[] = [
     step: "04",
     title: "Complete installation",
     description:
-      "Confirm the Android package installer prompt. Updating over an older Laterbox install preserves all of your saved links and collections.",
+      "Confirm the Android package installer prompt. Updating over an older Laterbox install preserves all of your saved inbox items, watchlists, and downloads.",
   },
   {
     step: "05",
@@ -51,24 +51,24 @@ const INSTALL_STEPS: InstallStep[] = [
 
 const PRODUCT_PILLARS = [
   {
-    title: "Saved Right on Your Phone",
+    title: "Movies & TV Streaming",
     description:
-      "Your saved links, notes, instant search, and collections stay right on your device—with no user accounts, no advertising SDKs, and no third-party trackers.",
+      "Discover and stream a massive catalog of movies, TV series, and anime. Save titles to your watchlist and download them in high quality for offline viewing.",
   },
   {
-    title: "Distraction-Free Reader",
+    title: "Your Personal Inbox",
     description:
-      "Open articles in a clean local reader with reading-time estimates and a 7-day offline reader cache, or launch in Custom Tabs anytime.",
+      "Save links, articles, and videos from anywhere. Your reading queue and collections stay entirely on your device, keeping your data private and available offline.",
   },
   {
-    title: "On-Device Media & Transcripts",
+    title: "Offline Downloads & Transcripts",
     description:
-      "Download videos, audio, subtitles, and YouTube captions (Markdown, TXT, or PDF) directly on-device into your organized Downloads Library.",
+      "Keep your favorite media on your device. Download videos, audio, and even extract YouTube captions (Markdown, TXT, or PDF) directly to your local library.",
   },
   {
-    title: "Share From Anywhere",
+    title: "Capture From Anywhere",
     description:
-      "Capture links instantly from Android's Share sheet, text-selection \"Save to Laterbox\" action, clipboard detection, or the Quick Settings tile.",
+      "Use the Android Share sheet, text-selection 'Save to Laterbox', clipboard detection, or the Quick Settings tile to instantly save links on the fly.",
   },
 ];
 
@@ -78,73 +78,56 @@ export default async function HomePage() {
   const primaryApk = latest?.primaryApk ?? null;
   const publicRepoUrl = getPublicDistributionRepoUrl();
 
+  const downloadArea = (
+    <div className="mt-8 flex w-full flex-col items-center lg:items-start">
+      <DownloadSelector
+        apks={latest?.apks ?? []}
+        primaryApk={primaryApk}
+        version={latest?.version ?? null}
+        errorMessage={
+          !result.ok
+            ? result.message
+            : latest === null
+              ? "No published stable release was found."
+              : null
+        }
+        fallbackReleasesUrl={`${publicRepoUrl}/releases`}
+      />
+
+      {latest && primaryApk && (
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-[var(--text-secondary)] lg:justify-start">
+          <span className="font-mono-meta">
+            {primaryApk.sizeFormatted} · {primaryApk.shortLabel}
+          </span>
+          <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
+          <Link
+            href={`/releases/${latest.tagName}`}
+            className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-primary)]"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)]" aria-hidden="true" />
+            <span>SHA-256 Verified</span>
+          </Link>
+          <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
+          <a
+            href="#install"
+            className="btn-paper-quiet btn-paper-quiet-compact inline-flex items-center font-medium text-[var(--accent-primary)]"
+          >
+            How to install
+          </a>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex min-h-screen flex-col">
       <SiteHeader primaryDownloadUrl={primaryApk?.downloadUrl} />
 
       <main className="flex-1">
         {/* SECTION 1 — SANCTUARY PHOTO HERO & PRODUCT STAGE */}
-        <HeroSanctuaryStage className="border-b border-[var(--border-subtle)] pb-16 pt-10 sm:pb-20 sm:pt-14 lg:py-20">
+        <HeroSanctuaryStage className="border-b border-[var(--border-subtle)] pb-16 pt-24 sm:pb-20 sm:pt-28 lg:pb-24 lg:pt-32">
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
-            <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-10 xl:gap-14">
-              <div className="mx-auto flex max-w-2xl flex-col items-center text-center lg:mx-0 lg:max-w-xl lg:items-start lg:text-left">
-                <h1
-                  className="font-editorial text-4xl font-medium text-[var(--text-primary)] sm:text-5xl xl:text-[3.5rem]"
-                  style={{ letterSpacing: "-0.025em", lineHeight: 1.08 }}
-                >
-                  Save what matters. Revisit it in a{" "}
-                  <span className="italic font-normal">calmer space.</span>
-                </h1>
-
-                <p className="mt-5 max-w-xl text-base leading-relaxed text-[var(--text-secondary)] sm:text-lg">
-                  Laterbox is a calm Android library for saving links, reading articles without
-                  clutter, organizing collections, and keeping downloaded media offline—saved on your
-                  phone with no user accounts, no ads, and lightweight pseudonymous reliability
-                  analytics only.
-                </p>
-
-                <div className="mt-8 flex w-full flex-col items-center lg:items-start">
-                  <DownloadSelector
-                    apks={latest?.apks ?? []}
-                    primaryApk={primaryApk}
-                    version={latest?.version ?? null}
-                    errorMessage={
-                      !result.ok
-                        ? result.message
-                        : latest === null
-                          ? "No published stable release was found."
-                          : null
-                    }
-                    fallbackReleasesUrl={`${publicRepoUrl}/releases`}
-                  />
-
-                  {latest && primaryApk && (
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-[var(--text-secondary)] lg:justify-start">
-                      <span className="font-mono-meta">
-                        {primaryApk.sizeFormatted} · {primaryApk.shortLabel}
-                      </span>
-                      <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
-                      <Link
-                        href={`/releases/${latest.tagName}`}
-                        className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-primary)]"
-                      >
-                        <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)]" aria-hidden="true" />
-                        <span>SHA-256 Verified</span>
-                      </Link>
-                      <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
-                      <a
-                        href="#install"
-                        className="btn-paper-quiet btn-paper-quiet-compact inline-flex items-center font-medium text-[var(--accent-primary)]"
-                      >
-                        How to install
-                      </a>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <ScreenshotGallery />
-            </div>
+            <HeroShowcase downloadArea={downloadArea} />
           </div>
         </HeroSanctuaryStage>
 
@@ -159,12 +142,11 @@ export default async function HomePage() {
                 id="overview-heading"
                 className="font-editorial mt-2 text-3xl font-medium tracking-tight text-[var(--text-primary)] sm:text-4xl"
               >
-                A personal library, not another noisy feed
+                Everything you want to watch, read, and keep.
               </h2>
               <p className="mt-3 text-base leading-relaxed text-[var(--text-secondary)]">
-                Instead of keeping dozens of browser tabs open or scattering links across chat apps,
-                Laterbox keeps your reading queue, collections, and downloaded media in one focused
-                Android workspace.
+                Laterbox combines a powerful media downloader, a distraction-free inbox, and offline
+                playback into one seamless experience.
               </p>
             </div>
 

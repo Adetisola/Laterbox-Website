@@ -29,24 +29,24 @@ const siteUrl = getSiteBaseUrl();
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "Laterbox — Calm, Local-First Android Link & Media Library",
+    default: "Laterbox — Movies, TV, Inbox & Offline Media for Android",
     template: "%s | Laterbox",
   },
   description:
-    "Download the official Laterbox Android APK. Save links, read articles distraction-free, organize collections, and keep downloaded media offline without user accounts or advertising trackers.",
+    "Download the official Laterbox Android APK. Stream and download movies and TV shows, save links to your personal inbox, and keep your media offline without user accounts or ads.",
   openGraph: {
     type: "website",
     siteName: "Laterbox",
     title: "Laterbox — Official Android Download",
     description:
-      "Save links, read distraction-free, organize collections, and keep downloaded media offline on Android 8.0+.",
+      "Stream movies and TV shows, save links to a calmer inbox, and keep downloaded media offline on Android 8.0+.",
     images: [{ url: "/screenshots/Laterbox_inbox_link_cards.png", width: 720, height: 1530, alt: "Laterbox Android app" }],
   },
   twitter: {
     card: "summary",
     title: "Laterbox — Official Android Download",
     description:
-      "A calm, local-first Android app for saving links, reading articles, and keeping media offline.",
+      "Your calm, local-first Android library. Discover movies and TV, save links, and keep your media offline.",
   },
 };
 

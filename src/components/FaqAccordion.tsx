@@ -16,11 +16,11 @@ const FAQ_ITEMS: FaqItem[] = [
     question: "What is Laterbox?",
     answer: (
       <p>
-        Laterbox is a calm, local-first Android app for saving and organizing links—articles,
-        YouTube videos, discussions, and reference pages—without browser tab clutter, user accounts,
-        ads, or third-party trackers. It includes a distraction-free Article Reader, unified
-        Collections, on-device media and YouTube transcript downloads, Movies &amp; TV discovery,
-        optional smart reminders, and lightweight pseudonymous product analytics covered in our{" "}
+        Laterbox is a calm, local-first Android app built around three pillars: discovering and
+        streaming Movies &amp; TV, saving links and articles into a personal Inbox, and keeping
+        videos, audio, subtitles, and YouTube transcripts in an offline Downloads library—all
+        without user accounts, ads, or third-party trackers. It also includes optional smart
+        reminders and lightweight pseudonymous product analytics covered in our{" "}
         <Link
           href="/privacy"
           className="text-[var(--accent-primary)] underline underline-offset-4"
@@ -153,7 +153,7 @@ const FAQ_ITEMS: FaqItem[] = [
         verification, the updater falls back to the full APK automatically. If your device cannot
         reach the update check or an installer fails to start, download the latest Universal APK
         directly from this website and install it over your existing installation (your saved
-        links, collections, and downloads stay intact).
+        inbox items, watchlists, and downloads stay intact).
       </p>
     ),
   },
@@ -187,9 +187,10 @@ const FAQ_ITEMS: FaqItem[] = [
         Yes, for content saved on your device. Videos, audio files, movies, episodes, subtitles,
         and exported YouTube transcripts stored in your{" "}
         <strong className="font-medium text-[var(--text-primary)]">Downloads Library</strong> play
-        and open offline, and saved links, notes, collections, and previously cached articles remain
-        accessible offline. Browsing online catalogues, streaming uncached videos, extracting new
-        YouTube captions, and using the optional AI Assistant require an active internet connection.
+        and open offline, and your saved inbox items, notes, and cached reading queue remain
+        accessible offline. Browsing the Movies &amp; TV catalog, streaming uncached titles,
+        extracting new YouTube captions, and using the optional AI Assistant require an active
+        internet connection.
       </p>
     ),
   },

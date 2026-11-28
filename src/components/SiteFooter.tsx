@@ -27,8 +27,8 @@ export function SiteFooter({ primaryDownloadUrl }: SiteFooterProps) {
               </span>
             </Link>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-              A calm, local-first Android library for saving links, reading distraction-free, and
-              keeping media offline.
+              Your calm, local-first Android library for streaming movies &amp; TV, saving links to
+              a quiet inbox, and keeping media offline.
             </p>
           </div>
 

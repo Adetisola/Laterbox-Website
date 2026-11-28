@@ -30,7 +30,7 @@ export function SharedTitleFallbackView({
     <div className="flex min-h-screen flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]">
       <SiteHeader primaryDownloadUrl={downloadHref} />
 
-      <main className="hero-ambient-wash mx-auto flex w-full max-w-4xl flex-1 items-center px-4 py-12 sm:px-6 sm:py-16">
+      <main className="hero-ambient-wash mx-auto flex w-full max-w-4xl flex-1 items-center px-4 pb-12 pt-24 sm:px-6 sm:pb-16 sm:pt-28">
         <div className="surface-folio w-full overflow-hidden rounded-[24px] p-6 sm:p-8">
           <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
             {displayPosterUrl ? (
