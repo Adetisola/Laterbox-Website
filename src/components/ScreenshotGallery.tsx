@@ -27,7 +27,7 @@ export interface HeroVisualState {
 export const HERO_VISUAL_STATES: HeroVisualState[] = [
   {
     id: "inbox",
-    src: "/screenshots/Laterbox_inbox_link_cards.png",
+    src: "/screenshots/Laterbox_inbox_v2.png",
     title: "Inbox",
     shortTitle: "Inbox",
     headline: "Save what matters. Revisit it in a calmer space.",
@@ -73,7 +73,7 @@ export const HERO_VISUAL_STATES: HeroVisualState[] = [
   },
   {
     id: "movies",
-    src: "/screenshots/Laterbox_movies_tv.png",
+    src: "/screenshots/Laterbox_movies_tv_v2.png",
     title: "Movies & TV",
     shortTitle: "Movies & TV",
     headline: "Stream and download your favorite movies and TV shows.",
@@ -119,7 +119,7 @@ export const HERO_VISUAL_STATES: HeroVisualState[] = [
   },
   {
     id: "downloads",
-    src: "/screenshots/Laterbox_downloads.png",
+    src: "/screenshots/Laterbox_downloads_v2.png",
     title: "Downloads Library",
     shortTitle: "Downloads",
     headline: "Take your media anywhere. Watch and listen offline.",
@@ -166,9 +166,9 @@ export const HERO_VISUAL_STATES: HeroVisualState[] = [
 ];
 
 const CHIP_POSITIONS = [
-  "left-0 top-14 lg:-left-2 xl:left-0",
-  "bottom-20 left-0 lg:-left-2 xl:left-0",
-  "right-0 top-28 lg:-right-2 xl:right-0",
+  "left-0 top-14 lg:-left-3 xl:-left-2",
+  "bottom-20 left-0 lg:-left-3 xl:-left-2",
+  "right-0 top-28 lg:-right-3 xl:-right-2",
 ] as const;
 
 const MOBILE_PILLAR_CHIPS: HeroChipData[] = [
@@ -230,6 +230,7 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
     [onSelect]
   );
 
+  const tablistRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
   const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -240,12 +241,20 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
     const activeBtn = buttonRefs.current[selectedId];
     if (!thumb || !activeBtn) return;
     thumb.style.width = `${activeBtn.offsetWidth}px`;
-    thumb.style.transform = `translateX(${activeBtn.offsetLeft - 4}px)`;
+    thumb.style.transform = `translate3d(${activeBtn.offsetLeft - 4}px, 0, 0)`;
     thumb.style.opacity = "1";
   }, [selectedId]);
 
   useEffect(() => {
     syncThumb();
+    const tablistEl = tablistRef.current;
+    const observer =
+      typeof ResizeObserver !== "undefined" && tablistEl
+        ? new ResizeObserver(() => syncThumb())
+        : null;
+    if (observer && tablistEl) {
+      observer.observe(tablistEl);
+    }
     window.addEventListener("resize", syncThumb);
     let cancelled = false;
     if (typeof document !== "undefined" && document.fonts?.ready) {
@@ -255,6 +264,7 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
     }
     return () => {
       cancelled = true;
+      observer?.disconnect();
       window.removeEventListener("resize", syncThumb);
     };
   }, [syncThumb]);
@@ -279,6 +289,7 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
     <div className="flex flex-col items-center">
       {/* Gliding Soft-Paper Segmented Switcher (Kept as pill exception) */}
       <div
+        ref={tablistRef}
         role="tablist"
         aria-label="Laterbox Android app views"
         onKeyDown={handleTabKeyDown}
@@ -302,7 +313,7 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
               role="tab"
               aria-selected={active}
               onClick={() => handleSelect(shot.id)}
-              className={`relative z-10 min-h-[36px] cursor-pointer whitespace-nowrap px-3.5 py-1.5 text-xs font-medium transition-colors sm:px-5 sm:text-sm ${
+              className={`relative z-10 min-h-[36px] cursor-pointer whitespace-nowrap px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 sm:px-5 sm:text-sm ${
                 active
                   ? "text-[var(--text-primary)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -314,50 +325,37 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
         })}
       </div>
 
-      {/* Staged Android Device + Crossfading Micro-Chips */}
+      {/* Staged Android Device + Content-Hugging Micro-Chips */}
       <div className="hero-depth-stage relative mt-8 flex w-full max-w-3xl items-center justify-center py-2">
         <div
           aria-hidden="true"
           className="hero-sanctuary-halo pointer-events-none absolute left-1/2 top-1/2 h-[340px] w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-full"
         />
 
-        {CHIP_POSITIONS.map((desktopClassName, slotIndex) => (
-          <div
-            key={slotIndex}
-            className={`surface-elevated hero-depth-chip absolute z-20 hidden w-[205px] overflow-hidden rounded-2xl px-3.5 py-2.5 md:grid ${desktopClassName}`}
-          >
-            {HERO_VISUAL_STATES.map((state) => {
-              const chip = state.chips[slotIndex];
-              const isActive = state.id === selected.id;
-              return (
-                <div
-                  key={chip.id}
-                  aria-hidden={!isActive}
-                  style={{ transitionDelay: isActive ? `${slotIndex * 45}ms` : "0ms" }}
-                  className={`col-start-1 row-start-1 flex items-center gap-2.5 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    isActive
-                      ? "opacity-100 translate-y-0"
-                      : "pointer-events-none select-none opacity-0 translate-y-2"
-                  }`}
-                >
-                  <span
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
-                  >
-                    {chip.icon}
-                  </span>
-                  <div className="min-w-0 text-left">
-                    <p className="truncate text-xs font-medium text-[var(--text-primary)]">
-                      {chip.title}
-                    </p>
-                    <p className="truncate text-[11px] text-[var(--text-secondary)]">
-                      {chip.subtitle}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ))}
+        {CHIP_POSITIONS.map((desktopClassName, slotIndex) => {
+          const chip = selected.chips[slotIndex];
+          return (
+            <div
+              key={`${slotIndex}-${chip.id}`}
+              style={{ animationDelay: `${slotIndex * 55}ms` }}
+              className={`surface-elevated hero-depth-chip hero-enter absolute z-20 hidden w-max max-w-[272px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 md:flex ${desktopClassName}`}
+            >
+              <span
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
+              >
+                {chip.icon}
+              </span>
+              <div className="text-left">
+                <p className="whitespace-nowrap text-xs font-medium text-[var(--text-primary)]">
+                  {chip.title}
+                </p>
+                <p className="whitespace-nowrap text-[11px] text-[var(--text-secondary)]">
+                  {chip.subtitle}
+                </p>
+              </div>
+            </div>
+          );
+        })}
 
         {/* Android Device Bezel */}
         <div className="device-bezel hero-depth-device relative z-10 w-[264px] sm:w-[278px]">
@@ -368,10 +366,8 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
                 <div
                   key={shot.id}
                   aria-hidden={!isActive}
-                  className={`absolute inset-0 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    isActive
-                      ? "z-10 opacity-100 translate-y-0 scale-100"
-                      : "pointer-events-none z-0 opacity-0 translate-y-2 scale-[0.985]"
+                  className={`absolute inset-0 transition-opacity duration-400 ease-out ${
+                    isActive ? "opacity-100" : "pointer-events-none opacity-0"
                   }`}
                 >
                   <Image
@@ -380,8 +376,10 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
                     width={720}
                     height={1530}
                     priority
+                    unoptimized
+                    loading="eager"
+                    decoding="sync"
                     className="h-full w-full object-cover"
-                    sizes="(min-width: 640px) 278px, 264px"
                   />
                 </div>
               );
@@ -391,25 +389,13 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
       </div>
 
       {/* Caption synced with active view */}
-      <div className="mt-4 grid max-w-md text-center text-sm leading-relaxed text-[var(--text-secondary)]">
-        {HERO_VISUAL_STATES.map((shot) => {
-          const isActive = shot.id === selected.id;
-          return (
-            <p
-              key={shot.id}
-              aria-hidden={!isActive}
-              className={`col-start-1 row-start-1 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                isActive
-                  ? "opacity-100 translate-y-0"
-                  : "pointer-events-none select-none opacity-0 translate-y-1.5"
-              }`}
-            >
-              <strong className="font-medium text-[var(--text-primary)]">{shot.title}:</strong>{" "}
-              {shot.caption}
-            </p>
-          );
-        })}
-      </div>
+      <p
+        key={selected.id}
+        className="hero-enter mt-4 max-w-md text-center text-sm leading-relaxed text-[var(--text-secondary)]"
+      >
+        <strong className="font-medium text-[var(--text-primary)]">{selected.title}:</strong>{" "}
+        {selected.caption}
+      </p>
 
       {/* Mobile seamless marquee of core pillar chip cards */}
       <div
@@ -421,16 +407,18 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
             {MOBILE_PILLAR_CHIPS.map((chip) => (
               <div
                 key={chip.id}
-                className="surface-elevated flex w-[236px] shrink-0 items-center gap-3 rounded-2xl px-3.5 py-3 text-left"
+                className="surface-elevated flex w-max shrink-0 items-center gap-3 rounded-2xl px-3.5 py-3 text-left"
               >
                 <span
                   className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
                 >
                   {chip.icon}
                 </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[var(--text-primary)]">{chip.title}</p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-secondary)]">
+                <div>
+                  <p className="whitespace-nowrap text-xs font-medium text-[var(--text-primary)]">
+                    {chip.title}
+                  </p>
+                  <p className="mt-0.5 whitespace-nowrap text-[11px] leading-snug text-[var(--text-secondary)]">
                     {chip.subtitle}
                   </p>
                 </div>
@@ -442,16 +430,18 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
             {MOBILE_PILLAR_CHIPS.map((chip) => (
               <div
                 key={`dup-${chip.id}`}
-                className="surface-elevated flex w-[236px] shrink-0 items-center gap-3 rounded-2xl px-3.5 py-3 text-left"
+                className="surface-elevated flex w-max shrink-0 items-center gap-3 rounded-2xl px-3.5 py-3 text-left"
               >
                 <span
                   className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
                 >
                   {chip.icon}
                 </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[var(--text-primary)]">{chip.title}</p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-secondary)]">
+                <div>
+                  <p className="whitespace-nowrap text-xs font-medium text-[var(--text-primary)]">
+                    {chip.title}
+                  </p>
+                  <p className="mt-0.5 whitespace-nowrap text-[11px] leading-snug text-[var(--text-secondary)]">
                     {chip.subtitle}
                   </p>
                 </div>

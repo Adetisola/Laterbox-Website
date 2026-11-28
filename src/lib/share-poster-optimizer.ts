@@ -124,7 +124,7 @@ let cachedFallbackPosterPromise: Promise<OptimizedOgPoster> | null = null;
 async function buildFallbackPoster(): Promise<OptimizedOgPoster> {
   const screenshotPath = path.resolve(
     process.cwd(),
-    "public/screenshots/Laterbox_inbox_link_cards.png"
+    "public/screenshots/Laterbox_inbox_v2.png"
   );
   try {
     const rawFallback = await fs.readFile(screenshotPath);

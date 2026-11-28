@@ -103,15 +103,21 @@ export default function TermsPage() {
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
               Laterbox is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo; without
               warranties of any kind to the fullest extent permitted by applicable law. Always export
-              periodic backups of important local library records. Questions may be sent to{" "}
+              periodic backups of important local library records. Questions may be directed to our
+              support team below.
+            </p>
+            <div className="pt-1">
               <a
                 href={`mailto:${SUPPORT_EMAIL}`}
-                className="text-[var(--accent-primary)] underline underline-offset-4"
+                className="btn-paper-secondary inline-flex min-h-[40px] items-center gap-2 px-4 py-2 text-sm font-medium"
               >
-                {SUPPORT_EMAIL}
+                <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                  <rect width="20" height="16" x="2" y="4" rx="2" />
+                  <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>Contact Support</span>
               </a>
-              .
-            </p>
+            </div>
           </section>
         </article>
       </main>

@@ -324,11 +324,11 @@ body {
       0 22px 50px -16px rgba(var(--ink-rgb), 0.14);
   }
 
-  /* Square-Corner Tactile Buttons (Planted Rim + Spring Rebound) */
+  /* Square-Cube Tactile Buttons (Planted Rim + Spring Rebound) */
   .btn-paper-primary {
     position: relative;
     isolation: isolate;
-    border-radius: 6px;
+    border-radius: 4px;
     background: linear-gradient(
       180deg,
       color-mix(in srgb, var(--accent-primary) 92%, #ffffff 8%) 0%,
@@ -368,15 +368,15 @@ body {
   }
 
   .btn-split-left {
-    border-top-left-radius: 6px;
-    border-bottom-left-radius: 6px;
+    border-top-left-radius: 4px;
+    border-bottom-left-radius: 4px;
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
   }
 
   .btn-split-right {
-    border-top-right-radius: 6px;
-    border-bottom-right-radius: 6px;
+    border-top-right-radius: 4px;
+    border-bottom-right-radius: 4px;
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
     border-left: 1px solid rgba(255, 255, 255, 0.22);
@@ -385,7 +385,7 @@ body {
   .btn-paper-secondary {
     position: relative;
     isolation: isolate;
-    border-radius: 6px;
+    border-radius: 4px;
     background: linear-gradient(180deg, var(--surface-elevated) 0%, var(--surface-primary) 100%);
     color: var(--text-primary);
     border: 1px solid var(--border-subtle);
@@ -413,7 +413,7 @@ body {
   /* Quiet Text Links (Underline Draw + Arrow Glide) */
   .btn-paper-quiet {
     position: relative;
-    border-radius: 6px;
+    border-radius: 4px;
     color: var(--text-secondary);
     transition:
       color calc(160ms * var(--motion-scale)) ease,
@@ -455,7 +455,7 @@ body {
 
   /* Copy Confirmation Button (4px Blur Crossfade) */
   .btn-copy-pill {
-    border-radius: 6px;
+    border-radius: 4px;
     transition:
       transform calc(340ms * var(--motion-scale)) var(--ease-rebound),
       background-color calc(180ms * var(--motion-scale)) var(--ease-out),
@@ -495,32 +495,20 @@ body {
     transition-duration: calc(100ms * var(--motion-scale));
   }
 
-  .theme-icon-sun,
-  .theme-icon-moon {
-    position: absolute;
-    transition:
-      opacity 220ms var(--ease-out),
-      transform 260ms var(--ease-spring);
-  }
-
   .theme-icon-sun {
-    opacity: 1;
-    transform: rotate(0deg) scale(1);
+    display: block;
   }
 
   .theme-icon-moon {
-    opacity: 0;
-    transform: rotate(-35deg) scale(0.75);
+    display: none;
   }
 
   :root[data-theme="light"] .theme-icon-sun {
-    opacity: 0;
-    transform: rotate(35deg) scale(0.75);
+    display: none;
   }
 
   :root[data-theme="light"] .theme-icon-moon {
-    opacity: 1;
-    transform: rotate(0deg) scale(1);
+    display: block;
   }
 
   .btn-copy-pill[data-copied="true"] {
@@ -612,9 +600,13 @@ body {
       0 1px 3px rgba(var(--ink-rgb), 0.08),
       0 4px 10px -2px rgba(var(--ink-rgb), 0.08);
     transition:
-      transform calc(220ms * var(--motion-scale)) var(--ease-rebound),
-      width calc(220ms * var(--motion-scale)) var(--ease-rebound);
+      transform 280ms var(--ease-spring),
+      width 280ms var(--ease-spring);
     pointer-events: none;
+  }
+
+  .hero-enter {
+    animation: heroFadeMoveIn 380ms var(--ease-spring) both;
   }
 
   .chevron-rotate {
@@ -723,6 +715,17 @@ body {
   }
   100% {
     transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes heroFadeMoveIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 

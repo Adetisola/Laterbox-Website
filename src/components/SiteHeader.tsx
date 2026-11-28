@@ -119,7 +119,7 @@ export function SiteHeader({ primaryDownloadUrl }: SiteHeaderProps) {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-2.5 md:flex">
+        <div className="hidden items-center gap-5 md:flex">
           <ThemeToggle />
           {primaryDownloadUrl ? (
             <a
@@ -142,7 +142,7 @@ export function SiteHeader({ primaryDownloadUrl }: SiteHeaderProps) {
         </div>
 
         {/* Mobile menu trigger */}
-        <div className="flex items-center gap-2 md:hidden">
+        <div className="flex items-center gap-3 md:hidden">
           <ThemeToggle />
           <button
             ref={triggerRef}

@@ -40,7 +40,7 @@ export const metadata: Metadata = {
     title: "Laterbox — Official Android Download",
     description:
       "Stream movies and TV shows, save links to a calmer inbox, and keep downloaded media offline on Android 8.0+.",
-    images: [{ url: "/screenshots/Laterbox_inbox_link_cards.png", width: 720, height: 1530, alt: "Laterbox Android app" }],
+    images: [{ url: "/screenshots/Laterbox_inbox_v2.png", width: 720, height: 1530, alt: "Laterbox Android app" }],
   },
   twitter: {
     card: "summary",

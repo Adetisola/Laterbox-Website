@@ -92,15 +92,21 @@ const FAQ_ITEMS: FaqItem[] = [
         </p>
         <p>
           If Play Protect flags the application as harmful or blocks installation without an explicit
-          override, stop installation and contact{" "}
+          override, stop installation and contact support so the developer can investigate and
+          appeal a potential false positive.
+        </p>
+        <div className="pt-1">
           <a
             href={`mailto:${SUPPORT_EMAIL}`}
-            className="font-medium text-[var(--accent-primary)] underline-offset-2 hover:underline"
+            className="btn-paper-secondary inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium"
           >
-            {SUPPORT_EMAIL}
-          </a>{" "}
-          so the developer can investigate and appeal a potential false positive.
-        </p>
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+              <rect width="20" height="16" x="2" y="4" rx="2" />
+              <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>Contact Support</span>
+          </a>
+        </div>
       </div>
     ),
   },

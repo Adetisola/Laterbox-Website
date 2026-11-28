@@ -185,19 +185,25 @@ export default function PrivacyPolicyPage() {
               device.
             </p>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-              For privacy questions or requests regarding data processed by Laterbox, email{" "}
-              <a
-                href={`mailto:${SUPPORT_EMAIL}`}
-                className="text-[var(--accent-primary)] underline underline-offset-4"
-              >
-                {SUPPORT_EMAIL}
-              </a>
-              . Also review our{" "}
+              For privacy questions or requests regarding data processed by Laterbox, please reach
+              out via support. Also review our{" "}
               <Link href="/terms" className="text-[var(--accent-primary)] underline underline-offset-4">
                 Terms &amp; Conditions
               </Link>
               .
             </p>
+            <div className="pt-1">
+              <a
+                href={`mailto:${SUPPORT_EMAIL}`}
+                className="btn-paper-secondary inline-flex min-h-[40px] items-center gap-2 px-4 py-2 text-sm font-medium"
+              >
+                <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                  <rect width="20" height="16" x="2" y="4" rx="2" />
+                  <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>Contact Support</span>
+              </a>
+            </div>
           </section>
         </article>
       </main>

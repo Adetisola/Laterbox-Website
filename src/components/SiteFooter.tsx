@@ -76,13 +76,17 @@ export function SiteFooter({ primaryDownloadUrl }: SiteFooterProps) {
               <p className="text-xs font-semibold text-[var(--text-primary)]">
                 Support &amp; releases
               </p>
-              <ul className="mt-3 space-y-2 text-[var(--text-secondary)]">
+              <ul className="mt-3 space-y-2.5 text-[var(--text-secondary)]">
                 <li>
                   <a
                     href={`mailto:${SUPPORT_EMAIL}`}
-                    className="transition-colors hover:text-[var(--text-primary)]"
+                    className="btn-paper-secondary inline-flex min-h-[34px] items-center gap-1.5 px-3 py-1 text-xs font-medium"
                   >
-                    {SUPPORT_EMAIL}
+                    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                      <rect width="20" height="16" x="2" y="4" rx="2" />
+                      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    <span>Contact Support</span>
                   </a>
                 </li>
                 <li>
