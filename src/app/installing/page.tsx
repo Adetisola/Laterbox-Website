@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
-import { fetchStableReleases, SIGNING_CERT_SHA256, SUPPORT_EMAIL } from "@/lib/releases";
+import { fetchLatestRelease, SIGNING_CERT_SHA256, SUPPORT_EMAIL } from "@/lib/releases";
 
 export const revalidate = 300;
 
@@ -44,17 +44,17 @@ const PLAY_PROTECT_STEPS = [
 ];
 
 export default async function InstallingLaterboxPage() {
-  const result = await fetchStableReleases();
+  const result = await fetchLatestRelease();
   const primaryDownloadUrl = result.ok ? result.latest?.primaryApk?.downloadUrl ?? null : null;
 
   return (
     <div className="flex min-h-screen flex-col">
       <SiteHeader primaryDownloadUrl={primaryDownloadUrl} />
 
-      <main className="flex-1 py-12 sm:py-16">
+      <main className="hero-ambient-wash flex-1 pb-12 pt-24 sm:pb-16 sm:pt-28">
         <article className="mx-auto max-w-3xl space-y-10 px-4 sm:px-6">
           <header className="border-b border-[var(--border-subtle)] pb-8">
-            <p className="font-mono-meta text-xs uppercase tracking-wider text-[var(--accent-primary)]">
+            <p className="text-sm font-medium text-[var(--accent-primary)]">
               Installation &amp; Play Protect Guide
             </p>
             <h1 className="font-editorial mt-2 text-3xl font-medium tracking-tight text-[var(--text-primary)] sm:text-4xl">
@@ -65,7 +65,7 @@ export default async function InstallingLaterboxPage() {
               of that, Android and Google Play Protect may display a standard sideloading security
               prompt during setup.
             </p>
-            <div className="mt-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-sm leading-relaxed text-[var(--text-secondary)]">
+            <div className="surface-folio mt-5 rounded-2xl p-4 text-sm leading-relaxed text-[var(--text-secondary)]">
               <strong className="font-medium text-[var(--text-primary)]">About the warning:</strong>{" "}
               The Play Protect dialog is a default Google security warning shown for all sideloaded
               apps installed outside Google Play—it is{" "}
@@ -84,7 +84,7 @@ export default async function InstallingLaterboxPage() {
               {SIDELOAD_STEPS.map((item) => (
                 <li
                   key={item.step}
-                  className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-5"
+                  className="surface-folio rounded-2xl p-5"
                 >
                   <p className="font-mono-meta text-xs font-medium text-[var(--accent-primary)]">
                     STEP {item.step}
@@ -109,7 +109,7 @@ export default async function InstallingLaterboxPage() {
               button without an &ldquo;Install anyway&rdquo; option. Follow these steps to install
               safely:
             </p>
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-5 sm:p-6">
+            <div className="surface-folio rounded-2xl p-5 sm:p-6">
               <ol className="list-decimal space-y-2.5 pl-5 text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
                 {PLAY_PROTECT_STEPS.map((step) => (
                   <li key={step}>{step}</li>
@@ -136,7 +136,7 @@ export default async function InstallingLaterboxPage() {
               </code>
               ) cleanly without an interrupted browser download.
             </p>
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-4 py-3 text-sm text-[var(--text-secondary)]">
+            <div className="surface-recessed rounded-xl px-4 py-3 text-sm text-[var(--text-secondary)]">
               <strong className="font-medium text-[var(--text-primary)]">
                 Official signing certificate (SHA-256):
               </strong>{" "}
@@ -147,17 +147,25 @@ export default async function InstallingLaterboxPage() {
           </section>
 
           <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-subtle)] pt-6 text-sm text-[var(--text-secondary)]">
-            <span>
-              Need help?{" "}
+            <div className="flex items-center gap-3">
+              <span>Need help?</span>
               <a
                 href={`mailto:${SUPPORT_EMAIL}`}
-                className="text-[var(--accent-primary)] hover:underline"
+                className="btn-paper-secondary inline-flex min-h-[36px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium"
               >
-                {SUPPORT_EMAIL}
+                <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                  <rect width="20" height="16" x="2" y="4" rx="2" />
+                  <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>Contact Support</span>
               </a>
-            </span>
-            <Link href="/#download" className="font-medium text-[var(--accent-primary)] hover:underline">
-              Back to Downloads →
+            </div>
+            <Link
+              href="/#download"
+              className="btn-paper-quiet inline-flex min-h-[38px] items-center gap-1.5 px-3.5 py-1.5 font-medium text-[var(--accent-primary)]"
+            >
+              <span>Back to Downloads</span>
+              <span className="arrow-nudge" aria-hidden="true">→</span>
             </Link>
           </footer>
         </article>

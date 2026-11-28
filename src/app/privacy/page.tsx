@@ -15,11 +15,11 @@ export default function PrivacyPolicyPage() {
     <div className="flex min-h-screen flex-col">
       <SiteHeader />
 
-      <main className="flex-1 py-12 sm:py-16">
+      <main className="flex-1 pb-12 pt-24 sm:pb-16 sm:pt-28">
         <article className="mx-auto max-w-3xl px-4 sm:px-6 space-y-10">
           <header className="border-b border-[var(--border-subtle)] pb-8">
-            <p className="font-mono-meta text-xs uppercase tracking-wider text-[var(--accent-primary)]">
-              Legal &amp; Transparency
+            <p className="text-sm font-medium text-[var(--accent-primary)]">
+              Legal &amp; transparency
             </p>
             <h1 className="font-editorial mt-2 text-3xl font-medium tracking-tight text-[var(--text-primary)] sm:text-4xl">
               Laterbox Privacy Policy
@@ -138,7 +138,7 @@ export default function PrivacyPolicyPage() {
               allowlisted feature counters, categorized error codes, and latency metrics so app
               health can be monitored.
             </p>
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 sm:p-5 space-y-2 text-sm text-[var(--text-secondary)]">
+            <div className="surface-recessed rounded-2xl p-4 sm:p-5 space-y-2 text-sm text-[var(--text-secondary)]">
               <p className="font-medium text-[var(--text-primary)]">
                 Operational analytics never contain:
               </p>
@@ -209,19 +209,25 @@ export default function PrivacyPolicyPage() {
               .
             </p>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-              For privacy or data deletion inquiries, contact{" "}
-              <a
-                href={`mailto:${SUPPORT_EMAIL}`}
-                className="text-[var(--accent-primary)] underline underline-offset-4"
-              >
-                {SUPPORT_EMAIL}
-              </a>
-              . Please also review our{" "}
+              For privacy or data deletion inquiries, reach out via our support button below. Please
+              also review our{" "}
               <Link href="/terms" className="text-[var(--accent-primary)] underline underline-offset-4">
                 Terms &amp; Conditions
               </Link>
               .
             </p>
+            <div className="pt-1">
+              <a
+                href={`mailto:${SUPPORT_EMAIL}`}
+                className="btn-paper-secondary inline-flex min-h-[40px] items-center gap-2 px-4 py-2 text-sm font-medium"
+              >
+                <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                  <rect width="20" height="16" x="2" y="4" rx="2" />
+                  <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>Contact Support</span>
+              </a>
+            </div>
           </section>
         </article>
       </main>

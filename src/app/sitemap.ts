@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import { fetchStableReleases, getSiteBaseUrl } from "@/lib/releases";
+import { fetchSitemapReleaseEntries, getSiteBaseUrl } from "@/lib/releases";
 
 export const revalidate = 3600;
 
@@ -33,16 +33,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
   ];
 
-  const result = await fetchStableReleases();
-  if (result.ok) {
-    for (const rel of result.releases) {
-      entries.push({
-        url: `${baseUrl}/releases/${rel.tagName}`,
-        lastModified: rel.publishedAt ? new Date(rel.publishedAt) : undefined,
-        changeFrequency: "monthly",
-        priority: 0.6,
-      });
-    }
+  const entriesList = await fetchSitemapReleaseEntries(50);
+  for (const rel of entriesList) {
+    entries.push({
+      url: `${baseUrl}/releases/${rel.tagName}`,
+      lastModified: rel.publishedAt ? new Date(rel.publishedAt) : undefined,
+      changeFrequency: "monthly",
+      priority: 0.6,
+    });
   }
 
   return entries;

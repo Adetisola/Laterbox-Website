@@ -1,9 +1,14 @@
 export const SIGNING_CERT_SHA256 =
   "67388d12f96d7b15179ef02354842faabfaff944a49c466ad3f539d2a2063e32";
 
-export const SUPPORT_EMAIL = "adetisola.timilehin@gmail.com";
+export const SUPPORT_EMAIL = "laterboxapk@gmail.com";
 
 export const ANDROID_MIN_VERSION_LABEL = "Android 8.0+ (API 26)";
+
+export const CHANGELOG_PAGE_SIZE = 15;
+
+const MAX_RELEASE_NOTES_CHARS = 65_536;
+const MAX_SUMMARY_POINT_CHARS = 240;
 
 export type ApkVariantKey = "universal" | "arm64" | "arm32";
 
@@ -20,18 +25,26 @@ export interface ReleaseApkAsset {
   recommended: boolean;
 }
 
-export interface LaterboxRelease {
+export interface LaterboxReleaseSummary {
   tagName: string;
   version: string;
   title: string;
   publishedAt: string;
   publishedDateFormatted: string;
-  notesMarkdown: string;
   summaryPoints: string[];
+  releaseUrl: string;
+}
+
+export interface LaterboxRelease extends LaterboxReleaseSummary {
+  notesMarkdown: string;
   apks: ReleaseApkAsset[];
   primaryApk: ReleaseApkAsset | null;
-  releaseUrl: string;
   checksumsUrl: string | null;
+}
+
+export interface SitemapReleaseEntry {
+  tagName: string;
+  publishedAt: string;
 }
 
 export type ReleaseFetchErrorKind =
@@ -40,12 +53,29 @@ export type ReleaseFetchErrorKind =
   | "not_found"
   | "invalid";
 
-export type ReleaseListResult =
+export type LatestReleaseResult =
   | {
       ok: true;
       repo: string;
-      releases: LaterboxRelease[];
       latest: LaterboxRelease | null;
+    }
+  | {
+      ok: false;
+      repo: string;
+      kind: ReleaseFetchErrorKind;
+      message: string;
+    };
+
+export type ChangelogPageResult =
+  | {
+      ok: true;
+      repo: string;
+      page: number;
+      pageSize: number;
+      releases: LaterboxReleaseSummary[];
+      hasNextPage: boolean;
+      hasPrevPage: boolean;
+      totalPages: number | null;
     }
   | {
       ok: false;
@@ -160,7 +190,8 @@ export function formatPublishedDate(iso: string | null | undefined): string {
 
 /**
  * Defense-in-depth sanitizer ensuring raw GitHub compare URLs, PR references,
- * or developer-only lines are stripped even if an un-migrated release is read.
+ * or developer-only lines are stripped even if an un-migrated release is read,
+ * while keeping markdown bounded for safe cache serialization.
  */
 export function sanitizeReleaseNotes(rawBody: string | null | undefined, version: string): string {
   const text = (rawBody || "").trim();
@@ -194,7 +225,15 @@ export function sanitizeReleaseNotes(rawBody: string | null | undefined, version
   if (!result) {
     return `## Release v${version}\n- Official Laterbox Android release build.`;
   }
+  if (result.length > MAX_RELEASE_NOTES_CHARS) {
+    return `${result.slice(0, MAX_RELEASE_NOTES_CHARS - 3).trimEnd()}\n\n…`;
+  }
   return result;
+}
+
+function capSummaryPoint(text: string): string {
+  if (text.length <= MAX_SUMMARY_POINT_CHARS) return text;
+  return `${text.slice(0, MAX_SUMMARY_POINT_CHARS - 1).trimEnd()}…`;
 }
 
 export function extractSummaryPoints(markdown: string, maxPoints = 4): string[] {
@@ -205,10 +244,10 @@ export function extractSummaryPoints(markdown: string, maxPoints = 4): string[] 
     if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
       const clean = trimmed.slice(2).trim();
       if (clean) {
-        points.push(clean);
+        points.push(capSummaryPoint(clean));
       }
     } else if (!trimmed.startsWith("#") && points.length === 0) {
-      points.push(trimmed);
+      points.push(capSummaryPoint(trimmed));
     }
     if (points.length >= maxPoints) break;
   }
@@ -304,32 +343,37 @@ export function compareSemverDesc(aTag: string, bTag: string): number {
   return 0;
 }
 
-export function normalizeGitHubRelease(
+const APK_ORDER: Record<ApkVariantKey, number> = {
+  universal: 0,
+  arm64: 1,
+  arm32: 2,
+};
+
+function extractNormalizedCore(
   raw: GitHubReleaseRaw,
   extraHashes: Record<string, string> = {}
-): LaterboxRelease | null {
+): {
+  summary: LaterboxReleaseSummary;
+  notesMarkdown: string;
+  apks: ReleaseApkAsset[];
+  primaryApk: ReleaseApkAsset | null;
+  checksumsUrl: string | null;
+} | null {
   if (!raw || raw.draft || raw.prerelease) return null;
   const tagName = (raw.tag_name || "").trim();
   if (!tagName) return null;
 
-  const version = cleanVersion(tagName);
   const assets = Array.isArray(raw.assets) ? raw.assets : [];
-
-  const apkOrder: Record<ApkVariantKey, number> = {
-    universal: 0,
-    arm64: 1,
-    arm32: 2,
-  };
-
   const apks = assets
     .map((asset) => classifyApkAsset(asset, extraHashes))
     .filter((item): item is ReleaseApkAsset => item !== null)
-    .sort((a, b) => apkOrder[a.key] - apkOrder[b.key]);
+    .sort((a, b) => APK_ORDER[a.key] - APK_ORDER[b.key]);
 
   if (apks.length === 0) {
     return null;
   }
 
+  const version = cleanVersion(tagName);
   const primaryApk =
     apks.find((a) => a.key === "universal") ||
     apks[0] ||
@@ -343,18 +387,93 @@ export function normalizeGitHubRelease(
   const notesMarkdown = sanitizeReleaseNotes(raw.body, version);
 
   return {
-    tagName,
-    version,
-    title: (raw.name || `Laterbox ${tagName}`).trim(),
-    publishedAt,
-    publishedDateFormatted: formatPublishedDate(publishedAt),
+    summary: {
+      tagName,
+      version,
+      title: (raw.name || `Laterbox ${tagName}`).trim(),
+      publishedAt,
+      publishedDateFormatted: formatPublishedDate(publishedAt),
+      summaryPoints: extractSummaryPoints(notesMarkdown, 4),
+      releaseUrl: (raw.html_url || "").trim(),
+    },
     notesMarkdown,
-    summaryPoints: extractSummaryPoints(notesMarkdown, 4),
     apks,
     primaryApk,
-    releaseUrl: (raw.html_url || "").trim(),
     checksumsUrl: checksumsAsset?.browser_download_url || null,
   };
+}
+
+export function normalizeGitHubRelease(
+  raw: GitHubReleaseRaw,
+  extraHashes: Record<string, string> = {}
+): LaterboxRelease | null {
+  const core = extractNormalizedCore(raw, extraHashes);
+  if (!core) return null;
+  return {
+    ...core.summary,
+    notesMarkdown: core.notesMarkdown,
+    apks: core.apks,
+    primaryApk: core.primaryApk,
+    checksumsUrl: core.checksumsUrl,
+  };
+}
+
+/**
+ * Normalizes a GitHub release into a strictly small summary DTO for changelog
+ * pagination, omitting full release markdown and APK asset lists.
+ */
+export function normalizeGitHubReleaseSummary(
+  raw: GitHubReleaseRaw
+): LaterboxReleaseSummary | null {
+  const core = extractNormalizedCore(raw);
+  return core ? core.summary : null;
+}
+
+export function parseGitHubPagination(
+  linkHeader: string | null,
+  currentPage: number
+): { hasNextPage: boolean; totalPages: number | null } {
+  let hasNextPage = false;
+  let hasPrevLink = false;
+  let lastPage: number | null = null;
+
+  if (linkHeader) {
+    for (const part of linkHeader.split(",")) {
+      const urlMatch = part.match(/<([^>]+)>/);
+      const relMatch = part.match(/rel="([^"]+)"/);
+      if (!urlMatch || !relMatch) continue;
+
+      const rels = relMatch[1].split(/\s+/);
+      if (rels.includes("next")) {
+        hasNextPage = true;
+      }
+      if (rels.includes("prev")) {
+        hasPrevLink = true;
+      }
+      if (rels.includes("last")) {
+        try {
+          const parsedUrl = new URL(urlMatch[1]);
+          const pageParam = Number.parseInt(parsedUrl.searchParams.get("page") || "", 10);
+          if (Number.isFinite(pageParam) && pageParam >= 1) {
+            lastPage = pageParam;
+          }
+        } catch {
+          // Ignore malformed Link URL
+        }
+      }
+    }
+  }
+
+  let totalPages: number | null = null;
+  if (lastPage !== null) {
+    totalPages = lastPage;
+  } else if (!hasNextPage && hasPrevLink) {
+    totalPages = currentPage;
+  } else if (!hasNextPage && currentPage === 1) {
+    totalPages = 1;
+  }
+
+  return { hasNextPage, totalPages };
 }
 
 function buildGitHubHeaders(): HeadersInit {
@@ -383,7 +502,7 @@ async function fetchChecksumsFallback(assets: GitHubAssetRaw[]): Promise<Record<
 
   try {
     const resp = await fetch(checksumsAsset.browser_download_url, {
-      next: { revalidate: 300 },
+      cache: "no-store",
       headers: { "User-Agent": "Laterbox-Website/1.0" },
     });
     if (!resp.ok) return {};
@@ -394,132 +513,373 @@ async function fetchChecksumsFallback(assets: GitHubAssetRaw[]): Promise<Record<
   }
 }
 
-export async function fetchStableReleases(): Promise<ReleaseListResult> {
-  const repo = getDistributionRepo();
-  const url = `https://api.github.com/repos/${repo}/releases?per_page=100`;
+class ReleaseFetchFailure extends Error {
+  readonly repo: string;
+  readonly kind: ReleaseFetchErrorKind;
 
-  try {
-    const resp = await fetch(url, {
-      headers: buildGitHubHeaders(),
-      next: { revalidate: 300 },
-    });
-
-    if (resp.status === 429 || (resp.status === 403 && resp.headers.get("x-ratelimit-remaining") === "0")) {
-      return {
-        ok: false,
-        repo,
-        kind: "rate_limited",
-        message: "Release details are temporarily busy. Please refresh in a moment or visit GitHub Releases directly.",
-      };
-    }
-
-    if (resp.status === 404) {
-      return {
-        ok: false,
-        repo,
-        kind: "not_found",
-        message: "The release repository could not be found.",
-      };
-    }
-
-    if (!resp.ok) {
-      return {
-        ok: false,
-        repo,
-        kind: "network",
-        message: `Unable to load release information right now (HTTP ${resp.status}).`,
-      };
-    }
-
-    const rawList = (await resp.json()) as unknown;
-    if (!Array.isArray(rawList)) {
-      return {
-        ok: false,
-        repo,
-        kind: "invalid",
-        message: "Release feed returned an unexpected format.",
-      };
-    }
-
-    const normalized: LaterboxRelease[] = [];
-    for (const item of rawList as GitHubReleaseRaw[]) {
-      const rel = normalizeGitHubRelease(item);
-      if (rel) normalized.push(rel);
-    }
-
-    normalized.sort((a, b) => compareSemverDesc(a.tagName, b.tagName));
-
-    if (normalized.length > 0 && normalized[0].apks.some((a) => !a.sha256)) {
-      const latestRaw = (rawList as GitHubReleaseRaw[]).find(
-        (r) => r.tag_name === normalized[0].tagName
-      );
-      if (latestRaw?.assets) {
-        const extra = await fetchChecksumsFallback(latestRaw.assets);
-        const enriched = normalizeGitHubRelease(latestRaw, extra);
-        if (enriched) normalized[0] = enriched;
-      }
-    }
-
-    return {
-      ok: true,
-      repo,
-      releases: normalized,
-      latest: normalized[0] ?? null,
-    };
-  } catch {
-    return {
-      ok: false,
-      repo,
-      kind: "network",
-      message: "Could not connect to retrieve the latest release details. Please check your connection and try again.",
-    };
+  constructor(repo: string, kind: ReleaseFetchErrorKind, message: string) {
+    super(message);
+    this.name = "ReleaseFetchFailure";
+    this.repo = repo;
+    this.kind = kind;
   }
 }
 
+async function fetchGitHubJson<T>(
+  url: string,
+  repo: string,
+  notFoundMessage: string
+): Promise<{ data: T; linkHeader: string | null }> {
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      headers: buildGitHubHeaders(),
+      cache: "no-store",
+    });
+  } catch {
+    throw new ReleaseFetchFailure(
+      repo,
+      "network",
+      "Could not connect to retrieve the latest release details. Please check your connection and try again."
+    );
+  }
+
+  if (resp.status === 429 || (resp.status === 403 && resp.headers.get("x-ratelimit-remaining") === "0")) {
+    throw new ReleaseFetchFailure(
+      repo,
+      "rate_limited",
+      "Release details are temporarily busy. Please refresh in a moment or visit GitHub Releases directly."
+    );
+  }
+
+  if (resp.status === 404) {
+    throw new ReleaseFetchFailure(repo, "not_found", notFoundMessage);
+  }
+
+  if (!resp.ok) {
+    throw new ReleaseFetchFailure(
+      repo,
+      "network",
+      `Unable to load release information right now (HTTP ${resp.status}).`
+    );
+  }
+
+  try {
+    const data = (await resp.json()) as T;
+    return { data, linkHeader: resp.headers.get("link") };
+  } catch {
+    throw new ReleaseFetchFailure(
+      repo,
+      "invalid",
+      "Release feed returned an unexpected format."
+    );
+  }
+}
+
+async function enrichReleaseIfMissingHashes(
+  raw: GitHubReleaseRaw,
+  release: LaterboxRelease
+): Promise<LaterboxRelease> {
+  if (!release.apks.some((a) => !a.sha256) || !raw.assets) {
+    return release;
+  }
+  const extra = await fetchChecksumsFallback(raw.assets);
+  return normalizeGitHubRelease(raw, extra) ?? release;
+}
+
+function createCachedLoader<Args extends unknown[], Result>(
+  fn: (...args: Args) => Promise<Result>,
+  keyParts: string[],
+  revalidateSeconds: number,
+  tags: string[]
+): (...args: Args) => Promise<Result> {
+  let cachedFn: ((...args: Args) => Promise<Result>) | null | undefined;
+
+  return async (...args: Args): Promise<Result> => {
+    if (cachedFn === undefined) {
+      try {
+        const { unstable_cache } = await import("next/cache");
+        cachedFn = unstable_cache(fn, keyParts, {
+          revalidate: revalidateSeconds,
+          tags,
+        });
+      } catch {
+        cachedFn = null;
+      }
+    }
+
+    if (cachedFn) {
+      try {
+        return await cachedFn(...args);
+      } catch (err) {
+        if (err instanceof ReleaseFetchFailure) {
+          throw err;
+        }
+        // Fallback if invoked outside a Next.js incrementalCache context (e.g., standalone scripts/tests)
+        return fn(...args);
+      }
+    }
+
+    return fn(...args);
+  };
+}
+
+function toFailureResult(repo: string, err: unknown): {
+  ok: false;
+  repo: string;
+  kind: ReleaseFetchErrorKind;
+  message: string;
+} {
+  if (err instanceof ReleaseFetchFailure) {
+    return {
+      ok: false,
+      repo: err.repo,
+      kind: err.kind,
+      message: err.message,
+    };
+  }
+  return {
+    ok: false,
+    repo,
+    kind: "network",
+    message:
+      "Could not connect to retrieve the latest release details. Please check your connection and try again.",
+  };
+}
+
+async function fetchLatestReleaseUncached(
+  repo: string
+): Promise<Extract<LatestReleaseResult, { ok: true }>> {
+  let latestRaw: GitHubReleaseRaw | null = null;
+  try {
+    const res = await fetchGitHubJson<GitHubReleaseRaw>(
+      `https://api.github.com/repos/${repo}/releases/latest`,
+      repo,
+      "No published stable release was found."
+    );
+    latestRaw = res.data;
+  } catch (err) {
+    if (err instanceof ReleaseFetchFailure && err.kind === "not_found") {
+      return { ok: true, repo, latest: null };
+    }
+    throw err;
+  }
+
+  if (latestRaw) {
+    const normalized = normalizeGitHubRelease(latestRaw);
+    if (normalized) {
+      return {
+        ok: true,
+        repo,
+        latest: await enrichReleaseIfMissingHashes(latestRaw, normalized),
+      };
+    }
+  }
+
+  // Fallback when /releases/latest points to a release without valid APK assets
+  const listRes = await fetchGitHubJson<unknown>(
+    `https://api.github.com/repos/${repo}/releases?per_page=10&page=1`,
+    repo,
+    "The release repository could not be found."
+  );
+
+  if (!Array.isArray(listRes.data)) {
+    throw new ReleaseFetchFailure(repo, "invalid", "Release feed returned an unexpected format.");
+  }
+
+  const candidates: Array<{ raw: GitHubReleaseRaw; release: LaterboxRelease }> = [];
+  for (const item of listRes.data as GitHubReleaseRaw[]) {
+    const rel = normalizeGitHubRelease(item);
+    if (rel) candidates.push({ raw: item, release: rel });
+  }
+  candidates.sort((a, b) => compareSemverDesc(a.release.tagName, b.release.tagName));
+
+  if (candidates.length === 0) {
+    return { ok: true, repo, latest: null };
+  }
+
+  const winner = candidates[0];
+  return {
+    ok: true,
+    repo,
+    latest: await enrichReleaseIfMissingHashes(winner.raw, winner.release),
+  };
+}
+
+const getCachedLatestRelease = createCachedLoader(
+  fetchLatestReleaseUncached,
+  ["laterbox-latest-release-v1"],
+  300,
+  ["laterbox-releases", "laterbox-latest-release"]
+);
+
+export async function fetchLatestRelease(): Promise<LatestReleaseResult> {
+  const repo = getDistributionRepo();
+  try {
+    return await getCachedLatestRelease(repo);
+  } catch (err) {
+    return toFailureResult(repo, err);
+  }
+}
+
+async function fetchSingleReleaseUncached(
+  repo: string,
+  tag: string
+): Promise<LaterboxRelease> {
+  const { data: raw } = await fetchGitHubJson<GitHubReleaseRaw>(
+    `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`,
+    repo,
+    `Release ${tag} was not found.`
+  );
+
+  const normalized = normalizeGitHubRelease(raw);
+  if (!normalized) {
+    throw new ReleaseFetchFailure(repo, "not_found", `Release ${tag} was not found.`);
+  }
+
+  return enrichReleaseIfMissingHashes(raw, normalized);
+}
+
+const getCachedSingleRelease = createCachedLoader(
+  fetchSingleReleaseUncached,
+  ["laterbox-release-by-tag-v1"],
+  300,
+  ["laterbox-releases"]
+);
+
 export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseResult> {
   const repo = getDistributionRepo();
-  const normalizedTag = rawTag.startsWith("v") || rawTag.startsWith("V") ? rawTag : `v${rawTag}`;
-  const listResult = await fetchStableReleases();
-
-  if (listResult.ok) {
-    const matched = listResult.releases.find(
-      (r) => r.tagName.toLowerCase() === normalizedTag.toLowerCase()
-    );
-    if (matched) {
-      if (matched.apks.some((a) => !a.sha256)) {
-        try {
-          const singleResp = await fetch(
-            `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(matched.tagName)}`,
-            { headers: buildGitHubHeaders(), next: { revalidate: 300 } }
-          );
-          if (singleResp.ok) {
-            const raw = (await singleResp.json()) as GitHubReleaseRaw;
-            const extra = await fetchChecksumsFallback(raw.assets || []);
-            const enriched = normalizeGitHubRelease(raw, extra);
-            if (enriched) {
-              return { ok: true, repo, release: enriched, latest: listResult.latest };
-            }
-          }
-        } catch {
-          // Fall through with existing matched release
-        }
-      }
-      return { ok: true, repo, release: matched, latest: listResult.latest };
-    }
+  const trimmed = rawTag.trim();
+  if (!trimmed || trimmed.length > 128 || /[\\/\s]|\.\./.test(trimmed)) {
     return {
       ok: false,
       repo,
       kind: "not_found",
-      message: `Release ${normalizedTag} was not found.`,
+      message: `Release ${rawTag} was not found.`,
     };
   }
 
-  return {
-    ok: false,
+  const normalizedTag = trimmed.startsWith("v") || trimmed.startsWith("V") ? trimmed : `v${trimmed}`;
+
+  try {
+    const [release, latestResult] = await Promise.all([
+      getCachedSingleRelease(repo, normalizedTag),
+      fetchLatestRelease(),
+    ]);
+    return {
+      ok: true,
+      repo,
+      release,
+      latest: latestResult.ok ? latestResult.latest : null,
+    };
+  } catch (err) {
+    return toFailureResult(repo, err);
+  }
+}
+
+async function fetchChangelogPageUncached(
+  repo: string,
+  page: number,
+  pageSize: number
+): Promise<Extract<ChangelogPageResult, { ok: true }>> {
+  const { data: rawList, linkHeader } = await fetchGitHubJson<unknown>(
+    `https://api.github.com/repos/${repo}/releases?per_page=${pageSize}&page=${page}`,
     repo,
-    kind: listResult.kind,
-    message: listResult.message,
+    "The release repository could not be found."
+  );
+
+  if (!Array.isArray(rawList)) {
+    throw new ReleaseFetchFailure(repo, "invalid", "Release feed returned an unexpected format.");
+  }
+
+  const releases: LaterboxReleaseSummary[] = [];
+  for (const item of rawList as GitHubReleaseRaw[]) {
+    const summary = normalizeGitHubReleaseSummary(item);
+    if (summary) releases.push(summary);
+  }
+  releases.sort((a, b) => compareSemverDesc(a.tagName, b.tagName));
+
+  const { hasNextPage, totalPages } = parseGitHubPagination(linkHeader, page);
+
+  return {
+    ok: true,
+    repo,
+    page,
+    pageSize,
+    releases,
+    hasNextPage,
+    hasPrevPage: page > 1,
+    totalPages,
   };
+}
+
+const getCachedChangelogPage = createCachedLoader(
+  fetchChangelogPageUncached,
+  ["laterbox-changelog-page-v1"],
+  300,
+  ["laterbox-releases"]
+);
+
+export async function fetchChangelogPage(
+  page = 1,
+  pageSize = CHANGELOG_PAGE_SIZE
+): Promise<ChangelogPageResult> {
+  const repo = getDistributionRepo();
+  const safePage = Math.max(1, Math.min(1000, Math.floor(page) || 1));
+  const safePageSize = Math.max(1, Math.min(50, Math.floor(pageSize) || CHANGELOG_PAGE_SIZE));
+
+  try {
+    return await getCachedChangelogPage(repo, safePage, safePageSize);
+  } catch (err) {
+    return toFailureResult(repo, err);
+  }
+}
+
+async function fetchSitemapReleaseEntriesUncached(
+  repo: string,
+  limit: number
+): Promise<SitemapReleaseEntry[]> {
+  const { data: rawList } = await fetchGitHubJson<unknown>(
+    `https://api.github.com/repos/${repo}/releases?per_page=${limit}&page=1`,
+    repo,
+    "The release repository could not be found."
+  );
+
+  if (!Array.isArray(rawList)) {
+    return [];
+  }
+
+  const entries: SitemapReleaseEntry[] = [];
+  for (const item of rawList as GitHubReleaseRaw[]) {
+    const summary = normalizeGitHubReleaseSummary(item);
+    if (summary) {
+      entries.push({
+        tagName: summary.tagName,
+        publishedAt: summary.publishedAt,
+      });
+    }
+  }
+  return entries.sort((a, b) => compareSemverDesc(a.tagName, b.tagName));
+}
+
+const getCachedSitemapEntries = createCachedLoader(
+  fetchSitemapReleaseEntriesUncached,
+  ["laterbox-sitemap-releases-v1"],
+  3600,
+  ["laterbox-releases"]
+);
+
+export async function fetchSitemapReleaseEntries(
+  limit = 50
+): Promise<SitemapReleaseEntry[]> {
+  const repo = getDistributionRepo();
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit) || 50));
+
+  try {
+    return await getCachedSitemapEntries(repo, safeLimit);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -534,4 +894,3 @@ export function canDownloadReleaseApks(
   if (!releaseTag || !latestTag) return false;
   return releaseTag.trim().toLowerCase() === latestTag.trim().toLowerCase();
 }
-

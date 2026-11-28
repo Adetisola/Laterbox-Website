@@ -1,25 +1,27 @@
-import Image from "next/image";
 import Link from "next/link";
+import { CopyHashButton } from "@/components/CopyHashButton";
 import { DownloadSelector } from "@/components/DownloadSelector";
 import { FaqSection } from "@/components/FaqAccordion";
-import { ScreenshotGallery } from "@/components/ScreenshotGallery";
+import { HeroSanctuaryStage } from "@/components/HeroSanctuaryStage";
+import { HeroShowcase } from "@/components/HeroShowcase";
+import { InstallGuideRail, type InstallStep } from "@/components/InstallGuideRail";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import {
   ANDROID_MIN_VERSION_LABEL,
-  fetchStableReleases,
+  fetchLatestRelease,
   getPublicDistributionRepoUrl,
   SIGNING_CERT_SHA256,
 } from "@/lib/releases";
 
 export const revalidate = 300;
 
-const INSTALL_STEPS = [
+const INSTALL_STEPS: InstallStep[] = [
   {
     step: "01",
     title: "Download the APK",
     description:
-      "Tap Download Universal APK above (recommended for all devices) or pick ARM64 / ARM32 from the architecture menu.",
+      "Download the Universal APK below (recommended for all Android phones), or pick ARM64 / ARM32 from the selector at the top.",
   },
   {
     step: "02",
@@ -37,7 +39,7 @@ const INSTALL_STEPS = [
     step: "04",
     title: "Complete installation",
     description:
-      "Confirm the Android package installer prompt. Updating over an older Laterbox install preserves all of your saved links and collections.",
+      "Confirm the Android package installer prompt. Updating over an older Laterbox install preserves all of your saved inbox items, watchlists, and downloads.",
   },
   {
     step: "05",
@@ -49,178 +51,129 @@ const INSTALL_STEPS = [
 
 const PRODUCT_PILLARS = [
   {
-    title: "Local-First & Ad-Free",
+    title: "Movies & TV Streaming",
     description:
-      "Saved links, notes, full-text search, and collections live on your device in a local SQLite database—with no user accounts, no advertising SDKs, and no third-party trackers.",
+      "Discover and stream a massive catalog of movies, TV series, and anime. Save titles to your watchlist and download them in high quality for offline viewing.",
   },
   {
-    title: "Distraction-Free Reader",
+    title: "Your Personal Inbox",
     description:
-      "Open articles in a clean local reader with reading-time estimates and a 7-day offline reader cache, or launch in Custom Tabs anytime.",
+      "Save links, articles, and videos from anywhere. Your reading queue and collections stay entirely on your device, keeping your data private and available offline.",
   },
   {
-    title: "On-Device Media & Transcripts",
+    title: "Offline Downloads & Transcripts",
     description:
-      "Download videos, audio, subtitles, and YouTube captions (Markdown, TXT, or PDF) directly on-device into your organized Downloads Library.",
+      "Keep your favorite media on your device. Download videos, audio, and even extract YouTube captions (Markdown, TXT, or PDF) directly to your local library.",
   },
   {
-    title: "Share From Anywhere",
+    title: "Capture From Anywhere",
     description:
-      "Capture links instantly from Android's Share sheet, text-selection \"Save to Laterbox\" action, clipboard detection, or the Quick Settings tile.",
+      "Use the Android Share sheet, text-selection 'Save to Laterbox', clipboard detection, or the Quick Settings tile to instantly save links on the fly.",
   },
 ];
 
 export default async function HomePage() {
-  const result = await fetchStableReleases();
+  const result = await fetchLatestRelease();
   const latest = result.ok ? result.latest : null;
   const primaryApk = latest?.primaryApk ?? null;
   const publicRepoUrl = getPublicDistributionRepoUrl();
+
+  const downloadArea = (
+    <div className="mt-8 flex w-full flex-col items-center lg:items-start">
+      <DownloadSelector
+        apks={latest?.apks ?? []}
+        primaryApk={primaryApk}
+        version={latest?.version ?? null}
+        errorMessage={
+          !result.ok
+            ? result.message
+            : latest === null
+              ? "No published stable release was found."
+              : null
+        }
+        fallbackReleasesUrl={`${publicRepoUrl}/releases`}
+      />
+
+      {latest && primaryApk && (
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-[var(--text-secondary)] lg:justify-start">
+          <span className="font-mono-meta">
+            {primaryApk.sizeFormatted} · {primaryApk.shortLabel}
+          </span>
+          <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
+          <Link
+            href={`/releases/${latest.tagName}`}
+            className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-primary)]"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)]" aria-hidden="true" />
+            <span>SHA-256 Verified</span>
+          </Link>
+          <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
+          <a
+            href="#install"
+            className="btn-paper-quiet btn-paper-quiet-compact inline-flex items-center font-medium text-[var(--accent-primary)]"
+          >
+            How to install
+          </a>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="flex min-h-screen flex-col">
       <SiteHeader primaryDownloadUrl={primaryApk?.downloadUrl} />
 
       <main className="flex-1">
-        {/* SECTION 1 — HERO */}
-        <section id="download" className="border-b border-[var(--border-subtle)] py-14 sm:py-20">
-          <div className="mx-auto max-w-5xl px-4 sm:px-6">
-            <div className="max-w-3xl">
-              <div className="flex items-center gap-3.5">
-                <Image
-                  src="/laterbox-icon.svg"
-                  alt="Laterbox app icon"
-                  width={56}
-                  height={56}
-                  className="h-14 w-14 rounded-2xl border border-[var(--border-subtle)]"
-                  priority
-                />
-                <div>
-                  <p className="font-mono-meta text-xs uppercase tracking-wider text-[var(--accent-primary)]">
-                    Official Android Release
-                  </p>
-                  <p className="text-sm text-[var(--text-secondary)]">
-                    {ANDROID_MIN_VERSION_LABEL} · Signed APK
-                  </p>
-                </div>
-              </div>
-
-              <h1 className="font-editorial mt-7 text-4xl font-medium tracking-tight text-[var(--text-primary)] sm:text-5xl sm:leading-[1.12]">
-                Save what matters. Revisit it in a calmer space.
-              </h1>
-
-              <p className="mt-5 max-w-2xl text-base leading-relaxed text-[var(--text-secondary)] sm:text-lg">
-                Laterbox is a local-first Android library for saving links, reading articles
-                without clutter, organizing collections, and keeping downloaded media offline—with
-                no user accounts, no ads, and lightweight pseudonymous reliability analytics only.
-              </p>
-
-              <div className="mt-8">
-                <DownloadSelector
-                  apks={latest?.apks ?? []}
-                  primaryApk={primaryApk}
-                  version={latest?.version ?? null}
-                  errorMessage={
-                    !result.ok
-                      ? result.message
-                      : latest === null
-                        ? "No published stable release was found."
-                        : null
-                  }
-                  fallbackReleasesUrl={`${publicRepoUrl}/releases`}
-                />
-              </div>
-
-              {latest && primaryApk && (
-                <dl className="mt-6 grid grid-cols-2 gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 sm:inline-grid sm:grid-cols-4 sm:gap-8">
-                  <div>
-                    <dt className="font-mono-meta text-[11px] uppercase tracking-wider text-[var(--text-tertiary)]">
-                      Latest Version
-                    </dt>
-                    <dd className="font-mono-meta mt-1 text-sm font-medium text-[var(--text-primary)]">
-                      v{latest.version}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="font-mono-meta text-[11px] uppercase tracking-wider text-[var(--text-tertiary)]">
-                      Universal Size
-                    </dt>
-                    <dd className="font-mono-meta mt-1 text-sm font-medium text-[var(--text-primary)]">
-                      {primaryApk.sizeFormatted}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="font-mono-meta text-[11px] uppercase tracking-wider text-[var(--text-tertiary)]">
-                      Compatibility
-                    </dt>
-                    <dd className="mt-1 text-sm font-medium text-[var(--text-primary)]">
-                      {ANDROID_MIN_VERSION_LABEL}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="font-mono-meta text-[11px] uppercase tracking-wider text-[var(--text-tertiary)]">
-                      Verification
-                    </dt>
-                    <dd className="mt-1 text-sm font-medium">
-                      <Link
-                        href={`/releases/${latest.tagName}`}
-                        className="text-[var(--accent-primary)] hover:underline"
-                      >
-                        SHA-256 &amp; Hashes →
-                      </Link>
-                    </dd>
-                  </div>
-                </dl>
-              )}
-            </div>
+        {/* SECTION 1 — SANCTUARY PHOTO HERO & PRODUCT STAGE */}
+        <HeroSanctuaryStage className="border-b border-[var(--border-subtle)] pb-16 pt-24 sm:pb-20 sm:pt-28 lg:pb-24 lg:pt-32">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+            <HeroShowcase downloadArea={downloadArea} />
           </div>
-        </section>
+        </HeroSanctuaryStage>
 
-        {/* SECTION 2 — PRODUCT INTRODUCTION */}
-        <section id="overview" aria-labelledby="overview-heading" className="border-b border-[var(--border-subtle)] py-16 sm:py-20">
+        {/* SECTION 2 — PRODUCT OVERVIEW */}
+        <section id="overview" aria-labelledby="overview-heading" className="border-b border-[var(--border-subtle)] py-16 sm:py-24">
           <div className="mx-auto max-w-5xl px-4 sm:px-6">
             <div className="max-w-2xl">
-              <p className="font-mono-meta text-xs uppercase tracking-wider text-[var(--accent-primary)]">
+              <p className="text-sm font-medium text-[var(--accent-primary)]">
                 Inside Laterbox
               </p>
               <h2
                 id="overview-heading"
                 className="font-editorial mt-2 text-3xl font-medium tracking-tight text-[var(--text-primary)] sm:text-4xl"
               >
-                A personal library, not another noisy feed
+                Everything you want to watch, read, and keep.
               </h2>
               <p className="mt-3 text-base leading-relaxed text-[var(--text-secondary)]">
-                Instead of keeping dozens of browser tabs open or scattering links across chat apps,
-                Laterbox keeps your reading queue, collections, and downloaded media in one focused
-                Android workspace.
+                Laterbox combines a powerful media downloader, a distraction-free inbox, and offline
+                playback into one seamless experience.
               </p>
             </div>
 
-            <div className="mt-10 grid gap-4 sm:grid-cols-2">
+            <div className="mt-10 grid gap-5 sm:grid-cols-2">
               {PRODUCT_PILLARS.map((item) => (
                 <div
                   key={item.title}
-                  className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-5"
+                  className="surface-folio surface-folio-interactive rounded-[24px] p-6 sm:p-7"
                 >
-                  <h3 className="text-base font-medium text-[var(--text-primary)]">{item.title}</h3>
-                  <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+                  <h3 className="font-editorial text-xl font-medium tracking-tight text-[var(--text-primary)]">
+                    {item.title}
+                  </h3>
+                  <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
                     {item.description}
                   </p>
                 </div>
               ))}
             </div>
-
-            <div className="mt-12">
-              <ScreenshotGallery />
-            </div>
           </div>
         </section>
 
-        {/* SECTION 3 — HOW TO INSTALL */}
-        <section id="install" aria-labelledby="install-heading" className="border-b border-[var(--border-subtle)] py-16 sm:py-20">
+        {/* SECTION 3 — GUIDED INSTALLATION & AUTHENTICITY */}
+        <section id="install" aria-labelledby="install-heading" className="border-b border-[var(--border-subtle)] py-16 sm:py-24">
           <div className="mx-auto max-w-5xl px-4 sm:px-6">
             <div className="max-w-2xl">
-              <p className="font-mono-meta text-xs uppercase tracking-wider text-[var(--accent-primary)]">
-                Installation Guide
+              <p className="text-sm font-medium text-[var(--accent-primary)]">
+                Guided installation
               </p>
               <h2
                 id="install-heading"
@@ -234,51 +187,52 @@ export default async function HomePage() {
               </p>
             </div>
 
-            <ol className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-              {INSTALL_STEPS.map((item) => (
-                <li
-                  key={item.step}
-                  className="flex flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-5"
-                >
-                  <span className="font-mono-meta text-xs font-medium text-[var(--accent-primary)]">
-                    STEP {item.step}
-                  </span>
-                  <h3 className="mt-2 text-base font-medium text-[var(--text-primary)]">
-                    {item.title}
-                  </h3>
-                  <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
-                    {item.description}
-                  </p>
-                </li>
-              ))}
-            </ol>
+            <InstallGuideRail
+              steps={INSTALL_STEPS}
+              primaryDownloadUrl={primaryApk?.downloadUrl}
+              primaryDownloadLabel={primaryApk?.label}
+              primaryDownloadSize={primaryApk?.sizeFormatted}
+            />
 
-            <div className="mt-6 flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-4 py-3 text-sm text-[var(--text-secondary)] sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <strong className="font-medium text-[var(--text-primary)]">Authenticity check:</strong>{" "}
-                Every official APK is signed with the same certificate fingerprint{" "}
+            {/* Tier 0 Recessed Authenticity & Signing Certificate Plate */}
+            <div className="surface-recessed mt-6 rounded-[22px] p-5 sm:p-6">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">
+                    Authenticity &amp; Signing Certificate Fingerprint
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    Signed APK for {ANDROID_MIN_VERSION_LABEL}. Every official Laterbox build from
+                    v1.0.0 onward is signed with this exact release key.{" "}
+                    <Link
+                      href="/installing"
+                      className="font-medium text-[var(--accent-primary)] hover:underline"
+                    >
+                      Play Protect &amp; install help →
+                    </Link>
+                  </p>
+                </div>
+                <CopyHashButton
+                  value={SIGNING_CERT_SHA256}
+                  label="Copy signing certificate fingerprint"
+                />
+              </div>
+              <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] px-4 py-3">
                 <code className="font-mono-meta break-all text-xs text-[var(--text-primary)]">
                   {SIGNING_CERT_SHA256}
                 </code>
-                .
               </div>
-              <Link
-                href="/installing"
-                className="shrink-0 font-medium text-[var(--accent-primary)] hover:underline"
-              >
-                Play Protect &amp; install help →
-              </Link>
             </div>
           </div>
         </section>
 
         {/* SECTION 4 — WHAT'S NEW */}
-        <section id="whats-new" aria-labelledby="whats-new-heading" className="border-b border-[var(--border-subtle)] py-16 sm:py-20">
+        <section id="whats-new" aria-labelledby="whats-new-heading" className="border-b border-[var(--border-subtle)] py-16 sm:py-24">
           <div className="mx-auto max-w-5xl px-4 sm:px-6">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
               <div>
-                <p className="font-mono-meta text-xs uppercase tracking-wider text-[var(--accent-primary)]">
-                  Release Updates
+                <p className="text-sm font-medium text-[var(--accent-primary)]">
+                  Release updates
                 </p>
                 <h2
                   id="whats-new-heading"
@@ -289,18 +243,18 @@ export default async function HomePage() {
               </div>
               <Link
                 href="/changelog"
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--accent-primary)] hover:underline"
+                className="btn-paper-quiet inline-flex min-h-[40px] items-center gap-1.5 px-4 py-2 text-sm font-medium"
               >
-                View full changelog
-                <span aria-hidden="true">→</span>
+                <span>View full changelog</span>
+                <span className="arrow-nudge" aria-hidden="true">→</span>
               </Link>
             </div>
 
             {latest ? (
-              <div className="mt-8 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-6 sm:p-8">
+              <div className="surface-folio mt-8 rounded-[24px] p-6 sm:p-8">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
                   <div className="flex items-center gap-3">
-                    <span className="rounded-md bg-[var(--accent-container)] px-2.5 py-1 font-mono-meta text-xs font-medium text-[var(--accent-primary)]">
+                    <span className="rounded-full bg-[var(--accent-container)] px-3 py-1 font-mono-meta text-xs font-medium text-[var(--accent-primary)]">
                       Latest · v{latest.version}
                     </span>
                     <time
@@ -327,25 +281,25 @@ export default async function HomePage() {
                   </p>
                 )}
 
-                <div className="mt-6 flex flex-wrap items-center gap-4 pt-2">
+                <div className="mt-7 flex flex-wrap items-center gap-3 pt-1">
                   {latest.primaryApk && (
                     <a
                       href={latest.primaryApk.downloadUrl}
-                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-[var(--accent-on)] transition-colors hover:bg-[var(--accent-hover)]"
+                      className="btn-paper-primary inline-flex min-h-[44px] items-center gap-2 px-5 py-2.5 text-sm font-medium"
                     >
                       Download v{latest.version} ({latest.primaryApk.sizeFormatted})
                     </a>
                   )}
                   <Link
                     href={`/releases/${latest.tagName}`}
-                    className="inline-flex h-10 items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-4 text-sm font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                    className="btn-paper-secondary inline-flex min-h-[44px] items-center px-5 py-2.5 text-sm font-medium"
                   >
                     Read release notes &amp; hashes
                   </Link>
                 </div>
               </div>
             ) : (
-              <div className="mt-8 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-6 text-sm text-[var(--text-secondary)]">
+              <div className="surface-folio mt-8 rounded-[24px] p-6 text-sm text-[var(--text-secondary)]">
                 {result.ok
                   ? "No stable releases are available right now."
                   : result.message}

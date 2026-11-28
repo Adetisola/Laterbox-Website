@@ -11,10 +11,10 @@ export function SiteFooter({ primaryDownloadUrl }: SiteFooterProps) {
 
   return (
     <footer className="border-t border-[var(--border-subtle)] bg-[var(--surface-primary)]">
-      <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6">
-        <div className="flex flex-col justify-between gap-8 sm:flex-row sm:items-start">
+      <div className="mx-auto max-w-5xl px-4 py-14 sm:px-6">
+        <div className="flex flex-col justify-between gap-10 sm:flex-row sm:items-start">
           <div className="max-w-sm">
-            <Link href="/" className="inline-flex items-center gap-2.5">
+            <Link href="/" className="inline-flex items-center gap-2.5 rounded-full py-1 pr-2">
               <Image
                 src="/laterbox-icon.svg"
                 alt="Laterbox icon"
@@ -27,50 +27,50 @@ export function SiteFooter({ primaryDownloadUrl }: SiteFooterProps) {
               </span>
             </Link>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-              A calm, local-first Android app for saving links, reading distraction-free, and
-              keeping media offline.
+              Your calm, local-first Android library for streaming movies &amp; TV, saving links to
+              a quiet inbox, and keeping media offline.
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-8 text-sm">
+          <div className="flex flex-wrap gap-10 text-sm">
             <div>
-              <p className="font-mono-meta text-xs uppercase tracking-wider text-[var(--text-tertiary)]">
+              <p className="text-xs font-semibold text-[var(--text-primary)]">
                 Navigation
               </p>
               <ul className="mt-3 space-y-2 text-[var(--text-secondary)]">
                 <li>
                   {primaryDownloadUrl ? (
-                    <a href={primaryDownloadUrl} className="hover:text-[var(--text-primary)]">
+                    <a href={primaryDownloadUrl} className="transition-colors hover:text-[var(--text-primary)]">
                       Download APK
                     </a>
                   ) : (
-                    <Link href="/#download" className="hover:text-[var(--text-primary)]">
+                    <Link href="/#download" className="transition-colors hover:text-[var(--text-primary)]">
                       Download APK
                     </Link>
                   )}
                 </li>
                 <li>
-                  <Link href="/installing" className="hover:text-[var(--text-primary)]">
+                  <Link href="/installing" className="transition-colors hover:text-[var(--text-primary)]">
                     Installing Laterbox
                   </Link>
                 </li>
                 <li>
-                  <Link href="/changelog" className="hover:text-[var(--text-primary)]">
+                  <Link href="/changelog" className="transition-colors hover:text-[var(--text-primary)]">
                     Changelog
                   </Link>
                 </li>
                 <li>
-                  <Link href="/#faq" className="hover:text-[var(--text-primary)]">
+                  <Link href="/#faq" className="transition-colors hover:text-[var(--text-primary)]">
                     FAQ
                   </Link>
                 </li>
                 <li>
-                  <Link href="/privacy" className="hover:text-[var(--text-primary)]">
+                  <Link href="/privacy" className="transition-colors hover:text-[var(--text-primary)]">
                     Privacy Policy
                   </Link>
                 </li>
                 <li>
-                  <Link href="/terms" className="hover:text-[var(--text-primary)]">
+                  <Link href="/terms" className="transition-colors hover:text-[var(--text-primary)]">
                     Terms &amp; Conditions
                   </Link>
                 </li>
@@ -78,16 +78,20 @@ export function SiteFooter({ primaryDownloadUrl }: SiteFooterProps) {
             </div>
 
             <div>
-              <p className="font-mono-meta text-xs uppercase tracking-wider text-[var(--text-tertiary)]">
-                Support &amp; Releases
+              <p className="text-xs font-semibold text-[var(--text-primary)]">
+                Support &amp; releases
               </p>
-              <ul className="mt-3 space-y-2 text-[var(--text-secondary)]">
+              <ul className="mt-3 space-y-2.5 text-[var(--text-secondary)]">
                 <li>
                   <a
                     href={`mailto:${SUPPORT_EMAIL}`}
-                    className="hover:text-[var(--text-primary)]"
+                    className="btn-paper-secondary inline-flex min-h-[34px] items-center gap-1.5 px-3 py-1 text-xs font-medium"
                   >
-                    {SUPPORT_EMAIL}
+                    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                      <rect width="20" height="16" x="2" y="4" rx="2" />
+                      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    <span>Contact Support</span>
                   </a>
                 </li>
                 <li>
@@ -96,7 +100,7 @@ export function SiteFooter({ primaryDownloadUrl }: SiteFooterProps) {
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label="Laterbox public release repository on GitHub"
-                    className="inline-flex items-center gap-2 hover:text-[var(--text-primary)]"
+                    className="inline-flex items-center gap-2 transition-colors hover:text-[var(--text-primary)]"
                   >
                     <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden="true">
                       <path
