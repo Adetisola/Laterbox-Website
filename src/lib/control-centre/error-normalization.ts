@@ -3,6 +3,7 @@ import type { ValidationErrorItem } from "@/lib/control-centre/types";
 export type AdminSectionId =
   | "overview"
   | "analytics"
+  | "intelligence"
   | "application"
   | "features"
   | "maintenance"
@@ -271,6 +272,32 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
       fieldLabel: sub === "pausedReason" ? "Pause Reason" : "Global Collection Status",
       message: msg,
       fixHint: "Keep any pause reason under 240 characters with plain text only.",
+    };
+  }
+
+  if (field.startsWith("intelligence")) {
+    const sub = field.replace(/^intelligence\.?/, "");
+    const labelMap: Record<string, string> = {
+      globalPaused: "Gateway Kill Switch",
+      pausedReason: "Gateway Pause Reason",
+      disabledModels: "Disabled Models",
+      dailyTokenBudget: "Daily Token Budget",
+      monthlyCostBudgetUsd: "Monthly Cost Budget (USD)",
+      maxRetriesPerModel: "Max Retries Per Model",
+      circuitFailureThreshold: "Circuit Breaker Threshold",
+      circuitCooldownSec: "Circuit Breaker Cooldown (s)",
+      projectQuotaCooldownSec: "Quota Cooldown (s)",
+      decision1FitConfidenceMin: "Decision 1 Fit Confidence Min",
+      decision1ClassificationConfidenceMin: "Decision 1 Classification Confidence Min",
+    };
+    const fieldLabel = labelMap[sub] || (sub.startsWith("taskRoutes") ? "Task Model Routing" : "EI & Model Gateway");
+    return {
+      field,
+      section: "intelligence",
+      sectionLabel: "EI & Model Gateway",
+      fieldLabel,
+      message: msg,
+      fixHint: "Verify model names, numeric budgets, confidence thresholds (0.0–0.99), and plain-text pause reason.",
     };
   }
 

@@ -9,7 +9,15 @@ import type {
 } from "./types.ts";
 
 export interface FriendlyChangeItem {
-  category: "Features" | "Maintenance" | "Announcements" | "Home Layout" | "App Version" | "Analytics" | "Settings";
+  category:
+    | "Features"
+    | "Maintenance"
+    | "Announcements"
+    | "Home Layout"
+    | "App Version"
+    | "Analytics"
+    | "Intelligence"
+    | "Settings";
   title: string;
   effect: string;
   tone: "success" | "warning" | "danger" | "neutral";
@@ -237,6 +245,32 @@ export function summarizePendingConfigChanges(
         : `Pauses analytics ingestion on the backend${nextAnalytics.pausedReason ? ` (${nextAnalytics.pausedReason})` : ""} while keeping all app features running normally.`,
       tone: nextAnalytics.collectionEnabled ? "success" : "warning",
     });
+  }
+
+  // 6b. Experience Intelligence & Model Gateway settings
+  if (JSON.stringify(published.intelligence ?? null) !== JSON.stringify(draft.intelligence ?? null)) {
+    const prevIntel = published.intelligence;
+    const nextIntel = draft.intelligence;
+    if (Boolean(prevIntel?.globalPaused) !== Boolean(nextIntel?.globalPaused)) {
+      items.push({
+        category: "Intelligence",
+        title: nextIntel?.globalPaused
+          ? "Pausing Experience Intelligence & Model Gateway"
+          : "Resuming Experience Intelligence & Model Gateway",
+        effect: nextIntel?.globalPaused
+          ? `Server-side AI & cloud EI model calls will pause immediately${nextIntel.pausedReason ? ` (${nextIntel.pausedReason})` : ""}; Laterbox falls back to deterministic local intelligence.`
+          : "Server-side Model Gateway resumes cloud Assistant, recommendations, and media understanding.",
+        tone: nextIntel?.globalPaused ? "danger" : "success",
+      });
+    } else if (nextIntel) {
+      const disabledCount = nextIntel.disabledModels?.length ?? 0;
+      items.push({
+        category: "Intelligence",
+        title: "EI & Model Gateway policy updated",
+        effect: `Daily budget ${nextIntel.dailyTokenBudget.toLocaleString("en-US")} tokens · Monthly cap $${nextIntel.monthlyCostBudgetUsd.toFixed(2)} · Disabled models: ${disabledCount}.`,
+        tone: "neutral",
+      });
+    }
   }
 
   // 7. General / Timing settings

@@ -13,6 +13,7 @@ import {
 
 test("resolveAllowedAdminProxyPath allows valid admin paths and blocks traversal/unknown routes", () => {
   assert.equal(resolveAllowedAdminProxyPath(["overview"]), "overview");
+  assert.equal(resolveAllowedAdminProxyPath(["ei", "overview"]), "ei/overview");
   assert.equal(resolveAllowedAdminProxyPath(["releases"]), "releases");
   assert.equal(resolveAllowedAdminProxyPath(["draft", "validate"]), "draft/validate");
   assert.equal(resolveAllowedAdminProxyPath(["revisions", "42"]), "revisions/42");

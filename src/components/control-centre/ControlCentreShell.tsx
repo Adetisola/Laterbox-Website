@@ -29,6 +29,7 @@ import {
 } from "@/components/control-centre/ui/AdminPrimitives";
 import { OverviewSection } from "@/components/control-centre/sections/OverviewSection";
 import { AnalyticsSection } from "@/components/control-centre/sections/AnalyticsSection";
+import { ExperienceIntelligenceSection } from "@/components/control-centre/sections/ExperienceIntelligenceSection";
 import { ApplicationConfigSection } from "@/components/control-centre/sections/ApplicationConfigSection";
 import { FeatureManagementSection } from "@/components/control-centre/sections/FeatureManagementSection";
 import { MaintenanceSection } from "@/components/control-centre/sections/MaintenanceSection";
@@ -62,6 +63,7 @@ import type {
   CapabilitiesCatalog,
   ConfigPayload,
   DraftValidationResult,
+  EiAdminOverview,
   PublishedConfigRecord,
   ReleaseCatalogueEntry,
   ReleaseCatalogueResponse,
@@ -104,6 +106,12 @@ const NAV_GROUPS: Array<{
         label: "Analytics & Data",
         description: "Built-in usage trends, reliability metrics, and collection controls.",
         icon: ChartBarLineIcon,
+      },
+      {
+        id: "intelligence",
+        label: "EI & Model Gateway",
+        description: "Monitor model budgets, circuit breakers, task routes, and global pause switch.",
+        icon: Activity01Icon,
       },
     ],
   },
@@ -258,6 +266,10 @@ export function ControlCentreShell({
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
 
+  const [eiData, setEiData] = useState<EiAdminOverview | null>(null);
+  const [eiLoading, setEiLoading] = useState(false);
+  const [eiError, setEiError] = useState<string | null>(null);
+
   const dirty = useMemo(
     () => Boolean(published && draftConfig && !areConfigsEqual(published.config, draftConfig)),
     [published, draftConfig]
@@ -282,6 +294,28 @@ export function ControlCentreShell({
         }
       } finally {
         if (!silent) setAnalyticsLoading(false);
+      }
+    },
+    [principal]
+  );
+
+  const loadEiOverview = useCallback(
+    async (silent = false) => {
+      if (!principal) return;
+      if (!silent) setEiLoading(true);
+      try {
+        const res = await adminFetch<EiAdminOverview>("ei/overview");
+        setEiData(res);
+        setEiError(null);
+      } catch (err) {
+        const normalized = normalizeThrownError(err, "Failed loading EI & Model Gateway metrics.");
+        if (normalized.isAuthError) {
+          setPrincipal(null);
+        } else {
+          setEiError(normalized.message);
+        }
+      } finally {
+        if (!silent) setEiLoading(false);
       }
     },
     [principal]
@@ -375,6 +409,33 @@ export function ControlCentreShell({
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [principal, activeSection, analyticsRange, loadAnalytics]);
+
+  // Fetch & poll EI & Model Gateway telemetry every 45s when active
+  useEffect(() => {
+    if (!principal || activeSection !== "intelligence") return;
+    const initialTimer = window.setTimeout(() => {
+      void loadEiOverview(false);
+    }, 0);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadEiOverview(true);
+      }
+    }, 45_000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadEiOverview(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [principal, activeSection, loadEiOverview]);
 
   // Close mobile drawer on Escape and lock body scroll while open
   useEffect(() => {
@@ -609,6 +670,7 @@ export function ControlCentreShell({
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
         adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
         loadAnalytics(analyticsRange, true),
+        loadEiOverview(true),
       ]);
       if (ov) setOverview(ov);
       if (revRes) setRevisions(revRes.revisions || []);
@@ -631,6 +693,7 @@ export function ControlCentreShell({
           adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
           adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
           loadAnalytics(analyticsRange, true),
+          loadEiOverview(true),
         ]);
         if (latestPub) setPublished(latestPub);
         if (latestOv) setOverview(latestOv);
@@ -674,7 +737,7 @@ export function ControlCentreShell({
           summary: "Restored earlier published settings",
         }),
       });
-      await Promise.all([loadWorkspace(false), loadAnalytics(analyticsRange, true)]);
+      await Promise.all([loadWorkspace(false), loadAnalytics(analyticsRange, true), loadEiOverview(true)]);
       setBannerMessage({
         kind: "success",
         title: "Previous settings restored",
@@ -776,6 +839,7 @@ export function ControlCentreShell({
   const isConfigSection =
     activeSection === "application" ||
     activeSection === "analytics" ||
+    activeSection === "intelligence" ||
     activeSection === "features" ||
     activeSection === "maintenance" ||
     activeSection === "ui" ||
@@ -1030,6 +1094,19 @@ export function ControlCentreShell({
                   onRefresh={() => void loadAnalytics(analyticsRange, false)}
                   draftConfig={draftConfig}
                   publishedConfig={published?.config ?? null}
+                  onChange={updateDraft}
+                />
+              )}
+
+              {activeSection === "intelligence" && (
+                <ExperienceIntelligenceSection
+                  data={eiData}
+                  loading={eiLoading}
+                  error={eiError}
+                  onRefresh={() => void loadEiOverview(false)}
+                  draftConfig={draftConfig}
+                  publishedConfig={published?.config ?? null}
+                  fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
                 />
               )}

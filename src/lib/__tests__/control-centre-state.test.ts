@@ -793,5 +793,83 @@ test("getFeaturePresentation and assessFeatureCompatibility handle Experience In
   assert.equal(compat84.tier, "supported_installed");
 });
 
+test("describeValidationIssue and summarizePendingConfigChanges handle EI & Model Gateway policy changes", () => {
+  const issue = describeValidationIssue({
+    field: "intelligence.dailyTokenBudget",
+    message: "Daily token budget exceeds limit.",
+  });
+  assert.equal(issue.section, "intelligence");
+  assert.equal(issue.sectionLabel, "EI & Model Gateway");
+  assert.equal(issue.fieldLabel, "Daily Token Budget");
+
+  const baseIntel: import("../control-centre/types.ts").IntelligenceGatewayControlConfig = {
+    globalPaused: false,
+    pausedReason: "",
+    disabledModels: [],
+    dailyTokenBudget: 2_000_000,
+    monthlyCostBudgetUsd: 50,
+    maxRetriesPerModel: 1,
+    circuitFailureThreshold: 4,
+    circuitCooldownSec: 45,
+    projectQuotaCooldownSec: 20,
+    taskRoutes: {},
+    decision1FitConfidenceMin: 0.55,
+    decision1ClassificationConfidenceMin: 0.6,
+  };
+
+  const published: import("../control-centre/types.ts").ConfigPayload = {
+    schemaVersion: 1,
+    expiresAt: null,
+    general: { minRefreshIntervalSeconds: 900, staleCacheMaxAgeSeconds: 86400 },
+    versionPolicy: {
+      minimumSupportedVersionCode: 62,
+      recommendedVersionCode: 86,
+      enforcementEnabled: false,
+      recommendedTag: "v1.0.86",
+      updateMessage: "",
+    },
+    maintenance: {
+      enabled: false,
+      mode: "none",
+      title: "",
+      message: "",
+      allowLocalOfflineAccess: true,
+    },
+    announcements: [],
+    features: {},
+    ui: { components: [] },
+    intelligence: baseIntel,
+  };
+
+  const pausedDraft: import("../control-centre/types.ts").ConfigPayload = {
+    ...published,
+    intelligence: {
+      ...baseIntel,
+      globalPaused: true,
+      pausedReason: "Maintenance window",
+    },
+  };
+
+  const pauseDiff = summarizePendingConfigChanges(published, pausedDraft);
+  assert.equal(pauseDiff.length, 1);
+  assert.equal(pauseDiff[0].category, "Intelligence");
+  assert.equal(pauseDiff[0].tone, "danger");
+  assert.ok(pauseDiff[0].effect.includes("Maintenance window"));
+
+  const budgetDraft: import("../control-centre/types.ts").ConfigPayload = {
+    ...published,
+    intelligence: {
+      ...baseIntel,
+      dailyTokenBudget: 1_500_000,
+      disabledModels: ["gemini-3.5-pro"],
+    },
+  };
+  const budgetDiff = summarizePendingConfigChanges(published, budgetDraft);
+  assert.equal(budgetDiff.length, 1);
+  assert.equal(budgetDiff[0].category, "Intelligence");
+  assert.ok(budgetDiff[0].effect.includes("1,500,000"));
+  assert.ok(budgetDiff[0].effect.includes("Disabled models: 1"));
+});
+
 
 

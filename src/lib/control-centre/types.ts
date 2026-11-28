@@ -125,6 +125,7 @@ export interface ConfigPayload {
   features: Record<string, boolean>;
   ui: UiConfiguration;
   analytics?: AnalyticsControlConfig;
+  intelligence?: IntelligenceGatewayControlConfig;
 }
 
 export interface PublishedConfigRecord {
@@ -320,3 +321,86 @@ export interface AnalyticsOverview {
   performanceSummary?: AnalyticsPerformanceItem[];
   versionEnforcementSummary?: VersionEnforcementTelemetry;
 }
+
+export interface TaskRoutePolicyConfig {
+  primaryModel: string;
+  fallbackModels: string[];
+  timeoutSec: number;
+  maxConcurrency: number;
+  thinkingLevel?: string | null;
+}
+
+export interface IntelligenceGatewayControlConfig {
+  globalPaused: boolean;
+  pausedReason: string;
+  disabledModels: string[];
+  dailyTokenBudget: number;
+  monthlyCostBudgetUsd: number;
+  maxRetriesPerModel: number;
+  circuitFailureThreshold: number;
+  circuitCooldownSec: number;
+  projectQuotaCooldownSec: number;
+  taskRoutes: Record<string, TaskRoutePolicyConfig>;
+  decision1FitConfidenceMin: number;
+  decision1ClassificationConfidenceMin: number;
+}
+
+export interface EiGatewayModelStats {
+  requests: number;
+  errors: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  estimatedCostUsd: number;
+  totalLatencyMs: number;
+  avgLatencyMs: number;
+  circuitOpen: boolean;
+  circuitRetryAfterSec: number;
+  disabled: boolean;
+}
+
+export interface EiGatewayOverview {
+  providerConfigured: boolean;
+  globalPaused: boolean;
+  pausedReason: string;
+  disabledModels: string[];
+  projectQuotaCooldownSec: number;
+  dayKey: string;
+  monthKey: string;
+  dailyRequests: number;
+  dailyTokens: number;
+  dailyTokenBudget: number;
+  dailyBudgetUtilization: number;
+  dailyCostUsd: number;
+  monthlyTokens: number;
+  monthlyCostUsd: number;
+  monthlyCostBudgetUsd: number;
+  cacheHits: number;
+  cacheMisses: number;
+  cacheHitRate: number;
+  cacheEntries: number;
+  openCircuits: Record<string, number>;
+  errorCounts: Record<string, number>;
+  taskCounts: Record<string, number>;
+  models: Record<string, EiGatewayModelStats>;
+  taskRoutes: Record<string, TaskRoutePolicyConfig>;
+  decision1Thresholds: {
+    fitConfidenceMin: number;
+    classificationConfidenceMin: number;
+  };
+}
+
+export interface EiOperationalStats {
+  storageBackend: string;
+  profileCount: number;
+  mediaProfileCount: number;
+  cloudEnrichedMediaCount: number;
+  signalScopes: number;
+  syncScopes: number;
+}
+
+export interface EiAdminOverview {
+  gateway: EiGatewayOverview;
+  experienceIntelligence: EiOperationalStats;
+}
+
