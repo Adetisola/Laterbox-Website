@@ -7,7 +7,7 @@ import { SUPPORT_EMAIL } from "@/lib/releases";
 export const metadata: Metadata = {
   title: "Terms & Conditions",
   description:
-    "Terms of use for the Laterbox Android application, online API services, minimum supported version policies, and third-party media.",
+    "Terms of use, 18+ eligibility requirement, optional accounts and sync, AI gateway usage, minimum supported version policies, and third-party media terms for Laterbox.",
 };
 
 export default function TermsPage() {
@@ -25,74 +25,93 @@ export default function TermsPage() {
               Terms &amp; Conditions
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-              Last updated: November 22, 2026
+              Last updated: November 28, 2026
             </p>
             <p className="mt-4 text-base leading-relaxed text-[var(--text-secondary)]">
-              By downloading or using Laterbox (the Android application and its associated web and
-              API services), you agree to these terms. If you do not agree, do not use the online
-              services or application.
+              By downloading, accessing, or using Laterbox (the Android application, optional user
+              accounts, Experience Intelligence services, and associated web and API infrastructure),
+              you agree to these terms. If you do not agree or do not meet the eligibility
+              requirements below, do not use the application or its online services.
             </p>
           </header>
 
           <section className="space-y-3">
             <h2 className="font-editorial text-2xl font-medium text-[var(--text-primary)]">
-              1. Scope of Service &amp; Acceptable Use
+              1. Age Eligibility (18+ Only) &amp; Acceptable Use
             </h2>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-              Laterbox provides a local-first link library, article reader, local media organizer,
-              and optional online discovery and assistant tools. You are solely responsible for the
-              URLs you save, the content you download, and complying with copyright laws and
-              applicable third-party website terms in your jurisdiction.
+              <strong className="font-medium text-[var(--text-primary)]">
+                By using Laterbox, you represent and warrant that you are at least 18 years of age
+              </strong>{" "}
+              and legally capable of entering into these terms. Individuals under 18 are not
+              permitted to use Laterbox, create an account, or submit personal or behavioral data to
+              our services.
             </p>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-              You must not attempt to bypass Firebase App Check verification, abuse backend rate
-              limits, probe or disrupt Laterbox&apos;s APIs, or use automated tools to scrape
-              Laterbox infrastructure.
+              Laterbox provides a local-first link library, article reader, local media organizer,
+              optional cross-device account synchronization, hybrid discovery personalization, and AI
+              assistant tools. You are solely responsible for the URLs you save, the content you
+              download, and complying with copyright laws and applicable third-party website terms
+              in your jurisdiction.
+            </p>
+            <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
+              You must not attempt to bypass Firebase App Check or account authentication, share
+              automated scraping traffic, exceed rate limits, or probe, reverse-engineer, or disrupt
+              Laterbox&apos;s APIs and Model Gateway.
             </p>
           </section>
 
           <section className="space-y-3">
             <h2 className="font-editorial text-2xl font-medium text-[var(--text-primary)]">
-              2. Supported Versions &amp; Minimum Version Enforcement
+              2. Optional User Accounts, Cloud Sync &amp; Data Isolation
+            </h2>
+            <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
+              Core local features work without an account. If you choose to sign in with a Laterbox
+              Account, you are responsible for safeguarding your login credentials. Cross-device
+              synchronization mirrors your library records, watchlists, viewing progress, feedback,
+              and Experience Intelligence profile through our authenticated APIs. Signing out clears
+              account-scoped records from your device, and you can permanently delete synced cloud
+              intelligence and synchronization data from Settings.
+            </p>
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="font-editorial text-2xl font-medium text-[var(--text-primary)]">
+              3. Supported Versions, Analytics &amp; Service Availability
             </h2>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
               To maintain security, API compatibility, and reliable service behavior, Laterbox may
               enforce a minimum supported Android app version for backend APIs and online features.
               If your installed build is older than the active minimum supported version, online
-              requests may return an upgrade-required response and the application will prompt you
-              to update before continuing with online features. Your locally saved library remains
-              stored on your device.
+              requests may return an upgrade-required response while locally stored library data
+              remains accessible on-device.
             </p>
-          </section>
-
-          <section className="space-y-3">
-            <h2 className="font-editorial text-2xl font-medium text-[var(--text-primary)]">
-              3. Optional Analytics &amp; Service Availability
-            </h2>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-              Laterbox operates built-in, pseudonymous product and reliability analytics as
-              described in our{" "}
+              Laterbox operates built-in pseudonymous operational analytics and hybrid Experience
+              Intelligence as described in our{" "}
               <Link
                 href="/privacy"
                 className="text-[var(--accent-primary)] underline underline-offset-4"
               >
                 Privacy Policy
               </Link>
-              . Online services—including streaming catalogues, remote configuration, update checks,
-              and Laterbox Assistant—may occasionally be paused during scheduled maintenance or
-              modified without prior notice.
+              . Cloud AI services, streaming catalogues, synchronization, and remote configuration
+              may occasionally be rate-limited, paused during maintenance, or modified without prior
+              notice.
             </p>
           </section>
 
           <section className="space-y-3">
             <h2 className="font-editorial text-2xl font-medium text-[var(--text-primary)]">
-              4. Third-Party Content &amp; AI Output
+              4. Third-Party Content, Experience Intelligence &amp; AI Outputs
             </h2>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
               External websites, video providers, public archives, metadata sources, and Google
-              Gemini AI outputs are outside Laterbox&apos;s direct control. AI-generated responses
-              may contain inaccuracies and should be independently verified. Laterbox does not
-              endorse and is not responsible for third-party content or availability.
+              Gemini / Decision model outputs routed through Laterbox&apos;s Model Gateway are
+              inherently probabilistic or controlled by third parties. Recommendations, automated
+              summaries, voice transcripts, and AI-generated replies may contain inaccuracies and
+              should be independently verified. Laterbox does not endorse and is not responsible for
+              third-party content or availability.
             </p>
           </section>
 
