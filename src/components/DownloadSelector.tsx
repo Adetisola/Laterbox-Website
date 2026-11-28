@@ -96,7 +96,7 @@ export function DownloadSelector({
             <span>Download {primaryApk.label}</span>
           </span>
           {version && (
-            <span className="font-mono-meta text-[11px] leading-tight text-white/80 sm:rounded-[4px] sm:bg-black/20 sm:px-2 sm:py-0.5 sm:text-xs sm:text-[var(--accent-on)]">
+            <span className="font-mono-meta text-[11px] leading-tight text-white/80 sm:rounded-[6px] sm:bg-black/20 sm:px-2 sm:py-0.5 sm:text-xs sm:text-[var(--accent-on)]">
               v{version}
             </span>
           )}

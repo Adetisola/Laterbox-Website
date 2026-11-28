@@ -85,7 +85,7 @@ export function InstallGuideRail({
                 >
                   <span>Download {primaryDownloadLabel ?? "Universal APK"}</span>
                   {primaryDownloadSize && (
-                    <span className="font-mono-meta shrink-0 whitespace-nowrap rounded-[4px] bg-black/20 px-2.5 py-0.5 text-[11px] sm:text-xs">
+                    <span className="font-mono-meta shrink-0 whitespace-nowrap rounded-[6px] bg-black/20 px-2.5 py-0.5 text-[11px] sm:text-xs">
                       {primaryDownloadSize}
                     </span>
                   )}

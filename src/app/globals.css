@@ -324,11 +324,11 @@ body {
       0 22px 50px -16px rgba(var(--ink-rgb), 0.14);
   }
 
-  /* Square-Cube Tactile Buttons (Planted Rim + Spring Rebound) */
+  /* Squircle Tactile Buttons (Planted Rim + Spring Rebound) */
   .btn-paper-primary {
     position: relative;
     isolation: isolate;
-    border-radius: 4px;
+    border-radius: 12px;
     background: linear-gradient(
       180deg,
       color-mix(in srgb, var(--accent-primary) 92%, #ffffff 8%) 0%,
@@ -368,15 +368,15 @@ body {
   }
 
   .btn-split-left {
-    border-top-left-radius: 4px;
-    border-bottom-left-radius: 4px;
+    border-top-left-radius: 12px;
+    border-bottom-left-radius: 12px;
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
   }
 
   .btn-split-right {
-    border-top-right-radius: 4px;
-    border-bottom-right-radius: 4px;
+    border-top-right-radius: 12px;
+    border-bottom-right-radius: 12px;
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
     border-left: 1px solid rgba(255, 255, 255, 0.22);
@@ -385,7 +385,7 @@ body {
   .btn-paper-secondary {
     position: relative;
     isolation: isolate;
-    border-radius: 4px;
+    border-radius: 12px;
     background: linear-gradient(180deg, var(--surface-elevated) 0%, var(--surface-primary) 100%);
     color: var(--text-primary);
     border: 1px solid var(--border-subtle);
@@ -413,7 +413,7 @@ body {
   /* Quiet Text Links (Underline Draw + Arrow Glide) */
   .btn-paper-quiet {
     position: relative;
-    border-radius: 4px;
+    border-radius: 8px;
     color: var(--text-secondary);
     transition:
       color calc(160ms * var(--motion-scale)) ease,
@@ -455,7 +455,7 @@ body {
 
   /* Copy Confirmation Button (4px Blur Crossfade) */
   .btn-copy-pill {
-    border-radius: 4px;
+    border-radius: 12px;
     transition:
       transform calc(340ms * var(--motion-scale)) var(--ease-rebound),
       background-color calc(180ms * var(--motion-scale)) var(--ease-out),
