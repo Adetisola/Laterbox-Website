@@ -2,7 +2,7 @@ import { cache } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { SharedTitleFallbackView } from "@/components/SharedTitleFallbackView";
-import { fetchStableReleases, getSiteBaseUrl } from "@/lib/releases";
+import { fetchLatestRelease, getSiteBaseUrl } from "@/lib/releases";
 import {
   buildNotFoundTitleMetadata,
   buildSharedTitleNextMetadata,
@@ -67,7 +67,7 @@ export async function renderSharedTitlePage(
       validated.id,
       siteBaseUrl
     ),
-    fetchStableReleases(),
+    fetchLatestRelease(),
   ]);
   const latestRelease = releaseResult.ok ? releaseResult.latest : null;
 

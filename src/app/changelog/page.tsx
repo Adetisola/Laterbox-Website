@@ -3,8 +3,10 @@ import Link from "next/link";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import {
+  CHANGELOG_PAGE_SIZE,
   canDownloadReleaseApks,
-  fetchStableReleases,
+  fetchChangelogPage,
+  fetchLatestRelease,
   getPublicDistributionRepoUrl,
 } from "@/lib/releases";
 
@@ -16,8 +18,6 @@ export const metadata: Metadata = {
     "Full release history, user-facing release notes, and SHA-256 verification hashes for Laterbox, plus direct APK downloads for the latest stable release.",
 };
 
-const PAGE_SIZE = 15;
-
 export default async function ChangelogPage({
   searchParams,
 }: {
@@ -25,14 +25,12 @@ export default async function ChangelogPage({
 }) {
   const params = await searchParams;
   const requestedPage = Math.max(1, Number.parseInt(params.page || "1", 10) || 1);
-  const result = await fetchStableReleases();
-  const latest = result.ok ? result.latest : null;
-  const releases = result.ok ? result.releases : [];
-
-  const totalPages = Math.max(1, Math.ceil(releases.length / PAGE_SIZE));
-  const currentPage = Math.min(requestedPage, totalPages);
-  const startIndex = (currentPage - 1) * PAGE_SIZE;
-  const visibleReleases = releases.slice(startIndex, startIndex + PAGE_SIZE);
+  const [latestResult, pageResult] = await Promise.all([
+    fetchLatestRelease(),
+    fetchChangelogPage(requestedPage, CHANGELOG_PAGE_SIZE),
+  ]);
+  const latest = latestResult.ok ? latestResult.latest : null;
+  const releases = pageResult.ok ? pageResult.releases : [];
   const publicRepoUrl = getPublicDistributionRepoUrl();
 
   return (
@@ -58,12 +56,12 @@ export default async function ChangelogPage({
             </p>
           </div>
 
-          {!result.ok ? (
+          {!pageResult.ok ? (
             <div className="surface-folio mt-8 rounded-[24px] p-6 text-sm text-[var(--text-secondary)]">
               <p className="font-medium text-[var(--text-primary)]">
                 Could not retrieve release history
               </p>
-              <p className="mt-1">{result.message}</p>
+              <p className="mt-1">{pageResult.message}</p>
               <a
                 href={`${publicRepoUrl}/releases`}
                 target="_blank"
@@ -75,13 +73,26 @@ export default async function ChangelogPage({
             </div>
           ) : releases.length === 0 ? (
             <div className="surface-folio mt-8 rounded-[24px] p-6 text-sm text-[var(--text-secondary)]">
-              No published stable releases were found.
+              {pageResult.page > 1 ? (
+                <>
+                  <p>No releases were found on page {pageResult.page}.</p>
+                  <Link
+                    href="/changelog"
+                    className="mt-3 inline-flex items-center gap-1 font-medium text-[var(--accent-primary)] hover:underline"
+                  >
+                    ← Return to latest changelog page
+                  </Link>
+                </>
+              ) : (
+                "No published stable releases were found."
+              )}
             </div>
           ) : (
             <>
               <div className="mt-8 space-y-5">
-                {visibleReleases.map((release) => {
+                {releases.map((release) => {
                   const isLatest = canDownloadReleaseApks(release.tagName, latest?.tagName);
+                  const latestPrimaryApk = isLatest ? latest?.primaryApk : null;
                   return (
                     <article
                       key={release.tagName}
@@ -131,12 +142,12 @@ export default async function ChangelogPage({
                         >
                           Release details &amp; hashes
                         </Link>
-                        {isLatest && release.primaryApk ? (
+                        {isLatest && latestPrimaryApk ? (
                           <a
-                            href={release.primaryApk.downloadUrl}
+                            href={latestPrimaryApk.downloadUrl}
                             className="btn-paper-primary inline-flex min-h-[40px] items-center gap-1.5 px-4 py-2 text-sm font-medium"
                           >
-                            Download {release.primaryApk.shortLabel} ({release.primaryApk.sizeFormatted})
+                            Download {latestPrimaryApk.shortLabel} ({latestPrimaryApk.sizeFormatted})
                           </a>
                         ) : (
                           <span className="font-mono-meta text-xs text-[var(--text-tertiary)]">
@@ -149,15 +160,15 @@ export default async function ChangelogPage({
                 })}
               </div>
 
-              {totalPages > 1 && (
+              {(pageResult.hasPrevPage || pageResult.hasNextPage) && (
                 <nav
                   aria-label="Changelog pagination"
                   className="mt-10 flex items-center justify-between border-t border-[var(--border-subtle)] pt-6 text-sm"
                 >
                   <div>
-                    {currentPage > 1 ? (
+                    {pageResult.hasPrevPage ? (
                       <Link
-                        href={`/changelog?page=${currentPage - 1}`}
+                        href={pageResult.page === 2 ? "/changelog" : `/changelog?page=${pageResult.page - 1}`}
                         className="btn-paper-secondary inline-flex min-h-[40px] items-center px-4 py-2 font-medium"
                       >
                         ← Newer releases
@@ -168,13 +179,15 @@ export default async function ChangelogPage({
                   </div>
 
                   <span className="font-mono-meta text-xs text-[var(--text-secondary)]">
-                    Page {currentPage} of {totalPages}
+                    {pageResult.totalPages !== null
+                      ? `Page ${pageResult.page} of ${pageResult.totalPages}`
+                      : `Page ${pageResult.page}`}
                   </span>
 
                   <div>
-                    {currentPage < totalPages ? (
+                    {pageResult.hasNextPage ? (
                       <Link
-                        href={`/changelog?page=${currentPage + 1}`}
+                        href={`/changelog?page=${pageResult.page + 1}`}
                         className="btn-paper-secondary inline-flex min-h-[40px] items-center px-4 py-2 font-medium"
                       >
                         Older releases →

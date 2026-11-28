@@ -3,8 +3,13 @@ import test from "node:test";
 import {
   canDownloadReleaseApks,
   compareSemverDesc,
+  fetchChangelogPage,
+  fetchLatestRelease,
+  fetchReleaseByTag,
   formatBytes,
   normalizeGitHubRelease,
+  normalizeGitHubReleaseSummary,
+  parseGitHubPagination,
   sanitizeReleaseNotes,
 } from "../releases.ts";
 
@@ -95,4 +100,223 @@ test("canDownloadReleaseApks permits only latest stable release and blocks archi
   assert.equal(canDownloadReleaseApks("v1.0.64", "v1.0.65"), false);
   assert.equal(canDownloadReleaseApks("v1.0.0", "v1.0.65"), false);
   assert.equal(canDownloadReleaseApks("v1.0.65", null), false);
+});
+
+test("normalizeGitHubReleaseSummary returns slim bounded summary without notesMarkdown or apks", () => {
+  const longBullet = "- " + "x".repeat(320);
+  const summary = normalizeGitHubReleaseSummary({
+    tag_name: "v1.2.0",
+    name: "Laterbox v1.2.0",
+    published_at: "2026-11-21T10:00:00Z",
+    html_url: "https://github.com/Adetisola/Laterbox/releases/tag/v1.2.0",
+    body: `${longBullet}\n- Two\n- Three\n- Four\n- Five`,
+    assets: [
+      {
+        name: "Laterbox-Universal.apk",
+        size: 1234567,
+        digest: "sha256:" + "d".repeat(64),
+        browser_download_url: "https://github.com/Adetisola/Laterbox/releases/download/v1.2.0/Laterbox-Universal.apk",
+      },
+    ],
+  });
+
+  assert.ok(summary);
+  assert.equal(summary.tagName, "v1.2.0");
+  assert.equal(summary.summaryPoints.length, 4);
+  assert.ok(summary.summaryPoints[0].length <= 240);
+  assert.ok(!("notesMarkdown" in summary));
+  assert.ok(!("apks" in summary));
+
+  const patchOnly = normalizeGitHubReleaseSummary({
+    tag_name: "v1.2.1",
+    assets: [{ name: "Laterbox-1.2.0-to-1.2.1.patch", size: 1000, browser_download_url: "https://example.com/p.patch" }],
+  });
+  assert.equal(patchOnly, null);
+});
+
+test("sanitizeReleaseNotes bounds oversized release markdown to 64 KB", () => {
+  const hugeBody = "## Changes\n" + "- Release line item\n".repeat(5000);
+  const sanitized = sanitizeReleaseNotes(hugeBody, "1.3.0");
+  assert.ok(sanitized.length <= 65_536);
+  assert.ok(sanitized.endsWith("…"));
+});
+
+test("parseGitHubPagination parses next, last, and terminal pages accurately", () => {
+  const mid = parseGitHubPagination(
+    '<https://api.github.com/repos/a/b/releases?per_page=15&page=3>; rel="next", <https://api.github.com/repos/a/b/releases?per_page=15&page=6>; rel="last"',
+    2
+  );
+  assert.deepEqual(mid, { hasNextPage: true, totalPages: 6 });
+
+  const end = parseGitHubPagination(
+    '<https://api.github.com/repos/a/b/releases?per_page=15&page=5>; rel="prev", <https://api.github.com/repos/a/b/releases?per_page=15&page=1>; rel="first"',
+    6
+  );
+  assert.deepEqual(end, { hasNextPage: false, totalPages: 6 });
+
+  const single = parseGitHubPagination(null, 1);
+  assert.deepEqual(single, { hasNextPage: false, totalPages: 1 });
+});
+
+function makeMockRawRelease(tag: string, includeApk = true) {
+  return {
+    tag_name: tag,
+    name: `Laterbox ${tag}`,
+    published_at: "2026-11-22T12:00:00Z",
+    html_url: `https://github.com/Adetisola/Laterbox/releases/tag/${tag}`,
+    body: `## Highlights\n- Build ${tag} improvements.`,
+    assets: includeApk
+      ? [
+          {
+            name: "Laterbox-Universal.apk",
+            size: 100_000_000,
+            digest: "sha256:" + "e".repeat(64),
+            browser_download_url: `https://github.com/Adetisola/Laterbox/releases/download/${tag}/Laterbox-Universal.apk`,
+          },
+        ]
+      : [
+          {
+            name: "checksums.sha256",
+            size: 128,
+            browser_download_url: `https://github.com/Adetisola/Laterbox/releases/download/${tag}/checksums.sha256`,
+          },
+        ],
+  };
+}
+
+test("fetchLatestRelease uses /releases/latest and falls back when latest has no APK", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedUrls: string[] = [];
+
+  try {
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = typeof input === "string" ? input : input.toString();
+      requestedUrls.push(url);
+      if (url.endsWith("/releases/latest")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.4.2")), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const direct = await fetchLatestRelease();
+    assert.equal(direct.ok, true);
+    if (direct.ok) {
+      assert.equal(direct.latest?.tagName, "v1.4.2");
+    }
+    assert.equal(requestedUrls.length, 1);
+    assert.ok(requestedUrls[0].endsWith("/releases/latest"));
+
+    requestedUrls.length = 0;
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = typeof input === "string" ? input : input.toString();
+      requestedUrls.push(url);
+      if (url.endsWith("/releases/latest")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.4.3", false)), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/releases?per_page=10&page=1")) {
+        return new Response(
+          JSON.stringify([makeMockRawRelease("v1.4.3", false), makeMockRawRelease("v1.4.2", true)]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const fallback = await fetchLatestRelease();
+    assert.equal(fallback.ok, true);
+    if (fallback.ok) {
+      assert.equal(fallback.latest?.tagName, "v1.4.2");
+    }
+    assert.equal(requestedUrls.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("fetchReleaseByTag fetches single tag endpoint and rejects unsafe tags", async () => {
+  const originalFetch = globalThis.fetch;
+
+  try {
+    const invalid = await fetchReleaseByTag("../etc/passwd");
+    assert.equal(invalid.ok, false);
+    if (!invalid.ok) {
+      assert.equal(invalid.kind, "not_found");
+    }
+
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/releases/tags/v1.0.5")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.0.5")), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/releases/latest")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.4.2")), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const found = await fetchReleaseByTag("1.0.5");
+    assert.equal(found.ok, true);
+    if (found.ok) {
+      assert.equal(found.release.tagName, "v1.0.5");
+      assert.equal(found.latest?.tagName, "v1.4.2");
+    }
+
+    const missing = await fetchReleaseByTag("v9.9.9");
+    assert.equal(missing.ok, false);
+    if (!missing.ok) {
+      assert.equal(missing.kind, "not_found");
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("fetchChangelogPage requests bounded page and strips full notes and APKs", async () => {
+  const originalFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = typeof input === "string" ? input : input.toString();
+      assert.ok(url.includes("per_page=15&page=2"));
+      return new Response(
+        JSON.stringify([makeMockRawRelease("v1.1.0"), makeMockRawRelease("v1.2.0")]),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            Link: '<https://api.github.com/repos/Adetisola/Laterbox/releases?per_page=15&page=3>; rel="next", <https://api.github.com/repos/Adetisola/Laterbox/releases?per_page=15&page=4>; rel="last"',
+          },
+        }
+      );
+    }) as typeof fetch;
+
+    const pageRes = await fetchChangelogPage(2, 15);
+    assert.equal(pageRes.ok, true);
+    if (pageRes.ok) {
+      assert.equal(pageRes.page, 2);
+      assert.equal(pageRes.hasPrevPage, true);
+      assert.equal(pageRes.hasNextPage, true);
+      assert.equal(pageRes.totalPages, 4);
+      assert.deepEqual(
+        pageRes.releases.map((r) => r.tagName),
+        ["v1.2.0", "v1.1.0"]
+      );
+      assert.ok(!("notesMarkdown" in pageRes.releases[0]));
+      assert.ok(!("apks" in pageRes.releases[0]));
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

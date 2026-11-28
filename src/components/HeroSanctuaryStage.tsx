@@ -81,7 +81,7 @@ export function HeroSanctuaryStage({ className = "", children }: HeroSanctuarySt
       <div className="hero-sanctuary-backdrop" aria-hidden="true">
         <div className="hero-sanctuary-glow" />
         <div className="hero-sanctuary-photo-layer">
-          <div className="hero-sanctuary-layer-dark">
+          <div className="hero-sanctuary-layer-dark absolute inset-0">
             <Image
               src="/hero/sanctuary-dark.jpg"
               alt=""
@@ -92,7 +92,7 @@ export function HeroSanctuaryStage({ className = "", children }: HeroSanctuarySt
               className="hero-sanctuary-img"
             />
           </div>
-          <div className="hero-sanctuary-layer-light">
+          <div className="hero-sanctuary-layer-light absolute inset-0">
             <Image
               src="/hero/sanctuary-light.jpg"
               alt=""

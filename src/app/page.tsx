@@ -9,7 +9,7 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import {
   ANDROID_MIN_VERSION_LABEL,
-  fetchStableReleases,
+  fetchLatestRelease,
   getPublicDistributionRepoUrl,
   SIGNING_CERT_SHA256,
 } from "@/lib/releases";
@@ -73,7 +73,7 @@ const PRODUCT_PILLARS = [
 ];
 
 export default async function HomePage() {
-  const result = await fetchStableReleases();
+  const result = await fetchLatestRelease();
   const latest = result.ok ? result.latest : null;
   const primaryApk = latest?.primaryApk ?? null;
   const publicRepoUrl = getPublicDistributionRepoUrl();
@@ -84,9 +84,9 @@ export default async function HomePage() {
 
       <main className="flex-1">
         {/* SECTION 1 — SANCTUARY PHOTO HERO & PRODUCT STAGE */}
-        <HeroSanctuaryStage className="border-b border-[var(--border-subtle)] pb-16 pt-12 sm:pb-20 sm:pt-16 lg:py-20">
+        <HeroSanctuaryStage className="border-b border-[var(--border-subtle)] pb-16 pt-10 sm:pb-20 sm:pt-14 lg:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
-            <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-10 xl:gap-14">
+            <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-10 xl:gap-14">
               <div className="mx-auto flex max-w-2xl flex-col items-center text-center lg:mx-0 lg:max-w-xl lg:items-start lg:text-left">
                 <h1
                   className="font-editorial text-4xl font-medium text-[var(--text-primary)] sm:text-5xl xl:text-[3.5rem]"

@@ -182,8 +182,13 @@ body {
 
   .hero-sanctuary-photo-layer {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 610px;
     opacity: var(--sanctuary-photo-opacity);
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
+    mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
   }
 
   .hero-sanctuary-layer-dark {
@@ -208,24 +213,38 @@ body {
     will-change: transform;
   }
 
+  .hero-sanctuary-layer-dark .hero-sanctuary-img {
+    object-position: 24% 38%;
+  }
+
+  .hero-sanctuary-layer-light .hero-sanctuary-img {
+    object-position: 28% 36%;
+  }
+
   .hero-sanctuary-scrim {
     position: absolute;
     inset: 0;
-    background:
-      linear-gradient(
-        180deg,
-        rgba(var(--scrim-base), 0.72) 0%,
-        rgba(var(--scrim-base), 0.25) 45%,
-        rgba(var(--scrim-base), 0.96) 100%
-      ),
-      radial-gradient(
-        ellipse 68% 58% at 50% 32%,
-        rgba(var(--scrim-base), 0.49) 0%,
-        rgba(var(--scrim-base), 0.9) 86%
-      );
+    background: linear-gradient(
+      180deg,
+      rgba(var(--scrim-base), 0.62) 0px,
+      rgba(var(--scrim-base), 0.36) 230px,
+      rgba(var(--scrim-base), 0.98) 610px
+    );
   }
 
   @media (min-width: 1024px) {
+    .hero-sanctuary-photo-layer {
+      bottom: 0;
+      height: auto;
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+
+    .hero-sanctuary-layer-dark .hero-sanctuary-img,
+    .hero-sanctuary-layer-light .hero-sanctuary-img {
+      object-position: center;
+    }
+
     .hero-sanctuary-scrim {
       background:
         linear-gradient(
