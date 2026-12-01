@@ -25,7 +25,7 @@ export default function PrivacyPolicyPage() {
               Laterbox Privacy Policy
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-              Last updated: November 28, 2026
+              Last updated: December 1, 2026
             </p>
             <p className="mt-4 text-base leading-relaxed text-[var(--text-secondary)]">
               Laterbox is a local-first Android application with optional user accounts, hybrid
@@ -169,6 +169,17 @@ export default function PrivacyPolicyPage() {
                 </strong>{" "}
                 Fetching metadata, playing media streams, or extracting captions connects to the
                 underlying content sources over your network.
+              </li>
+              <li>
+                <strong className="font-medium text-[var(--text-primary)]">
+                  Playback Segment Timestamps (IntroDB &amp; SkipDB):
+                </strong>{" "}
+                Playback segment data is provided by IntroDB (<code>introdb.app</code>) and SkipDB
+                (<code>skipdb.tv</code>), helping power Laterbox&apos;s intelligent intro, recap
+                and credits skipping via read-only timestamp lookups (no personal watch history is
+                sent to segment providers). Segment data from IntroDB and SkipDB is made available
+                under the Open Database License (ODbL 1.0; SkipDB also includes Service Provider
+                Reciprocity for derivative databases).
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
