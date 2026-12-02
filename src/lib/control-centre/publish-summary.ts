@@ -17,6 +17,7 @@ export interface FriendlyChangeItem {
     | "App Version"
     | "Analytics"
     | "Intelligence"
+    | "Notifications"
     | "Settings";
   title: string;
   effect: string;
@@ -271,6 +272,29 @@ export function summarizePendingConfigChanges(
         title: "EI 3.0 & Model Gateway policy updated",
         effect: `${v3State} · ${catState} · Daily budget ${nextIntel.dailyTokenBudget.toLocaleString("en-US")} tokens · Monthly cap $${nextIntel.monthlyCostBudgetUsd.toFixed(2)} · Disabled models: ${disabledCount}.`,
         tone: nextIntel.eiV3Enabled === false ? "warning" : "neutral",
+      });
+    }
+  }
+
+  // 6c. Notification Intelligence policy
+  if (JSON.stringify(published.notifications ?? null) !== JSON.stringify(draft.notifications ?? null)) {
+    const prevN = published.notifications;
+    const nextN = draft.notifications;
+    if (nextN && Boolean(prevN?.globalPaused) !== Boolean(nextN.globalPaused)) {
+      items.push({
+        category: "Notifications",
+        title: nextN.globalPaused ? "Pausing proactive notifications" : "Resuming proactive notifications",
+        effect: nextN.globalPaused
+          ? `Proactive (Tier-3) notifications stop${nextN.pausedReason ? ` (${nextN.pausedReason})` : ""}; user-scheduled reminders and essential alerts are unaffected.`
+          : "Proactive notifications resume under the configured relevance, timing, and fatigue limits.",
+        tone: nextN.globalPaused ? "warning" : "success",
+      });
+    } else if (nextN) {
+      items.push({
+        category: "Notifications",
+        title: "Notification Intelligence policy updated",
+        effect: `Daily proactive cap ${nextN.defaultDailyTier3Cap} · Min spacing ${Math.round(nextN.minTier3SpacingSeconds / 3600)}h · Relevance threshold ${nextN.minRelevanceThreshold.toFixed(2)} · Timing personalisation ${nextN.timingPersonalizationEnabled ? "on" : "off"}.`,
+        tone: "neutral",
       });
     }
   }

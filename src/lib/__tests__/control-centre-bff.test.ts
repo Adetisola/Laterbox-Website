@@ -86,3 +86,12 @@ test("mapFirebaseSignInRestError and isFirebaseNetworkAuthError handle REST and 
   assert.equal(isFirebaseNetworkAuthError(new Error("Firebase: Error (auth/network-request-failed).")), true);
   assert.equal(isFirebaseNetworkAuthError(new Error("Invalid email")), false);
 });
+
+test("notifications overview is proxied to the admin config route", () => {
+  assert.equal(resolveAllowedAdminProxyPath(["notifications", "overview"]), "notifications/overview");
+  assert.equal(
+    resolveUpstreamAdminPath("notifications/overview"),
+    "/config/v1/admin/notifications/overview"
+  );
+  assert.equal(resolveAllowedAdminProxyPath(["notifications", "events"]), null);
+});

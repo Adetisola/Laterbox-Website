@@ -4,6 +4,7 @@ export type AdminSectionId =
   | "overview"
   | "analytics"
   | "intelligence"
+  | "notifications"
   | "application"
   | "features"
   | "maintenance"
@@ -272,6 +273,17 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
       fieldLabel: sub === "pausedReason" ? "Pause Reason" : "Global Collection Status",
       message: msg,
       fixHint: "Keep any pause reason under 240 characters with plain text only.",
+    };
+  }
+
+  if (field.startsWith("notifications")) {
+    return {
+      field,
+      section: "notifications",
+      sectionLabel: "Notification Intelligence",
+      fieldLabel: field === "notifications.pausedReason" ? "Pause Reason" : "Notification Policy",
+      message: msg,
+      fixHint: "Use caps, spacing, and thresholds within the allowed ranges and a plain-text pause reason.",
     };
   }
 

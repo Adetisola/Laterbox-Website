@@ -126,6 +126,7 @@ export interface ConfigPayload {
   ui: UiConfiguration;
   analytics?: AnalyticsControlConfig;
   intelligence?: IntelligenceGatewayControlConfig;
+  notifications?: NotificationIntelligenceControlConfig;
 }
 
 export interface PublishedConfigRecord {
@@ -486,3 +487,64 @@ export interface EiAdminOverview {
   experienceIntelligenceV3?: EiV3OperationalStats;
 }
 
+
+export interface NotificationCategoryWeights {
+  movies_tv: number;
+  inbox_digest: number;
+  collections: number;
+  downloads: number;
+  reminders: number;
+  system: number;
+}
+
+export interface NotificationIntelligenceControlConfig {
+  globalPaused: boolean;
+  pausedReason: string;
+  timingPersonalizationEnabled: boolean;
+  moviesTvNotificationsEnabled: boolean;
+  defaultDailyTier3Cap: number;
+  minTier3SpacingSeconds: number;
+  moviesNudgeCooldownSeconds: number;
+  fatigueCooldownMultiplier: number;
+  minRelevanceThreshold: number;
+  maxPendingDeferredPerCategory: number;
+  categoryWeights: NotificationCategoryWeights;
+}
+
+export type NotificationsRange = "24h" | "4d" | "7d" | "30d";
+
+export interface NotificationOutcomeStats {
+  posted: number;
+  opened: number;
+  dismissed: number;
+  suppressed: number;
+  openRate: number;
+}
+
+export interface NotificationsAdminOverview {
+  range: NotificationsRange;
+  generatedAt: string;
+  totals: {
+    evaluated: number;
+    scheduled: number;
+    posted: number;
+    opened: number;
+    dismissed: number;
+    actioned: number;
+    suppressed: number;
+    openRate: number;
+    dismissalRate: number;
+    suppressionRate: number;
+    avgRelevanceScore: number | null;
+    avgFatigueScore: number | null;
+  };
+  byDomain: Array<NotificationOutcomeStats & { domain: string; label: string; actioned: number; dismissalRate: number }>;
+  byCategory: Array<NotificationOutcomeStats & { category: string; domain: string; actioned: number; dismissalRate: number }>;
+  byTier: Array<NotificationOutcomeStats & { tier: number }>;
+  suppressionBreakdown: Array<{ reason: string; count: number }>;
+  hourlyPerformance: Array<{ hour: number; posted: number; opened: number; dismissed: number; openRate: number }>;
+  trend: Array<{ date: string; posted: number; opened: number; dismissed: number; actioned: number; suppressed: number }>;
+  globalPaused: boolean;
+  pausedReason: string;
+  policy: NotificationIntelligenceControlConfig;
+}

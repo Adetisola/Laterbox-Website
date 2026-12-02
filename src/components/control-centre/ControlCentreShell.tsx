@@ -30,6 +30,7 @@ import {
 import { OverviewSection } from "@/components/control-centre/sections/OverviewSection";
 import { AnalyticsSection } from "@/components/control-centre/sections/AnalyticsSection";
 import { ExperienceIntelligenceSection } from "@/components/control-centre/sections/ExperienceIntelligenceSection";
+import { NotificationIntelligenceSection } from "@/components/control-centre/sections/NotificationIntelligenceSection";
 import { ApplicationConfigSection } from "@/components/control-centre/sections/ApplicationConfigSection";
 import { FeatureManagementSection } from "@/components/control-centre/sections/FeatureManagementSection";
 import { MaintenanceSection } from "@/components/control-centre/sections/MaintenanceSection";
@@ -64,6 +65,8 @@ import type {
   ConfigPayload,
   DraftValidationResult,
   EiAdminOverview,
+  NotificationsAdminOverview,
+  NotificationsRange,
   PublishedConfigRecord,
   ReleaseCatalogueEntry,
   ReleaseCatalogueResponse,
@@ -112,6 +115,12 @@ const NAV_GROUPS: Array<{
         label: "EI 3.0 & Model Gateway",
         description: "Monitor EI 3.0 catalog coverage, regional quality, model budgets, and kill switch.",
         icon: Activity01Icon,
+      },
+      {
+        id: "notifications",
+        label: "Notification Intelligence",
+        description: "Relevance, timing, and fatigue controls for proactive notifications, with delivery outcomes.",
+        icon: Notification01Icon,
       },
     ],
   },
@@ -273,6 +282,11 @@ export function ControlCentreShell({
   const [catalogSyncing, setCatalogSyncing] = useState(false);
   const [catalogActionMessage, setCatalogActionMessage] = useState<string | null>(null);
 
+  const [notifRange, setNotifRange] = useState<NotificationsRange>("7d");
+  const [notifData, setNotifData] = useState<NotificationsAdminOverview | null>(null);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifError, setNotifError] = useState<string | null>(null);
+
   const dirty = useMemo(
     () => Boolean(published && draftConfig && !areConfigsEqual(published.config, draftConfig)),
     [published, draftConfig]
@@ -297,6 +311,30 @@ export function ControlCentreShell({
         }
       } finally {
         if (!silent) setAnalyticsLoading(false);
+      }
+    },
+    [principal]
+  );
+
+  const loadNotifications = useCallback(
+    async (range: NotificationsRange, silent = false) => {
+      if (!principal) return;
+      if (!silent) setNotifLoading(true);
+      try {
+        const res = await adminFetch<NotificationsAdminOverview>(
+          `notifications/overview?range=${encodeURIComponent(range)}`
+        );
+        setNotifData(res);
+        setNotifError(null);
+      } catch (err) {
+        const normalized = normalizeThrownError(err, "Failed loading notification metrics.");
+        if (normalized.isAuthError) {
+          setPrincipal(null);
+        } else {
+          setNotifError(normalized.message);
+        }
+      } finally {
+        if (!silent) setNotifLoading(false);
       }
     },
     [principal]
@@ -492,6 +530,14 @@ export function ControlCentreShell({
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [principal, activeSection, loadEiOverview]);
+
+  useEffect(() => {
+    if (!principal || activeSection !== "notifications") return;
+    const timer = window.setTimeout(() => {
+      void loadNotifications(notifRange, false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [principal, activeSection, notifRange, loadNotifications]);
 
   // Close mobile drawer on Escape and lock body scroll while open
   useEffect(() => {
@@ -896,6 +942,7 @@ export function ControlCentreShell({
     activeSection === "application" ||
     activeSection === "analytics" ||
     activeSection === "intelligence" ||
+    activeSection === "notifications" ||
     activeSection === "features" ||
     activeSection === "maintenance" ||
     activeSection === "ui" ||
@@ -1166,6 +1213,21 @@ export function ControlCentreShell({
                   onRefresh={() => void loadEiOverview(false)}
                   onTriggerCatalogSync={() => void handleTriggerCatalogSync()}
                   onMigrateCatalog={() => void handleMigrateCatalog()}
+                  draftConfig={draftConfig}
+                  publishedConfig={published?.config ?? null}
+                  fieldErrors={fieldErrorMap}
+                  onChange={updateDraft}
+                />
+              )}
+
+              {activeSection === "notifications" && (
+                <NotificationIntelligenceSection
+                  data={notifData}
+                  range={notifRange}
+                  loading={notifLoading}
+                  error={notifError}
+                  onRangeChange={(next) => setNotifRange(next)}
+                  onRefresh={() => void loadNotifications(notifRange, false)}
                   draftConfig={draftConfig}
                   publishedConfig={published?.config ?? null}
                   fieldErrors={fieldErrorMap}
