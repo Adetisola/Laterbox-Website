@@ -323,6 +323,60 @@ test("isPublicHttpsImageUrl blocks non-https, localhost, metadata, and private I
   assert.equal(isPublicHttpsImageUrl("https://172.16.5.4/internal.png"), false);
   assert.equal(isPublicHttpsImageUrl("https://192.168.1.1/internal.png"), false);
   assert.equal(isPublicHttpsImageUrl("https://user:pass@cdn.example.com/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[::1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[fc00::1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[fd12:3456:789a::1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[fe80::1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[::ffff:127.0.0.1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://2130706433/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://0x7f000001/poster.jpg"), false);
+});
+
+test("resolveSharedTitleMetadata supports tmdb and canonical providers via backend share endpoint", async () => {
+  const prevUrl = process.env.LATERBOX_MOVIEBOX_API_URL;
+  const prevKey = process.env.LATERBOX_SHARE_METADATA_KEY;
+  process.env.LATERBOX_MOVIEBOX_API_URL = "https://laterbox-moviebox-api.vercel.app/";
+  process.env.LATERBOX_SHARE_METADATA_KEY = "test-share-key";
+
+  const seenUrls: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    seenUrls.push(String(input));
+    return new Response(
+      JSON.stringify({
+        subject_id: "157336",
+        subject_type: 1,
+        title: "Interstellar",
+        description: "Explorers travel through a wormhole.",
+        stills: { url: "https://image.tmdb.org/t/p/w1280/interstellar.jpg" },
+        release_date: "2014-11-05",
+        imdb_rating: "8.7",
+        genre: "Sci-Fi, Drama",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const tmdbMeta = await resolveSharedTitleMetadata(
+      { kind: "movie", provider: "tmdb", id: "157336" },
+      SITE_ORIGIN
+    );
+    assert.equal(tmdbMeta.title, "Interstellar");
+    assert.equal(tmdbMeta.posterUrl, "https://image.tmdb.org/t/p/w1280/interstellar.jpg");
+    assert.ok(seenUrls[0].includes("/share/v1/title/157336?provider=tmdb&kind=movie"));
+
+    const canonMeta = await resolveSharedTitleMetadata(
+      { kind: "series", provider: "canonical", id: "canon_show_1" },
+      SITE_ORIGIN
+    );
+    assert.equal(canonMeta.title, "Interstellar");
+    assert.ok(seenUrls[1].includes("/share/v1/title/canon_show_1?provider=canonical&kind=series"));
+  } finally {
+    globalThis.fetch = origFetch;
+    process.env.LATERBOX_MOVIEBOX_API_URL = prevUrl;
+    process.env.LATERBOX_SHARE_METADATA_KEY = prevKey;
+  }
 });
 
 test("assetlinks.json declares com.laterbox.app with production SHA-256 fingerprint", () => {
