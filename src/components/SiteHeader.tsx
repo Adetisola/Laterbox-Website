@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -10,13 +11,16 @@ interface SiteHeaderProps {
 }
 
 const NAV_LINKS = [
-  { href: "/#overview", label: "Overview" },
-  { href: "/installing", label: "Install Guide" },
-  { href: "/changelog", label: "Changelog" },
-  { href: "/#faq", label: "FAQ" },
+  { href: "/#overview", label: "Overview", matchPrefix: null },
+  { href: "/movies", label: "Movies & TV", matchPrefix: "/movies" },
+  { href: "/inbox", label: "Inbox", matchPrefix: "/inbox" },
+  { href: "/installing", label: "Install Guide", matchPrefix: "/installing" },
+  { href: "/changelog", label: "Changelog", matchPrefix: "/changelog" },
+  { href: "/#faq", label: "FAQ", matchPrefix: null },
 ];
 
 export function SiteHeader({ primaryDownloadUrl }: SiteHeaderProps) {
+  const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -107,16 +111,27 @@ export function SiteHeader({ primaryDownloadUrl }: SiteHeaderProps) {
         </Link>
 
         {/* Desktop navigation */}
-        <nav aria-label="Primary navigation" className="hidden items-center gap-1 md:flex">
-          {NAV_LINKS.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className="btn-paper-quiet px-3.5 py-1.5 text-sm font-medium"
-            >
-              {item.label}
-            </Link>
-          ))}
+        <nav aria-label="Primary navigation" className="hidden items-center gap-0.5 md:flex lg:gap-1">
+          {NAV_LINKS.map((item) => {
+            const isActive =
+              item.matchPrefix !== null &&
+              (pathname === item.matchPrefix ||
+                pathname.startsWith(`${item.matchPrefix}/`));
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={isActive ? "page" : undefined}
+                className={`btn-paper-quiet whitespace-nowrap px-2.5 py-1.5 text-sm font-medium lg:px-3.5 ${
+                  isActive
+                    ? "bg-[var(--surface-secondary)] text-[var(--text-primary)]"
+                    : ""
+                }`}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
         </nav>
 
         <div className="hidden items-center gap-5 md:flex">
@@ -196,16 +211,25 @@ export function SiteHeader({ primaryDownloadUrl }: SiteHeaderProps) {
             </div>
 
             <nav aria-label="Mobile navigation links" className="mt-5 flex flex-1 flex-col gap-1.5">
-              {NAV_LINKS.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMenuOpen(false)}
-                  className="btn-paper-quiet flex min-h-[44px] items-center px-3.5 py-2.5 text-base font-medium text-[var(--text-primary)]"
-                >
-                  {item.label}
-                </Link>
-              ))}
+              {NAV_LINKS.map((item) => {
+                const isActive =
+                  item.matchPrefix !== null &&
+                  (pathname === item.matchPrefix ||
+                    pathname.startsWith(`${item.matchPrefix}/`));
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => setMenuOpen(false)}
+                    className={`btn-paper-quiet flex min-h-[44px] items-center px-3.5 py-2.5 text-base font-medium text-[var(--text-primary)] ${
+                      isActive ? "bg-[var(--surface-secondary)]" : ""
+                    }`}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
             </nav>
 
             <div className="border-t border-[var(--border-subtle)] pt-4">

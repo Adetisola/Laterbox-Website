@@ -104,6 +104,13 @@ export function SharedTitleFallbackView({
                   Open in Laterbox
                 </a>
 
+                <Link
+                  href={`/movies/watch/${metadata.kind === "series" ? "tv_series" : "movie"}/${encodeURIComponent(metadata.id)}`}
+                  className="btn-paper-secondary inline-flex min-h-[44px] items-center justify-center px-5 py-2.5 text-sm font-medium"
+                >
+                  Watch in Browser
+                </Link>
+
                 <a
                   href={downloadHref}
                   className="btn-paper-secondary inline-flex min-h-[44px] items-center justify-center px-5 py-2.5 text-sm font-medium"

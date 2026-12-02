@@ -38,6 +38,16 @@ export function SiteFooter({ primaryDownloadUrl }: SiteFooterProps) {
               </p>
               <ul className="mt-3 space-y-2 text-[var(--text-secondary)]">
                 <li>
+                  <Link href="/movies" className="transition-colors hover:text-[var(--text-primary)]">
+                    Movies &amp; TV
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/inbox" className="transition-colors hover:text-[var(--text-primary)]">
+                    Inbox
+                  </Link>
+                </li>
+                <li>
                   {primaryDownloadUrl ? (
                     <a href={primaryDownloadUrl} className="transition-colors hover:text-[var(--text-primary)]">
                       Download APK
