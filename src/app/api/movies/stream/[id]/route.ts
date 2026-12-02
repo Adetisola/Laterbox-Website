@@ -1,0 +1,42 @@
+import { NextRequest, NextResponse } from "next/server";
+import { resolveMoviePlayback } from "@/lib/movies-server";
+import type { MediaKind } from "@/lib/movies-types";
+
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { id } = await context.params;
+  const cleanId = decodeURIComponent(id).trim();
+  if (!cleanId || cleanId.length > 120) {
+    return NextResponse.json({ error: "Invalid title id" }, { status: 400 });
+  }
+  const sp = request.nextUrl.searchParams;
+  const rawKind = sp.get("kind");
+  const kind: MediaKind | undefined =
+    rawKind === "movie" || rawKind === "tv_series" || rawKind === "short_drama"
+      ? rawKind
+      : undefined;
+  const season = Math.max(1, Math.min(100, Number(sp.get("season") || "1") || 1));
+  const episode = Math.max(1, Math.min(500, Number(sp.get("episode") || "1") || 1));
+  const detailPath = sp.get("detailPath");
+
+  const resolved = await resolveMoviePlayback({
+    id: cleanId,
+    kind,
+    season,
+    episode,
+    detailPath,
+  });
+
+  if (!resolved) {
+    return NextResponse.json(
+      { available: false, error: "Playback sources unavailable" },
+      { status: 404 }
+    );
+  }
+
+  return NextResponse.json(resolved, {
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
