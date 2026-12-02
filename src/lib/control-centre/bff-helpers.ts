@@ -6,6 +6,9 @@ const ALLOWED_PROXY_PATHS: ReadonlyArray<RegExp> = [
   /^releases$/,
   /^analytics\/overview$/,
   /^ei\/overview$/,
+  /^ei\/catalog\/status$/,
+  /^ei\/catalog\/sync$/,
+  /^ei\/catalog\/migrate$/,
   /^capabilities$/,
   /^published$/,
   /^draft$/,
@@ -28,6 +31,13 @@ export function resolveAllowedAdminProxyPath(segments: string[] | undefined): st
   const joined = segments.join("/");
   const isAllowed = ALLOWED_PROXY_PATHS.some((pattern) => pattern.test(joined));
   return isAllowed ? joined : null;
+}
+
+export function resolveUpstreamAdminPath(targetPath: string): string {
+  if (targetPath.startsWith("ei/catalog/")) {
+    return `/ei/v3/admin/catalog/${targetPath.slice("ei/catalog/".length)}`;
+  }
+  return `/config/v1/admin/${targetPath}`;
 }
 
 export function isSameOriginMutationAllowed(headers: {

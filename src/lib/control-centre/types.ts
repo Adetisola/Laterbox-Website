@@ -343,6 +343,33 @@ export interface IntelligenceGatewayControlConfig {
   taskRoutes: Record<string, TaskRoutePolicyConfig>;
   decision1FitConfidenceMin: number;
   decision1ClassificationConfidenceMin: number;
+  eiV3Enabled?: boolean;
+  userUnderstandingRefreshIntervalSec?: number;
+  userUnderstandingMinSignalsForRefresh?: number;
+  homepageCompositionTtlSec?: number;
+  homepageCompositionStaleMaxSec?: number;
+  catalogIndexingEnabled?: boolean;
+  semanticRetrievalEnabled?: boolean;
+  embeddingDimensionality?: number;
+  maxComposeRefreshesPerUserPerHour?: number;
+  refreshLeaseTtlSec?: number;
+  refreshMaxConcurrency?: number;
+  catalogSweepPagesPerInvocation?: number;
+  catalogRefreshIntervalSec?: number;
+  metadataFreshnessTtlSec?: number;
+  hydrationMaxItemsPerInvocation?: number;
+  hydrationCooldownSec?: number;
+  geminiCatalogEnrichmentEnabled?: boolean;
+  catalogEnrichmentMaxPerInvocation?: number;
+  catalogEnrichmentMinPopularity?: number;
+  catalogEnrichmentRefreshSec?: number;
+  catalogWebSearchGroundingEnabled?: boolean;
+  embeddingMaxPerInvocation?: number;
+  streamVerificationEnabled?: boolean;
+  streamVerificationTtlSec?: number;
+  streamVerificationMaxChecksPerCompose?: number;
+  streamVerificationCronBudget?: number;
+  allowUnknownStreamStatusInRecommendations?: boolean;
 }
 
 export interface EiGatewayModelStats {
@@ -388,6 +415,7 @@ export interface EiGatewayOverview {
     fitConfidenceMin: number;
     classificationConfidenceMin: number;
   };
+  eiV3Policy?: Partial<IntelligenceGatewayControlConfig>;
 }
 
 export interface EiOperationalStats {
@@ -399,8 +427,62 @@ export interface EiOperationalStats {
   syncScopes: number;
 }
 
+export interface EiV3RegionalCoverage {
+  totalCatalogRecords: number;
+  originalLanguageKnown: number;
+  productionCountriesKnown: number;
+  cinemaClusterKnown: number;
+  coveragePct: number;
+}
+
+export interface EiV3AggregateQuality {
+  activeScopesSampled: number;
+  impressions: number;
+  opens: number;
+  dismissals: number;
+  completions: number;
+  openRate: number;
+  completionRate: number;
+}
+
+export interface EiV3OperationalStats {
+  storageBackend: string;
+  profileCount?: number;
+  catalogCount?: number;
+  catalogEmbeddedCount?: number;
+  catalogEnrichedCount?: number;
+  catalogVerifiedCount?: number;
+  snapshotCount?: number;
+  eventLogScopes?: number;
+  regionalCoverage?: EiV3RegionalCoverage;
+  aggregateQuality?: EiV3AggregateQuality;
+}
+
+export interface EiCatalogStatusResponse {
+  status: {
+    lastStatus?: string;
+    lastStartedAtMs?: number;
+    lastCompletedAtMs?: number;
+    nextPageCursor?: number;
+    totalIndexed?: number;
+    totalEmbedded?: number;
+    totalEnriched?: number;
+    totalStreamVerified?: number;
+    lastError?: string | null;
+  };
+  indexStats: {
+    totalRecords?: number;
+    embeddedRecords?: number;
+    enrichedRecords?: number;
+    streamVerifiedRecords?: number;
+    streamAvailableRecords?: number;
+    streamUnavailableRecords?: number;
+  };
+}
+
 export interface EiAdminOverview {
   gateway: EiGatewayOverview;
   experienceIntelligence: EiOperationalStats;
+  experienceIntelligenceV3?: EiV3OperationalStats;
 }
 

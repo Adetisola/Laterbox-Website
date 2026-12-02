@@ -109,8 +109,8 @@ const NAV_GROUPS: Array<{
       },
       {
         id: "intelligence",
-        label: "EI & Model Gateway",
-        description: "Monitor model budgets, circuit breakers, task routes, and global pause switch.",
+        label: "EI 3.0 & Model Gateway",
+        description: "Monitor EI 3.0 catalog coverage, regional quality, model budgets, and kill switch.",
         icon: Activity01Icon,
       },
     ],
@@ -267,8 +267,11 @@ export function ControlCentreShell({
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
 
   const [eiData, setEiData] = useState<EiAdminOverview | null>(null);
+  const [eiCatalogStatus, setEiCatalogStatus] = useState<import("@/lib/control-centre/types").EiCatalogStatusResponse | null>(null);
   const [eiLoading, setEiLoading] = useState(false);
   const [eiError, setEiError] = useState<string | null>(null);
+  const [catalogSyncing, setCatalogSyncing] = useState(false);
+  const [catalogActionMessage, setCatalogActionMessage] = useState<string | null>(null);
 
   const dirty = useMemo(
     () => Boolean(published && draftConfig && !areConfigsEqual(published.config, draftConfig)),
@@ -304,11 +307,15 @@ export function ControlCentreShell({
       if (!principal) return;
       if (!silent) setEiLoading(true);
       try {
-        const res = await adminFetch<EiAdminOverview>("ei/overview");
-        setEiData(res);
+        const [ovRes, catRes] = await Promise.all([
+          adminFetch<EiAdminOverview>("ei/overview"),
+          adminFetch<import("@/lib/control-centre/types").EiCatalogStatusResponse>("ei/catalog/status").catch(() => null),
+        ]);
+        setEiData(ovRes);
+        if (catRes) setEiCatalogStatus(catRes);
         setEiError(null);
       } catch (err) {
-        const normalized = normalizeThrownError(err, "Failed loading EI & Model Gateway metrics.");
+        const normalized = normalizeThrownError(err, "Failed loading EI 3.0 & Model Gateway metrics.");
         if (normalized.isAuthError) {
           setPrincipal(null);
         } else {
@@ -320,6 +327,48 @@ export function ControlCentreShell({
     },
     [principal]
   );
+
+  const handleTriggerCatalogSync = useCallback(async () => {
+    if (!principal || catalogSyncing) return;
+    setCatalogSyncing(true);
+    setCatalogActionMessage(null);
+    try {
+      const res = await adminFetch<{ status?: string; indexedCount?: number; enrichedCount?: number; embeddedCount?: number }>(
+        "ei/catalog/sync",
+        { method: "POST", body: JSON.stringify({}) }
+      );
+      setCatalogActionMessage(
+        `Catalog sync ${res.status ?? "completed"}: indexed ${res.indexedCount ?? 0}, enriched ${res.enrichedCount ?? 0}, embedded ${res.embeddedCount ?? 0}.`
+      );
+      await loadEiOverview(true);
+    } catch (err) {
+      const normalized = normalizeThrownError(err, "Catalog sync failed.");
+      setCatalogActionMessage(normalized.message);
+    } finally {
+      setCatalogSyncing(false);
+    }
+  }, [principal, catalogSyncing, loadEiOverview]);
+
+  const handleMigrateCatalog = useCallback(async () => {
+    if (!principal || catalogSyncing) return;
+    setCatalogSyncing(true);
+    setCatalogActionMessage(null);
+    try {
+      const res = await adminFetch<{ migratedShards?: number; migratedRecords?: number }>(
+        "ei/catalog/migrate",
+        { method: "POST" }
+      );
+      setCatalogActionMessage(
+        `Catalog migration completed: ${res.migratedShards ?? 0} shards, ${res.migratedRecords ?? 0} per-title records migrated.`
+      );
+      await loadEiOverview(true);
+    } catch (err) {
+      const normalized = normalizeThrownError(err, "Catalog shard migration failed.");
+      setCatalogActionMessage(normalized.message);
+    } finally {
+      setCatalogSyncing(false);
+    }
+  }, [principal, catalogSyncing, loadEiOverview]);
 
   const loadWorkspace = useCallback(async (withSpinner = false) => {
     if (withSpinner) setLoadingWorkspace(true);
@@ -410,12 +459,19 @@ export function ControlCentreShell({
     };
   }, [principal, activeSection, analyticsRange, loadAnalytics]);
 
-  // Fetch & poll EI & Model Gateway telemetry every 45s when active
+  // Fetch & poll EI 3.0 & Model Gateway telemetry on Overview and Intelligence tabs
   useEffect(() => {
-    if (!principal || activeSection !== "intelligence") return;
+    if (!principal) return;
+    if (activeSection !== "intelligence" && activeSection !== "overview") return;
     const initialTimer = window.setTimeout(() => {
-      void loadEiOverview(false);
+      void loadEiOverview(activeSection === "overview");
     }, 0);
+
+    if (activeSection !== "intelligence") {
+      return () => {
+        window.clearTimeout(initialTimer);
+      };
+    }
 
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -1076,6 +1132,7 @@ export function ControlCentreShell({
                 <OverviewSection
                   overview={overview}
                   published={published}
+                  eiData={eiData}
                   latestAndroidTag={effectiveLatestAndroidRelease.tagName}
                   latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode}
                   dirty={dirty}
@@ -1101,9 +1158,14 @@ export function ControlCentreShell({
               {activeSection === "intelligence" && (
                 <ExperienceIntelligenceSection
                   data={eiData}
+                  catalogStatus={eiCatalogStatus}
                   loading={eiLoading}
                   error={eiError}
+                  catalogSyncing={catalogSyncing}
+                  catalogActionMessage={catalogActionMessage}
                   onRefresh={() => void loadEiOverview(false)}
+                  onTriggerCatalogSync={() => void handleTriggerCatalogSync()}
+                  onMigrateCatalog={() => void handleMigrateCatalog()}
                   draftConfig={draftConfig}
                   publishedConfig={published?.config ?? null}
                   fieldErrors={fieldErrorMap}

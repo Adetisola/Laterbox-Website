@@ -9,11 +9,18 @@ import {
   isSameOriginMutationAllowed,
   mapFirebaseSignInRestError,
   resolveAllowedAdminProxyPath,
+  resolveUpstreamAdminPath,
 } from "../control-centre/bff-helpers.ts";
 
 test("resolveAllowedAdminProxyPath allows valid admin paths and blocks traversal/unknown routes", () => {
   assert.equal(resolveAllowedAdminProxyPath(["overview"]), "overview");
   assert.equal(resolveAllowedAdminProxyPath(["ei", "overview"]), "ei/overview");
+  assert.equal(resolveAllowedAdminProxyPath(["ei", "catalog", "status"]), "ei/catalog/status");
+  assert.equal(resolveAllowedAdminProxyPath(["ei", "catalog", "sync"]), "ei/catalog/sync");
+  assert.equal(resolveAllowedAdminProxyPath(["ei", "catalog", "migrate"]), "ei/catalog/migrate");
+  assert.equal(resolveUpstreamAdminPath("ei/overview"), "/config/v1/admin/ei/overview");
+  assert.equal(resolveUpstreamAdminPath("ei/catalog/status"), "/ei/v3/admin/catalog/status");
+  assert.equal(resolveUpstreamAdminPath("ei/catalog/sync"), "/ei/v3/admin/catalog/sync");
   assert.equal(resolveAllowedAdminProxyPath(["releases"]), "releases");
   assert.equal(resolveAllowedAdminProxyPath(["draft", "validate"]), "draft/validate");
   assert.equal(resolveAllowedAdminProxyPath(["revisions", "42"]), "revisions/42");

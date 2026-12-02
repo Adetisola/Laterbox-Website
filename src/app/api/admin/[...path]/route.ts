@@ -5,6 +5,7 @@ import {
   getBackendApiBaseUrl,
   isSameOriginMutationAllowed,
   resolveAllowedAdminProxyPath,
+  resolveUpstreamAdminPath,
 } from "@/lib/control-centre/bff-helpers";
 
 export const maxDuration = 60;
@@ -44,7 +45,7 @@ async function handleProxy(
   }
 
   const search = req.nextUrl.search || "";
-  const upstreamUrl = `${getBackendApiBaseUrl()}/config/v1/admin/${targetPath}${search}`;
+  const upstreamUrl = `${getBackendApiBaseUrl()}${resolveUpstreamAdminPath(targetPath)}${search}`;
 
   const headers: Record<string, string> = {
     "X-Firebase-Session": sessionCookie,

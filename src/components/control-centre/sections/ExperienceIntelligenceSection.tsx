@@ -4,6 +4,7 @@ import React from "react";
 import type {
   ConfigPayload,
   EiAdminOverview,
+  EiCatalogStatusResponse,
   IntelligenceGatewayControlConfig,
 } from "@/lib/control-centre/types";
 import {
@@ -16,9 +17,14 @@ import {
 
 interface ExperienceIntelligenceSectionProps {
   data: EiAdminOverview | null;
+  catalogStatus?: EiCatalogStatusResponse | null;
   loading: boolean;
   error: string | null;
+  catalogSyncing?: boolean;
+  catalogActionMessage?: string | null;
   onRefresh: () => void;
+  onTriggerCatalogSync?: () => void;
+  onMigrateCatalog?: () => void;
   draftConfig: ConfigPayload | null;
   publishedConfig: ConfigPayload | null;
   fieldErrors: Record<string, string>;
@@ -38,6 +44,27 @@ const DEFAULT_INTELLIGENCE_CONFIG: IntelligenceGatewayControlConfig = {
   taskRoutes: {},
   decision1FitConfidenceMin: 0.55,
   decision1ClassificationConfidenceMin: 0.6,
+  eiV3Enabled: true,
+  userUnderstandingRefreshIntervalSec: 1800,
+  userUnderstandingMinSignalsForRefresh: 3,
+  homepageCompositionTtlSec: 1800,
+  homepageCompositionStaleMaxSec: 86400,
+  catalogIndexingEnabled: true,
+  semanticRetrievalEnabled: true,
+  embeddingDimensionality: 256,
+  maxComposeRefreshesPerUserPerHour: 12,
+  catalogSweepPagesPerInvocation: 3,
+  catalogRefreshIntervalSec: 3600,
+  metadataFreshnessTtlSec: 86400,
+  hydrationMaxItemsPerInvocation: 4,
+  geminiCatalogEnrichmentEnabled: true,
+  catalogEnrichmentMaxPerInvocation: 3,
+  catalogEnrichmentMinPopularity: 5.5,
+  catalogWebSearchGroundingEnabled: false,
+  embeddingMaxPerInvocation: 8,
+  streamVerificationEnabled: true,
+  streamVerificationCronBudget: 4,
+  allowUnknownStreamStatusInRecommendations: true,
 };
 
 function resolveIntelConfig(config?: ConfigPayload | null): IntelligenceGatewayControlConfig {
@@ -63,9 +90,14 @@ function formatPercent(ratio: number): string {
 
 export function ExperienceIntelligenceSection({
   data,
+  catalogStatus,
   loading,
   error,
+  catalogSyncing = false,
+  catalogActionMessage = null,
   onRefresh,
+  onTriggerCatalogSync,
+  onMigrateCatalog,
   draftConfig,
   publishedConfig,
   fieldErrors,
@@ -89,10 +121,10 @@ export function ExperienceIntelligenceSection({
 
   const gateway = data?.gateway;
   const eiStats = data?.experienceIntelligence;
+  const eiV3Stats = data?.experienceIntelligenceV3;
   const openCircuitEntries = Object.entries(gateway?.openCircuits ?? {});
   const errorEntries = Object.entries(gateway?.errorCounts ?? {});
   const taskRouteEntries = Object.entries(gateway?.taskRoutes ?? draftIntel.taskRoutes ?? {});
-  const modelEntries = Object.entries(gateway?.models ?? {});
   const disabledSet = new Set(draftIntel.disabledModels);
 
   const knownModelNames = Array.from(
@@ -110,8 +142,8 @@ export function ExperienceIntelligenceSection({
     <div className="space-y-6">
       {/* 1. Kill Switch & Operational Policy */}
       <SectionCard
-        title="Model Gateway & Kill Switch"
-        description="Control server-side AI routing across Assistant chat, voice transcription, Smart Digests, Content Understanding, and Recommendations 2.0. Changes apply after you Publish Changes."
+        title="EI 3.0 & Model Gateway Kill Switch"
+        description="Control server-side AI routing across Assistant chat, voice transcription, Smart Digests, Unified Catalog Understanding, and Experience Intelligence 3.0. Changes apply after you Publish Changes."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={gateway?.providerConfigured ? "success" : "warning"}>
@@ -328,51 +360,126 @@ export function ExperienceIntelligenceSection({
               </div>
             </div>
 
-            {/* Experience Intelligence Cloud Repository Counts */}
+            {/* Experience Intelligence 3.0 & Legacy Cloud Repository Counts */}
             <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  EI 2.0 Repository
+                  EI 3.0 Cloud Repository
                 </span>
                 <StatusBadge tone="accent">
-                  {eiStats?.storageBackend || "—"}
+                  {eiV3Stats?.storageBackend || eiStats?.storageBackend || "—"}
                 </StatusBadge>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <p className="text-xl font-semibold text-[var(--text-primary)] tracking-tight">
-                    {formatNumber(eiStats?.profileCount ?? 0)}
+                    {formatNumber(eiV3Stats?.profileCount ?? eiStats?.profileCount ?? 0)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Scoped user profiles
+                    EI 3.0 user profiles
                   </p>
                 </div>
                 <div>
                   <p className="text-xl font-semibold text-[var(--text-primary)] tracking-tight">
-                    {formatNumber(eiStats?.cloudEnrichedMediaCount ?? 0)} / {formatNumber(eiStats?.mediaProfileCount ?? 0)}
+                    {formatNumber(eiV3Stats?.catalogCount ?? eiStats?.mediaProfileCount ?? 0)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Enriched / Total media
+                    Catalog records ({formatNumber(eiV3Stats?.snapshotCount ?? 0)} snapshots)
                   </p>
                 </div>
                 <div>
                   <p className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-                    {formatNumber(eiStats?.signalScopes ?? 0)}
+                    {formatNumber(eiV3Stats?.catalogEnrichedCount ?? 0)} / {formatNumber(eiV3Stats?.catalogEmbeddedCount ?? 0)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Active signal scopes
+                    Enriched / Embedded
                   </p>
                 </div>
                 <div>
                   <p className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-                    {formatNumber(eiStats?.syncScopes ?? 0)}
+                    {formatNumber(eiV3Stats?.catalogVerifiedCount ?? 0)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Cloud sync scopes
+                    Stream-verified titles
                   </p>
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {(eiV3Stats?.regionalCoverage || eiV3Stats?.aggregateQuality) && (
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            {eiV3Stats?.regionalCoverage && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Regional Cinema &amp; Original Language Coverage
+                  </span>
+                  <StatusBadge tone="accent">
+                    {eiV3Stats.regionalCoverage.coveragePct.toFixed(1)}% covered
+                  </StatusBadge>
+                </div>
+                <div className="grid grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      {formatNumber(eiV3Stats.regionalCoverage.originalLanguageKnown)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">Original language</p>
+                  </div>
+                  <div>
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      {formatNumber(eiV3Stats.regionalCoverage.productionCountriesKnown)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">Origin country</p>
+                  </div>
+                  <div>
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      {formatNumber(eiV3Stats.regionalCoverage.cinemaClusterKnown)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">Industry cluster</p>
+                  </div>
+                </div>
+              </div>
+            )}
+            {eiV3Stats?.aggregateQuality && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Aggregate Recommendation Quality (Non-PII)
+                  </span>
+                  <StatusBadge tone="success">
+                    CTR {formatPercent(eiV3Stats.aggregateQuality.openRate)}
+                  </StatusBadge>
+                </div>
+                <div className="grid grid-cols-4 gap-2 text-xs">
+                  <div>
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      {formatNumber(eiV3Stats.aggregateQuality.impressions)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">Impressions</p>
+                  </div>
+                  <div>
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      {formatNumber(eiV3Stats.aggregateQuality.opens)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">Opens</p>
+                  </div>
+                  <div>
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      {formatNumber(eiV3Stats.aggregateQuality.completions)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">Completions</p>
+                  </div>
+                  <div>
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      {formatNumber(eiV3Stats.aggregateQuality.dismissals)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">Dismissals</p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -410,10 +517,83 @@ export function ExperienceIntelligenceSection({
         )}
       </SectionCard>
 
-      {/* 3. Budgets, Resilience & Decision 1 Thresholds */}
+      {/* 2b. Unified Catalog Ingestion & Maintenance */}
       <SectionCard
-        title="Budgets, Circuit Breakers & Decision 1 Confidence"
-        description="Tune gateway spend/token limits, retry backoff, and minimum confidence thresholds for Decision 1 recommendation & content classification schemas."
+        title="Unified Catalog Sync & Shard Maintenance"
+        description="Inspect background MovieBox catalog sweep, hydration, enrichment, embedding, and stream verification status, or trigger an on-demand bounded cycle."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {onTriggerCatalogSync && (
+              <button
+                type="button"
+                disabled={catalogSyncing}
+                onClick={onTriggerCatalogSync}
+                className="rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer"
+              >
+                {catalogSyncing ? "Syncing…" : "Run Catalog Sync"}
+              </button>
+            )}
+            {onMigrateCatalog && (
+              <button
+                type="button"
+                disabled={catalogSyncing}
+                onClick={onMigrateCatalog}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
+              >
+                Migrate Shards
+              </button>
+            )}
+          </div>
+        }
+      >
+        {catalogActionMessage && (
+          <div className="mb-3">
+            <AlertBanner
+              tone={catalogActionMessage.toLowerCase().includes("fail") ? "warning" : "info"}
+              title="Catalog Operation"
+              message={catalogActionMessage}
+            />
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 text-xs">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3">
+            <p className="text-[11px] text-[var(--text-secondary)]">Last Sync Status</p>
+            <p className="mt-1 font-semibold text-[var(--text-primary)]">
+              {catalogStatus?.status?.lastStatus || "IDLE"}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3">
+            <p className="text-[11px] text-[var(--text-secondary)]">Total Indexed</p>
+            <p className="mt-1 font-semibold text-[var(--text-primary)]">
+              {formatNumber(catalogStatus?.indexStats?.totalRecords ?? eiV3Stats?.catalogCount ?? 0)}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3">
+            <p className="text-[11px] text-[var(--text-secondary)]">Embedded Vectors</p>
+            <p className="mt-1 font-semibold text-[var(--text-primary)]">
+              {formatNumber(catalogStatus?.indexStats?.embeddedRecords ?? eiV3Stats?.catalogEmbeddedCount ?? 0)}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3">
+            <p className="text-[11px] text-[var(--text-secondary)]">Streams Available / Unavailable</p>
+            <p className="mt-1 font-semibold text-[var(--text-primary)]">
+              {formatNumber(catalogStatus?.indexStats?.streamAvailableRecords ?? 0)} /{" "}
+              {formatNumber(catalogStatus?.indexStats?.streamUnavailableRecords ?? 0)}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3">
+            <p className="text-[11px] text-[var(--text-secondary)]">Next Sweep Cursor</p>
+            <p className="mt-1 font-semibold text-[var(--text-primary)]">
+              Page {catalogStatus?.status?.nextPageCursor ?? 1}
+            </p>
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* 3. Budgets, Resilience & Cloud Intelligence Confidence */}
+      <SectionCard
+        title="Budgets, Circuit Breakers & Cloud Intelligence Confidence"
+        description="Tune gateway spend/token limits, retry backoff, and minimum confidence thresholds for EI 3.0 recommendation & catalog classification schemas."
       >
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <FormField
@@ -556,7 +736,7 @@ export function ExperienceIntelligenceSection({
           </FormField>
 
           <FormField
-            label="Decision 1 Fit Confidence Min"
+            label="Recommendation Fit Confidence Min"
             htmlFor="field-intelligence.decision1FitConfidenceMin"
             error={fieldErrors["intelligence.decision1FitConfidenceMin"]}
             helperText="Minimum confidence (0.00–0.99) required for cloud recommendation fit adjustments."
@@ -584,10 +764,10 @@ export function ExperienceIntelligenceSection({
           </FormField>
 
           <FormField
-            label="Decision 1 Classification Confidence Min"
+            label="Catalog Classification Confidence Min"
             htmlFor="field-intelligence.decision1ClassificationConfidenceMin"
             error={fieldErrors["intelligence.decision1ClassificationConfidenceMin"]}
-            helperText="Minimum confidence (0.00–0.99) required to promote enriched media metadata."
+            helperText="Minimum confidence (0.00–0.99) required to promote enriched catalog metadata."
           >
             <input
               id="field-intelligence.decision1ClassificationConfidenceMin"
@@ -610,6 +790,188 @@ export function ExperienceIntelligenceSection({
               )}
             />
           </FormField>
+        </div>
+      </SectionCard>
+
+      {/* 3b. EI 3.0 Engine, Catalog & Regional Pipeline Policies */}
+      <SectionCard
+        title="Experience Intelligence 3.0 Pipeline Policies"
+        description="Configure cloud EI 3.0 composition, semantic vector retrieval, background catalog enrichment, and stream availability checks."
+      >
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+            {(
+              [
+                ["eiV3Enabled", "Enable EI 3.0 Cloud Engine", true],
+                ["catalogIndexingEnabled", "Enable Catalog Indexing", true],
+                ["semanticRetrievalEnabled", "Enable Semantic Retrieval", true],
+                ["geminiCatalogEnrichmentEnabled", "Gemini Catalog Enrichment", true],
+                ["catalogWebSearchGroundingEnabled", "Catalog Web Grounding", false],
+                ["streamVerificationEnabled", "Stream Availability Checks", true],
+                ["allowUnknownStreamStatusInRecommendations", "Allow Unverified Streams", true],
+              ] as const
+            ).map(([key, label, defVal]) => {
+              const checked = (draftIntel[key] ?? defVal) as boolean;
+              return (
+                <label
+                  key={key}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3 cursor-pointer"
+                >
+                  <span className="font-medium text-[var(--text-primary)]">{label}</span>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) =>
+                      updateIntel((curr) => ({ ...curr, [key]: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-[var(--accent-primary)]"
+                  />
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <FormField
+              label="Homepage Composition TTL (s)"
+              htmlFor="field-intelligence.homepageCompositionTtlSec"
+              error={fieldErrors["intelligence.homepageCompositionTtlSec"]}
+            >
+              <input
+                id="field-intelligence.homepageCompositionTtlSec"
+                type="number"
+                min={60}
+                max={604800}
+                value={draftIntel.homepageCompositionTtlSec ?? 1800}
+                onChange={(e) => {
+                  const v = Number.parseInt(e.target.value, 10);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    homepageCompositionTtlSec: Number.isFinite(v) ? Math.max(60, v) : 1800,
+                  }));
+                }}
+                className={inputClassName(Boolean(fieldErrors["intelligence.homepageCompositionTtlSec"]))}
+              />
+            </FormField>
+            <FormField
+              label="Understanding Refresh Interval (s)"
+              htmlFor="field-intelligence.userUnderstandingRefreshIntervalSec"
+              error={fieldErrors["intelligence.userUnderstandingRefreshIntervalSec"]}
+            >
+              <input
+                id="field-intelligence.userUnderstandingRefreshIntervalSec"
+                type="number"
+                min={60}
+                max={604800}
+                value={draftIntel.userUnderstandingRefreshIntervalSec ?? 1800}
+                onChange={(e) => {
+                  const v = Number.parseInt(e.target.value, 10);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    userUnderstandingRefreshIntervalSec: Number.isFinite(v) ? Math.max(60, v) : 1800,
+                  }));
+                }}
+                className={inputClassName(
+                  Boolean(fieldErrors["intelligence.userUnderstandingRefreshIntervalSec"])
+                )}
+              />
+            </FormField>
+            <FormField
+              label="Catalog Sweep Pages / Sync"
+              htmlFor="field-intelligence.catalogSweepPagesPerInvocation"
+              error={fieldErrors["intelligence.catalogSweepPagesPerInvocation"]}
+            >
+              <input
+                id="field-intelligence.catalogSweepPagesPerInvocation"
+                type="number"
+                min={1}
+                max={20}
+                value={draftIntel.catalogSweepPagesPerInvocation ?? 3}
+                onChange={(e) => {
+                  const v = Number.parseInt(e.target.value, 10);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    catalogSweepPagesPerInvocation: Number.isFinite(v) ? Math.min(20, Math.max(1, v)) : 3,
+                  }));
+                }}
+                className={inputClassName(
+                  Boolean(fieldErrors["intelligence.catalogSweepPagesPerInvocation"])
+                )}
+              />
+            </FormField>
+            <FormField
+              label="Enrichment Max / Sync"
+              htmlFor="field-intelligence.catalogEnrichmentMaxPerInvocation"
+              error={fieldErrors["intelligence.catalogEnrichmentMaxPerInvocation"]}
+            >
+              <input
+                id="field-intelligence.catalogEnrichmentMaxPerInvocation"
+                type="number"
+                min={0}
+                max={20}
+                value={draftIntel.catalogEnrichmentMaxPerInvocation ?? 3}
+                onChange={(e) => {
+                  const v = Number.parseInt(e.target.value, 10);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    catalogEnrichmentMaxPerInvocation: Number.isFinite(v) ? Math.min(20, Math.max(0, v)) : 3,
+                  }));
+                }}
+                className={inputClassName(
+                  Boolean(fieldErrors["intelligence.catalogEnrichmentMaxPerInvocation"])
+                )}
+              />
+            </FormField>
+            <FormField
+              label="Enrichment Min Popularity"
+              htmlFor="field-intelligence.catalogEnrichmentMinPopularity"
+              error={fieldErrors["intelligence.catalogEnrichmentMinPopularity"]}
+            >
+              <input
+                id="field-intelligence.catalogEnrichmentMinPopularity"
+                type="number"
+                min={0}
+                max={10}
+                step="0.5"
+                value={draftIntel.catalogEnrichmentMinPopularity ?? 5.5}
+                onChange={(e) => {
+                  const v = Number.parseFloat(e.target.value);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    catalogEnrichmentMinPopularity: Number.isFinite(v)
+                      ? Math.min(10, Math.max(0, Number(v.toFixed(1))))
+                      : 5.5,
+                  }));
+                }}
+                className={inputClassName(
+                  Boolean(fieldErrors["intelligence.catalogEnrichmentMinPopularity"])
+                )}
+              />
+            </FormField>
+            <FormField
+              label="Stream Verification Cron Budget"
+              htmlFor="field-intelligence.streamVerificationCronBudget"
+              error={fieldErrors["intelligence.streamVerificationCronBudget"]}
+            >
+              <input
+                id="field-intelligence.streamVerificationCronBudget"
+                type="number"
+                min={0}
+                max={25}
+                value={draftIntel.streamVerificationCronBudget ?? 4}
+                onChange={(e) => {
+                  const v = Number.parseInt(e.target.value, 10);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    streamVerificationCronBudget: Number.isFinite(v) ? Math.min(25, Math.max(0, v)) : 4,
+                  }));
+                }}
+                className={inputClassName(
+                  Boolean(fieldErrors["intelligence.streamVerificationCronBudget"])
+                )}
+              />
+            </FormField>
+          </div>
         </div>
       </SectionCard>
 

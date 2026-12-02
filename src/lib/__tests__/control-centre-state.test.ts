@@ -793,14 +793,20 @@ test("getFeaturePresentation and assessFeatureCompatibility handle Experience In
   assert.equal(compat84.tier, "supported_installed");
 });
 
-test("describeValidationIssue and summarizePendingConfigChanges handle EI & Model Gateway policy changes", () => {
+test("describeValidationIssue and summarizePendingConfigChanges handle EI 3.0 & Model Gateway policy changes", () => {
   const issue = describeValidationIssue({
     field: "intelligence.dailyTokenBudget",
     message: "Daily token budget exceeds limit.",
   });
   assert.equal(issue.section, "intelligence");
-  assert.equal(issue.sectionLabel, "EI & Model Gateway");
+  assert.equal(issue.sectionLabel, "EI 3.0 & Model Gateway");
   assert.equal(issue.fieldLabel, "Daily Token Budget");
+
+  const v3Issue = describeValidationIssue({
+    field: "intelligence.catalogSweepPagesPerInvocation",
+    message: "Value must be <= 20.",
+  });
+  assert.equal(v3Issue.fieldLabel, "Catalog Sweep Pages / Sync");
 
   const baseIntel: import("../control-centre/types.ts").IntelligenceGatewayControlConfig = {
     globalPaused: false,
@@ -815,6 +821,8 @@ test("describeValidationIssue and summarizePendingConfigChanges handle EI & Mode
     taskRoutes: {},
     decision1FitConfidenceMin: 0.55,
     decision1ClassificationConfidenceMin: 0.6,
+    eiV3Enabled: true,
+    catalogIndexingEnabled: true,
   };
 
   const published: import("../control-centre/types.ts").ConfigPayload = {
@@ -869,6 +877,18 @@ test("describeValidationIssue and summarizePendingConfigChanges handle EI & Mode
   assert.equal(budgetDiff[0].category, "Intelligence");
   assert.ok(budgetDiff[0].effect.includes("1,500,000"));
   assert.ok(budgetDiff[0].effect.includes("Disabled models: 1"));
+
+  const v3PausedDraft: import("../control-centre/types.ts").ConfigPayload = {
+    ...published,
+    intelligence: {
+      ...baseIntel,
+      eiV3Enabled: false,
+    },
+  };
+  const v3Diff = summarizePendingConfigChanges(published, v3PausedDraft);
+  assert.equal(v3Diff.length, 1);
+  assert.equal(v3Diff[0].tone, "warning");
+  assert.ok(v3Diff[0].effect.includes("EI 3.0 paused"));
 });
 
 

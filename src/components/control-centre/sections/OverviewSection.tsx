@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import type { AdminOverview, PublishedConfigRecord } from "@/lib/control-centre/types";
+import type { AdminOverview, EiAdminOverview, PublishedConfigRecord } from "@/lib/control-centre/types";
 import type { AdminSectionId } from "@/lib/control-centre/error-normalization";
 import { formatLocalDateTime } from "@/lib/control-centre/format-datetime";
 import { isNoticeActiveNow } from "@/lib/control-centre/maintenance-state";
@@ -18,6 +18,7 @@ import {
 interface OverviewSectionProps {
   overview: AdminOverview;
   published: PublishedConfigRecord;
+  eiData?: EiAdminOverview | null;
   latestAndroidTag: string;
   latestAndroidVersionCode: number;
   dirty: boolean;
@@ -28,6 +29,7 @@ interface OverviewSectionProps {
 export function OverviewSection({
   overview,
   published,
+  eiData,
   latestAndroidTag,
   latestAndroidVersionCode,
   dirty,
@@ -90,6 +92,12 @@ export function OverviewSection({
     latestAndroidTag,
     latestAndroidVersionCode
   );
+  const intelCfg = published.config.intelligence;
+  const eiGatewayPaused = Boolean(intelCfg?.globalPaused);
+  const eiV3Enabled = intelCfg?.eiV3Enabled !== false && !eiGatewayPaused;
+  const v3Stats = eiData?.experienceIntelligenceV3;
+  const v3CatalogCount = v3Stats?.catalogCount ?? 0;
+  const v3RegPct = v3Stats?.regionalCoverage?.coveragePct;
 
   return (
     <div className="space-y-6">
@@ -135,7 +143,7 @@ export function OverviewSection({
           </div>
         </dl>
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <MetricCard
             label="Online Features"
             value={
@@ -259,6 +267,32 @@ export function OverviewSection({
             }
             actionHint="Configure update rules"
             onClick={() => onOpenSection("version")}
+          />
+          <MetricCard
+            label="Experience Intelligence 3.0"
+            value={
+              eiGatewayPaused
+                ? "Gateway paused"
+                : eiV3Enabled
+                ? v3CatalogCount > 0
+                  ? `${v3CatalogCount.toLocaleString("en-US")} titles`
+                  : "EI 3.0 active"
+                : "Cloud paused"
+            }
+            hint={
+              v3RegPct !== undefined
+                ? `${v3RegPct.toFixed(1)}% regional language/origin coverage · ${v3Stats?.profileCount ?? 0} profiles`
+                : eiV3Enabled
+                ? "Catalog indexing, regional discovery & personalized cloud composer running"
+                : "Falling back to deterministic local intelligence"
+            }
+            badge={
+              <StatusBadge tone={eiV3Enabled ? "success" : "warning"}>
+                {eiGatewayPaused ? "Paused" : eiV3Enabled ? "Active" : "Fallback"}
+              </StatusBadge>
+            }
+            actionHint="Manage EI 3.0 & Gateway"
+            onClick={() => onOpenSection("intelligence")}
           />
         </div>
       </SectionCard>

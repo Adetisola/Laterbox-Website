@@ -287,17 +287,38 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
       circuitFailureThreshold: "Circuit Breaker Threshold",
       circuitCooldownSec: "Circuit Breaker Cooldown (s)",
       projectQuotaCooldownSec: "Quota Cooldown (s)",
-      decision1FitConfidenceMin: "Decision 1 Fit Confidence Min",
-      decision1ClassificationConfidenceMin: "Decision 1 Classification Confidence Min",
+      decision1FitConfidenceMin: "Recommendation Fit Confidence Min",
+      decision1ClassificationConfidenceMin: "Catalog Classification Confidence Min",
+      eiV3Enabled: "Experience Intelligence 3.0 Cloud Engine",
+      userUnderstandingRefreshIntervalSec: "User Understanding Refresh Interval (s)",
+      userUnderstandingMinSignalsForRefresh: "Min Signals for Understanding Refresh",
+      homepageCompositionTtlSec: "Homepage Composition TTL (s)",
+      homepageCompositionStaleMaxSec: "Homepage Composition Stale Max (s)",
+      catalogIndexingEnabled: "Unified Catalog Indexing",
+      semanticRetrievalEnabled: "Semantic Vector Retrieval",
+      embeddingDimensionality: "Embedding Dimensionality",
+      maxComposeRefreshesPerUserPerHour: "Max Compose Refreshes / User / Hour",
+      catalogSweepPagesPerInvocation: "Catalog Sweep Pages / Sync",
+      catalogRefreshIntervalSec: "Catalog Refresh Interval (s)",
+      metadataFreshnessTtlSec: "Metadata Freshness TTL (s)",
+      hydrationMaxItemsPerInvocation: "Hydration Max Items / Sync",
+      geminiCatalogEnrichmentEnabled: "Gemini Catalog Enrichment",
+      catalogEnrichmentMaxPerInvocation: "Enrichment Max Items / Sync",
+      catalogEnrichmentMinPopularity: "Enrichment Min Popularity",
+      catalogWebSearchGroundingEnabled: "Catalog Web Grounding",
+      embeddingMaxPerInvocation: "Embedding Max Items / Sync",
+      streamVerificationEnabled: "Stream Availability Verification",
+      streamVerificationCronBudget: "Stream Verification Cron Budget",
+      allowUnknownStreamStatusInRecommendations: "Allow Unverified Streams in Recommendations",
     };
-    const fieldLabel = labelMap[sub] || (sub.startsWith("taskRoutes") ? "Task Model Routing" : "EI & Model Gateway");
+    const fieldLabel = labelMap[sub] || (sub.startsWith("taskRoutes") ? "Task Model Routing" : "EI 3.0 & Model Gateway");
     return {
       field,
       section: "intelligence",
-      sectionLabel: "EI & Model Gateway",
+      sectionLabel: "EI 3.0 & Model Gateway",
       fieldLabel,
       message: msg,
-      fixHint: "Verify model names, numeric budgets, confidence thresholds (0.0–0.99), and plain-text pause reason.",
+      fixHint: "Verify model names, numeric budgets, EI 3.0 intervals/thresholds, and plain-text pause reason.",
     };
   }
 

@@ -247,7 +247,7 @@ export function summarizePendingConfigChanges(
     });
   }
 
-  // 6b. Experience Intelligence & Model Gateway settings
+  // 6b. Experience Intelligence 3.0 & Model Gateway settings
   if (JSON.stringify(published.intelligence ?? null) !== JSON.stringify(draft.intelligence ?? null)) {
     const prevIntel = published.intelligence;
     const nextIntel = draft.intelligence;
@@ -255,20 +255,22 @@ export function summarizePendingConfigChanges(
       items.push({
         category: "Intelligence",
         title: nextIntel?.globalPaused
-          ? "Pausing Experience Intelligence & Model Gateway"
-          : "Resuming Experience Intelligence & Model Gateway",
+          ? "Pausing Experience Intelligence 3.0 & Model Gateway"
+          : "Resuming Experience Intelligence 3.0 & Model Gateway",
         effect: nextIntel?.globalPaused
-          ? `Server-side AI & cloud EI model calls will pause immediately${nextIntel.pausedReason ? ` (${nextIntel.pausedReason})` : ""}; Laterbox falls back to deterministic local intelligence.`
-          : "Server-side Model Gateway resumes cloud Assistant, recommendations, and media understanding.",
+          ? `Server-side AI & cloud EI 3.0 model calls will pause immediately${nextIntel.pausedReason ? ` (${nextIntel.pausedReason})` : ""}; Laterbox falls back to deterministic local intelligence.`
+          : "Server-side Model Gateway resumes cloud Assistant, EI 3.0 composition, and catalog understanding.",
         tone: nextIntel?.globalPaused ? "danger" : "success",
       });
     } else if (nextIntel) {
       const disabledCount = nextIntel.disabledModels?.length ?? 0;
+      const v3State = nextIntel.eiV3Enabled === false ? "EI 3.0 paused" : "EI 3.0 active";
+      const catState = nextIntel.catalogIndexingEnabled === false ? "Catalog sync off" : "Catalog sync on";
       items.push({
         category: "Intelligence",
-        title: "EI & Model Gateway policy updated",
-        effect: `Daily budget ${nextIntel.dailyTokenBudget.toLocaleString("en-US")} tokens · Monthly cap $${nextIntel.monthlyCostBudgetUsd.toFixed(2)} · Disabled models: ${disabledCount}.`,
-        tone: "neutral",
+        title: "EI 3.0 & Model Gateway policy updated",
+        effect: `${v3State} · ${catState} · Daily budget ${nextIntel.dailyTokenBudget.toLocaleString("en-US")} tokens · Monthly cap $${nextIntel.monthlyCostBudgetUsd.toFixed(2)} · Disabled models: ${disabledCount}.`,
+        tone: nextIntel.eiV3Enabled === false ? "warning" : "neutral",
       });
     }
   }
