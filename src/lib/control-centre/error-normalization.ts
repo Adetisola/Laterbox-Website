@@ -21,6 +21,7 @@ export interface NormalizedAdminError {
   validationErrors: ValidationErrorItem[];
   isConflict: boolean;
   isAuthError: boolean;
+  isQuotaError?: boolean;
 }
 
 export interface DescribedValidationIssue {
@@ -140,6 +141,8 @@ export function normalizeAdminApiError(
         "Another administrator published a newer revision while you were editing. Reload the latest configuration before publishing.";
     } else if (status === 422) {
       message = "The configuration contains invalid fields. Review the highlighted errors below.";
+    } else if (status === 429) {
+      message = "Too many requests right now. Please wait a moment before refreshing.";
     } else if (status >= 500) {
       message =
         "The Control Plane backend encountered an unexpected server error. Live settings were not modified and your local draft is preserved.";
@@ -157,6 +160,10 @@ export function normalizeAdminApiError(
     validationErrors,
     isConflict: status === 409,
     isAuthError: status === 401 || status === 403,
+    isQuotaError:
+      status === 429 ||
+      code === "firestore_quota_exceeded" ||
+      code === "firestore_rate_limited",
   };
 }
 

@@ -411,30 +411,97 @@ export function ControlCentreShell({
   const loadWorkspace = useCallback(async (withSpinner = false) => {
     if (withSpinner) setLoadingWorkspace(true);
     setReleasesLoading(true);
+    const STALE_KEY = "laterbox-cc-stale-workspace-v1";
     try {
       const me = await adminFetch<AdminPrincipal>("me");
       setPrincipal(me);
 
-      const [ov, cat, pub, revRes, audRes, relRes] = await Promise.all([
+      const [ovRes, catRes, pubRes, revRes, audRes, relRes] = await Promise.allSettled([
         adminFetch<AdminOverview>("overview"),
         adminFetch<CapabilitiesCatalog>("capabilities"),
         adminFetch<PublishedConfigRecord>("published"),
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30"),
         adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50"),
-        adminFetch<ReleaseCatalogueResponse>("releases").catch(() => null),
+        adminFetch<ReleaseCatalogueResponse>("releases"),
       ]);
 
-      setOverview(ov);
-      setCatalog(cat);
-      setPublished(pub);
-      setDraftConfig(structuredClone(pub.config));
-      setRevisions(revRes.revisions || []);
-      setAuditEvents(audRes.events || []);
-      if (relRes && Array.isArray(relRes.releases)) {
-        setReleases(relRes.releases);
+      const settled = [ovRes, catRes, pubRes, revRes, audRes];
+      const firstAuthFailure = settled.find(
+        (r): r is PromiseRejectedResult =>
+          r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
+      );
+      if (firstAuthFailure) {
+        setPrincipal(null);
+        return;
       }
-      setValidationErrors([]);
-      setValidationResult(null);
+
+      if (catRes.status === "fulfilled") {
+        setCatalog(catRes.value);
+      }
+      if (relRes.status === "fulfilled" && Array.isArray(relRes.value.releases)) {
+        setReleases(relRes.value.releases);
+      }
+      if (revRes.status === "fulfilled") {
+        setRevisions(revRes.value.revisions || []);
+      }
+      if (audRes.status === "fulfilled") {
+        setAuditEvents(audRes.value.events || []);
+      }
+
+      let ovValue = ovRes.status === "fulfilled" ? ovRes.value : null;
+      let pubValue = pubRes.status === "fulfilled" ? pubRes.value : null;
+      let usedStaleFallback = false;
+
+      if (ovValue && pubValue) {
+        try {
+          localStorage.setItem(
+            STALE_KEY,
+            JSON.stringify({ savedAt: Date.now(), overview: ovValue, published: pubValue })
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+      } else if (!ovValue || !pubValue) {
+        try {
+          const raw = localStorage.getItem(STALE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as { overview?: AdminOverview; published?: PublishedConfigRecord };
+            if (!ovValue && parsed.overview) {
+              ovValue = parsed.overview;
+              usedStaleFallback = true;
+            }
+            if (!pubValue && parsed.published) {
+              pubValue = parsed.published;
+              usedStaleFallback = true;
+            }
+          }
+        } catch {
+          // ignore corrupt storage
+        }
+      }
+
+      if (ovValue) setOverview(ovValue);
+      if (pubValue) {
+        setPublished(pubValue);
+        setDraftConfig(structuredClone(pubValue.config));
+      }
+
+      const firstFailure = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (firstFailure) {
+        const normalized = normalizeThrownError(firstFailure.reason, "Some Control Centre data could not be loaded.");
+        setBannerMessage({
+          kind: normalized.isQuotaError ? "warning" : "danger",
+          title: usedStaleFallback
+            ? "Showing cached configuration (live Firestore unavailable)"
+            : "Partial Control Centre load failure",
+          text: usedStaleFallback
+            ? `${normalized.message} Non-Firestore tools remain available; publishing is disabled until Firestore recovers.`
+            : normalized.message,
+        });
+      } else {
+        setValidationErrors([]);
+        setValidationResult(null);
+      }
       setPendingLeaveTarget(null);
       setPendingSectionAfterPublish(null);
       setAuthError(null);
@@ -444,7 +511,7 @@ export function ControlCentreShell({
         setPrincipal(null);
       } else {
         setBannerMessage({
-          kind: "danger",
+          kind: normalized.isQuotaError ? "warning" : "danger",
           title: "Unable to load Control Centre settings",
           text: normalized.message,
         });
@@ -463,7 +530,7 @@ export function ControlCentreShell({
     return () => window.clearTimeout(timer);
   }, [loadWorkspace]);
 
-  // Fetch Live Analytics initially (for Version Policy readiness as well) and poll every 45s on Analytics tab
+  // Fetch Live Analytics initially (for Version Policy readiness as well) and poll every 180s on Analytics tab
   useEffect(() => {
     if (!principal) return;
     if (activeSection !== "analytics" && activeSection !== "version") return;
@@ -481,7 +548,7 @@ export function ControlCentreShell({
       if (document.visibilityState === "visible") {
         void loadAnalytics(analyticsRange, true);
       }
-    }, 45_000);
+    }, 180_000);
 
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
@@ -497,25 +564,18 @@ export function ControlCentreShell({
     };
   }, [principal, activeSection, analyticsRange, loadAnalytics]);
 
-  // Fetch & poll EI 3.0 & Model Gateway telemetry on Overview and Intelligence tabs
+  // Fetch & poll EI 3.0 & Model Gateway telemetry only when viewing the Intelligence tab (180s interval)
   useEffect(() => {
-    if (!principal) return;
-    if (activeSection !== "intelligence" && activeSection !== "overview") return;
+    if (!principal || activeSection !== "intelligence") return;
     const initialTimer = window.setTimeout(() => {
-      void loadEiOverview(activeSection === "overview");
+      void loadEiOverview(false);
     }, 0);
-
-    if (activeSection !== "intelligence") {
-      return () => {
-        window.clearTimeout(initialTimer);
-      };
-    }
 
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void loadEiOverview(true);
       }
-    }, 45_000);
+    }, 180_000);
 
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
