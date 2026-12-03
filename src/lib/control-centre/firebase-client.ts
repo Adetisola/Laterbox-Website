@@ -17,9 +17,20 @@ export interface FirebaseWebConfigStatus {
   missingKeys: string[];
 }
 
+function resolveEffectiveAuthDomain(configuredDomain: string): string {
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname?.trim().toLowerCase();
+    if (host === "admin.laterbox.xyz" || host === "laterbox-control-centre.vercel.app") {
+      return host;
+    }
+  }
+  return configuredDomain;
+}
+
 function readFirebaseWebConfig() {
   const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim() ?? "";
-  const authDomain = process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim() ?? "";
+  const configuredAuthDomain = process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim() ?? "";
+  const authDomain = resolveEffectiveAuthDomain(configuredAuthDomain);
   const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim() ?? "";
   const appId = process.env.NEXT_PUBLIC_FIREBASE_APP_ID?.trim() ?? "";
 
