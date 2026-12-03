@@ -17,7 +17,7 @@ import {
   type SharedTitleMetadata,
 } from "../shared-title.ts";
 
-const SITE_ORIGIN = "https://laterbox-website.vercel.app";
+const SITE_ORIGIN = "https://laterbox.xyz";
 
 test("validateNeutralSharedTitleParams resolves neutral routes and rejects reserved provider names", () => {
   assert.deepEqual(validateNeutralSharedTitleParams("movie", "tt15239678"), {
@@ -76,7 +76,7 @@ test("neutral canonical URL, intent URL, and proxy URL never expose moviebox", (
   );
   assert.equal(
     buildAndroidIntentUrl(movieboxParams),
-    "intent://laterbox-website.vercel.app/series/abc_42#Intent;scheme=https;package=com.laterbox.app;end"
+    "intent://laterbox.xyz/series/abc_42#Intent;scheme=https;package=com.laterbox.app;end"
   );
   assert.equal(
     buildPosterProxyUrl(SITE_ORIGIN, movieboxParams),
@@ -152,7 +152,7 @@ test("buildSharedTitleNextMetadata emits dynamic OG & Twitter metadata for movie
     rating: "8.5",
     genres: ["Sci-Fi"],
     canonicalUrl: `${SITE_ORIGIN}/movie/9988`,
-    androidIntentUrl: "intent://laterbox-website.vercel.app/movie/9988#Intent;scheme=https;package=com.laterbox.app;end",
+    androidIntentUrl: "intent://laterbox.xyz/movie/9988#Intent;scheme=https;package=com.laterbox.app;end",
   };
 
   const movieHead = buildSharedTitleNextMetadata(movieMeta, SITE_ORIGIN);
@@ -215,7 +215,7 @@ test("buildSharedTitleNextMetadata emits dynamic OG & Twitter metadata for movie
     rating: "9.5",
     genres: ["Drama", "Crime"],
     canonicalUrl: `${SITE_ORIGIN}/series/tvmaze/169`,
-    androidIntentUrl: "intent://laterbox-website.vercel.app/series/tvmaze/169#Intent;scheme=https;package=com.laterbox.app;end",
+    androidIntentUrl: "intent://laterbox.xyz/series/tvmaze/169#Intent;scheme=https;package=com.laterbox.app;end",
   };
   const seriesHead = buildSharedTitleNextMetadata(seriesMeta, SITE_ORIGIN);
   const ogSeries = seriesHead.openGraph as {

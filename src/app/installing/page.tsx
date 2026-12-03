@@ -17,7 +17,7 @@ const SIDELOAD_STEPS = [
     step: "01",
     title: "Download the APK",
     description:
-      "Download the official Laterbox Universal APK (or ARM64 / ARM32 build) from laterbox.app or the official GitHub releases page.",
+      "Download the official Laterbox Universal APK (or ARM64 / ARM32 build) from laterbox.xyz or the official GitHub releases page.",
   },
   {
     step: "02",

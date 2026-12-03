@@ -148,7 +148,7 @@ export function buildCanonicalTitleUrl(
 
 export function buildAndroidIntentUrl(params: SharedTitleParams): string {
   const path = buildPublicRelativePath(params);
-  return `intent://laterbox-website.vercel.app/${path}#Intent;scheme=https;package=com.laterbox.app;end`;
+  return `intent://laterbox.xyz/${path}#Intent;scheme=https;package=com.laterbox.app;end`;
 }
 
 export function computePosterCacheVersion(posterUrl: string): string {
@@ -318,7 +318,7 @@ export function resolveSocialImageUrl(
 ): string {
   const origin = siteBaseUrl.replace(/\/+$/, "");
   const hasUsableOrigin = origin.startsWith("https://") || origin.startsWith("http://");
-  const safeOrigin = hasUsableOrigin ? origin : "https://laterbox-website.vercel.app";
+  const safeOrigin = hasUsableOrigin ? origin : "https://laterbox.xyz";
 
   if (meta.posterUrl && isPublicHttpsImageUrl(meta.posterUrl)) {
     return buildPosterProxyUrl(

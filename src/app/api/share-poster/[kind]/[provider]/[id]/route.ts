@@ -18,7 +18,7 @@ export const runtime = "nodejs";
 
 const ALLOWED_IMAGE_MIME = /^image\/(jpe?g|png|webp|avif|gif)(?:;|$)/i;
 const DEFAULT_SITE_URL =
-  (process.env.NEXT_PUBLIC_SITE_URL || "https://laterbox-website.vercel.app").replace(/\/+$/, "");
+  (process.env.NEXT_PUBLIC_SITE_URL || "https://laterbox.xyz").replace(/\/+$/, "");
 
 function parseMediaKind(raw: string): SharedMediaKind | null {
   const clean = raw.trim().toLowerCase();

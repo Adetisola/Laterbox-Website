@@ -139,10 +139,15 @@ export function getPublicDistributionRepoUrl(): string {
   return `https://github.com/${safe}`;
 }
 
+export const DEFAULT_PUBLIC_SITE_URL = "https://laterbox.xyz";
+
 export function getSiteBaseUrl(): string {
   const explicit = (process.env.NEXT_PUBLIC_SITE_URL || "").trim().replace(/\/+$/, "");
   if (explicit.startsWith("http://") || explicit.startsWith("https://")) {
     return explicit;
+  }
+  if (process.env.VERCEL_ENV === "production") {
+    return DEFAULT_PUBLIC_SITE_URL;
   }
   const prodHost = (process.env.VERCEL_PROJECT_PRODUCTION_URL || "").trim();
   if (prodHost) {
