@@ -70,7 +70,7 @@ export function isSameOriginMutationAllowed(headers: {
 export function getBackendApiBaseUrl(): string {
   const raw =
     process.env.LATERBOX_BACKEND_URL?.trim() ||
-    "https://laterbox-moviebox-api.vercel.app";
+    "https://api.laterbox.xyz";
   return raw.replace(/\/+$/, "");
 }
 
