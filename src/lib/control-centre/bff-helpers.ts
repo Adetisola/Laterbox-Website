@@ -41,30 +41,18 @@ export function resolveUpstreamAdminPath(targetPath: string): string {
   return `/config/v1/admin/${targetPath}`;
 }
 
-const TRUSTED_FORWARDED_HOSTS = new Set([
-  "admin.laterbox.xyz",
-  "laterbox-control-centre.vercel.app",
-]);
-
 export function isSameOriginMutationAllowed(headers: {
   origin?: string | null;
   host?: string | null;
-  xForwardedHost?: string | null;
   referer?: string | null;
 }): boolean {
   const host = headers.host?.trim().toLowerCase();
   if (!host) return false;
 
-  const forwardedHost = headers.xForwardedHost?.split(",")[0]?.trim().toLowerCase();
-  const effectiveHosts = new Set<string>([host]);
-  if (forwardedHost && TRUSTED_FORWARDED_HOSTS.has(forwardedHost)) {
-    effectiveHosts.add(forwardedHost);
-  }
-
   const checkUrlMatchesHost = (rawUrl: string): boolean => {
     try {
       const parsed = new URL(rawUrl);
-      return effectiveHosts.has(parsed.host.toLowerCase());
+      return parsed.host.toLowerCase() === host;
     } catch {
       return false;
     }
