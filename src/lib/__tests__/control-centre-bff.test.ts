@@ -55,6 +55,22 @@ test("isSameOriginMutationAllowed enforces same host/origin for mutating request
     true
   );
   assert.equal(isSameOriginMutationAllowed({ host: "laterbox-control-centre.vercel.app" }), false);
+  assert.equal(
+    isSameOriginMutationAllowed({
+      origin: "https://admin.laterbox.xyz",
+      host: "laterbox-admin-12345.europe-west2.run.app",
+      xForwardedHost: "admin.laterbox.xyz",
+    }),
+    true
+  );
+  assert.equal(
+    isSameOriginMutationAllowed({
+      origin: "https://evil.example.com",
+      host: "laterbox-admin-12345.europe-west2.run.app",
+      xForwardedHost: "evil.example.com",
+    }),
+    false
+  );
 });
 
 test("session cookie formatting and extraction sets HttpOnly, SameSite=Lax, and Secure when HTTPS", () => {

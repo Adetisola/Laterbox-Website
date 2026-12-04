@@ -17,6 +17,7 @@ export async function POST(req: NextRequest) {
     !isSameOriginMutationAllowed({
       origin: req.headers.get("origin"),
       host: req.headers.get("host"),
+      xForwardedHost: req.headers.get("x-forwarded-host"),
       referer: req.headers.get("referer"),
     })
   ) {
@@ -104,6 +105,7 @@ export async function DELETE(req: NextRequest) {
     !isSameOriginMutationAllowed({
       origin: req.headers.get("origin"),
       host: req.headers.get("host"),
+      xForwardedHost: req.headers.get("x-forwarded-host"),
       referer: req.headers.get("referer"),
     })
   ) {
