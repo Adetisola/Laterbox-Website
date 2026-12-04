@@ -1,8 +1,19 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   images: {
     formats: ["image/avif", "image/webp"],
+  },
+  async redirects() {
+    return [
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "www.laterbox.xyz" }],
+        destination: "https://laterbox.xyz/:path*",
+        permanent: true,
+      },
+    ];
   },
   async headers() {
     return [
