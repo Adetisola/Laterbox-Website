@@ -292,14 +292,20 @@ export function ControlCentreShell({
     [published, draftConfig]
   );
 
+  const ANALYTICS_POLL_INTERVAL_MS = 300_000;
+  const lastAnalyticsFetchAtRef = useRef<number>(0);
+  const lastEiFetchAtRef = useRef<number>(0);
+
   const loadAnalytics = useCallback(
-    async (range: AnalyticsRange, silent = false) => {
+    async (range: AnalyticsRange, silent = false, forceRefresh = false) => {
       if (!principal) return;
       if (!silent) setAnalyticsLoading(true);
       try {
+        const refreshParam = forceRefresh ? "&refresh=1" : "";
         const res = await adminFetch<AnalyticsOverview>(
-          `analytics/overview?range=${encodeURIComponent(range)}`
+          `analytics/overview?range=${encodeURIComponent(range)}${refreshParam}`
         );
+        lastAnalyticsFetchAtRef.current = Date.now();
         setAnalyticsData(res);
         setAnalyticsError(null);
       } catch (err) {
@@ -530,7 +536,7 @@ export function ControlCentreShell({
     return () => window.clearTimeout(timer);
   }, [loadWorkspace]);
 
-  // Fetch Live Analytics initially (for Version Policy readiness as well) and poll every 180s on Analytics tab
+  // Fetch Live Analytics initially (for Version Policy readiness as well) and poll every 300s on Analytics tab
   useEffect(() => {
     if (!principal) return;
     if (activeSection !== "analytics" && activeSection !== "version") return;
@@ -548,10 +554,13 @@ export function ControlCentreShell({
       if (document.visibilityState === "visible") {
         void loadAnalytics(analyticsRange, true);
       }
-    }, 180_000);
+    }, ANALYTICS_POLL_INTERVAL_MS);
 
     const onVisibility = () => {
-      if (document.visibilityState === "visible") {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastAnalyticsFetchAtRef.current >= ANALYTICS_POLL_INTERVAL_MS
+      ) {
         void loadAnalytics(analyticsRange, true);
       }
     };
@@ -564,21 +573,27 @@ export function ControlCentreShell({
     };
   }, [principal, activeSection, analyticsRange, loadAnalytics]);
 
-  // Fetch & poll EI 3.0 & Model Gateway telemetry only when viewing the Intelligence tab (180s interval)
+  // Fetch & poll EI 3.0 & Model Gateway telemetry only when viewing the Intelligence tab (300s interval)
   useEffect(() => {
     if (!principal || activeSection !== "intelligence") return;
     const initialTimer = window.setTimeout(() => {
+      lastEiFetchAtRef.current = Date.now();
       void loadEiOverview(false);
     }, 0);
 
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
+        lastEiFetchAtRef.current = Date.now();
         void loadEiOverview(true);
       }
-    }, 180_000);
+    }, ANALYTICS_POLL_INTERVAL_MS);
 
     const onVisibility = () => {
-      if (document.visibilityState === "visible") {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastEiFetchAtRef.current >= ANALYTICS_POLL_INTERVAL_MS
+      ) {
+        lastEiFetchAtRef.current = Date.now();
         void loadEiOverview(true);
       }
     };
@@ -1255,7 +1270,7 @@ export function ControlCentreShell({
                   loading={analyticsLoading}
                   error={analyticsError}
                   onRangeChange={(next) => setAnalyticsRange(next)}
-                  onRefresh={() => void loadAnalytics(analyticsRange, false)}
+                  onRefresh={() => void loadAnalytics(analyticsRange, false, true)}
                   draftConfig={draftConfig}
                   publishedConfig={published?.config ?? null}
                   onChange={updateDraft}
