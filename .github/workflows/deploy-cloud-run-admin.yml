@@ -1,0 +1,93 @@
+name: Deploy laterbox-admin to Cloud Run
+
+on:
+  push:
+    branches:
+      - control-centre
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_PROJECT_ID: gen-lang-client-0860665988
+  GCP_REGION: europe-west2
+  AR_REPOSITORY: laterbox
+  SERVICE_NAME: laterbox-admin
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/control-centre'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${{ env.GCP_REGION }}-docker.pkg.dev" --quiet
+
+      - name: Build and push container image
+        env:
+          IMAGE_URI: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.AR_REPOSITORY }}/${{ env.SERVICE_NAME }}:${{ github.sha }}
+        run: |
+          docker build \
+            --build-arg NEXT_PUBLIC_FIREBASE_API_KEY="${{ vars.NEXT_PUBLIC_FIREBASE_API_KEY }}" \
+            --build-arg NEXT_PUBLIC_FIREBASE_APP_ID="${{ vars.NEXT_PUBLIC_FIREBASE_APP_ID }}" \
+            --build-arg NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN="admin.laterbox.xyz" \
+            --build-arg NEXT_PUBLIC_FIREBASE_PROJECT_ID="${{ env.GCP_PROJECT_ID }}" \
+            -t "${IMAGE_URI}" .
+          docker push "${IMAGE_URI}"
+
+      - name: Deploy to Cloud Run
+        env:
+          IMAGE_URI: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.AR_REPOSITORY }}/${{ env.SERVICE_NAME }}:${{ github.sha }}
+        run: |
+          gcloud run deploy "${{ env.SERVICE_NAME }}" \
+            --project="${{ env.GCP_PROJECT_ID }}" \
+            --region="${{ env.GCP_REGION }}" \
+            --image="${IMAGE_URI}" \
+            --platform=managed \
+            --service-account="laterbox-admin-sa@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
+            --allow-unauthenticated \
+            --port=8080 \
+            --cpu=1 \
+            --memory=512Mi \
+            --concurrency=40 \
+            --min-instances=0 \
+            --max-instances=3 \
+            --timeout=60 \
+            --cpu-throttling \
+            --set-env-vars="LATERBOX_BACKEND_URL=https://api.laterbox.xyz,NEXT_PUBLIC_FIREBASE_PROJECT_ID=${{ env.GCP_PROJECT_ID }},NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=admin.laterbox.xyz" \
+            --labels="managed-by=github-actions,service=laterbox-admin,commit=${{ github.sha }}"
+
+      - name: Verify deployed revision health
+        run: |
+          SERVICE_URL="$(gcloud run services describe "${{ env.SERVICE_NAME }}" --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" --format='value(status.url)')"
+          REVISION="$(gcloud run services describe "${{ env.SERVICE_NAME }}" --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" --format='value(status.latestReadyRevisionName)')"
+          echo "Deployed revision=${REVISION} url=${SERVICE_URL} commit=${{ github.sha }}"
+          curl --fail --silent --show-error --max-time 15 "${SERVICE_URL}/api/health"
+          echo ""
