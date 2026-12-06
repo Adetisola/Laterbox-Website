@@ -148,7 +148,7 @@ export function buildCanonicalTitleUrl(
 
 export function buildAndroidIntentUrl(params: SharedTitleParams): string {
   const path = buildPublicRelativePath(params);
-  return `intent://laterbox-website.vercel.app/${path}#Intent;scheme=https;package=com.laterbox.app;end`;
+  return `intent://laterbox.xyz/${path}#Intent;scheme=https;package=com.laterbox.app;end`;
 }
 
 export function computePosterCacheVersion(posterUrl: string): string {
@@ -207,6 +207,69 @@ function defaultMetadata(
   };
 }
 
+export function isPrivateOrLocalIpLiteral(hostOrIp: string): boolean {
+  let clean = hostOrIp.trim().toLowerCase();
+  if (clean.startsWith("[") && clean.endsWith("]")) {
+    clean = clean.slice(1, -1);
+  }
+  const zoneIdx = clean.indexOf("%");
+  if (zoneIdx !== -1) {
+    clean = clean.slice(0, zoneIdx);
+  }
+  if (!clean) return true;
+
+  if (
+    clean === "localhost" ||
+    clean.endsWith(".local") ||
+    clean.endsWith(".internal") ||
+    clean.endsWith(".localdomain")
+  ) {
+    return true;
+  }
+
+  // Obfuscated single integer / hex host literals (e.g., 2130706433 or 0x7f000001)
+  if (/^\d+$/.test(clean) || /^0x[0-9a-f]+$/i.test(clean)) {
+    return true;
+  }
+
+  // IPv4 literal checks
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(clean);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) || // CGNAT 100.64.0.0/10
+      (a === 169 && b === 254) || // Link-local & cloud metadata
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  // IPv6 literal checks (loopback ::1, unspecified ::, ULA fc00::/7, link-local fe80::/10, multicast ff00::/8, IPv4-mapped ::ffff:...)
+  if (clean.includes(":")) {
+    if (clean === "::" || clean === "::1" || clean === "0:0:0:0:0:0:0:1" || clean === "0:0:0:0:0:0:0:0") {
+      return true;
+    }
+    if (clean.startsWith("fc") || clean.startsWith("fd")) return true;
+    if (/^fe[89ab][0-9a-f]?:/i.test(clean)) return true;
+    if (clean.startsWith("ff")) return true;
+    if (clean.includes("::ffff:") || clean.startsWith("::ffff:")) {
+      const mapped = clean.split("::ffff:").pop() || "";
+      return mapped.includes(".") ? isPrivateOrLocalIpLiteral(mapped) : true;
+    }
+    return false;
+  }
+
+  return false;
+}
+
 export function isPublicHttpsImageUrl(raw: unknown): raw is string {
   if (typeof raw !== "string") return false;
   const trimmed = raw.trim();
@@ -216,18 +279,8 @@ export function isPublicHttpsImageUrl(raw: unknown): raw is string {
     if (parsed.protocol !== "https:") return false;
     if (parsed.username || parsed.password) return false;
     const host = parsed.hostname.toLowerCase();
-    if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
-      return false;
-    }
-    if (
-      host === "::1" ||
-      host.startsWith("127.") ||
-      host.startsWith("10.") ||
-      host.startsWith("192.168.") ||
-      host.startsWith("169.254.") ||
-      host.startsWith("0.") ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-    ) {
+    if (!host) return false;
+    if (isPrivateOrLocalIpLiteral(host)) {
       return false;
     }
     return true;
@@ -265,7 +318,7 @@ export function resolveSocialImageUrl(
 ): string {
   const origin = siteBaseUrl.replace(/\/+$/, "");
   const hasUsableOrigin = origin.startsWith("https://") || origin.startsWith("http://");
-  const safeOrigin = hasUsableOrigin ? origin : "https://laterbox-website.vercel.app";
+  const safeOrigin = hasUsableOrigin ? origin : "https://laterbox.xyz";
 
   if (meta.posterUrl && isPublicHttpsImageUrl(meta.posterUrl)) {
     return buildPosterProxyUrl(
@@ -556,7 +609,13 @@ async function fetchBackendDetailMetadata(
   params: SharedTitleParams,
   base: SharedTitleMetadata
 ): Promise<SharedTitleMetadata | null> {
-  if (params.provider !== "moviebox" && params.provider !== "canonical") return null;
+  if (
+    params.provider !== "moviebox" &&
+    params.provider !== "canonical" &&
+    params.provider !== "tmdb"
+  ) {
+    return null;
+  }
   const apiBase = (process.env.LATERBOX_MOVIEBOX_API_URL || "").trim().replace(/\/+$/, "");
   if (!apiBase.startsWith("https://") && !apiBase.startsWith("http://")) return null;
 
@@ -570,8 +629,14 @@ async function fetchBackendDetailMetadata(
     if (shareKey) {
       headers["X-Laterbox-Share-Key"] = shareKey;
     }
+    const query = new URLSearchParams();
+    if (params.provider === "tmdb" || params.provider === "canonical") {
+      query.set("provider", params.provider);
+      query.set("kind", params.kind);
+    }
+    const qs = query.toString();
     const res = await fetch(
-      `${apiBase}/share/v1/title/${encodeURIComponent(params.id)}`,
+      `${apiBase}/share/v1/title/${encodeURIComponent(params.id)}${qs ? `?${qs}` : ""}`,
       {
         headers,
         next: { revalidate: 1800 },
@@ -597,7 +662,11 @@ export async function resolveSharedTitleMetadata(
   if (params.provider === "ia") {
     return (await fetchInternetArchiveFallback(params, base)) ?? base;
   }
-  if (params.provider === "moviebox" || params.provider === "canonical") {
+  if (
+    params.provider === "moviebox" ||
+    params.provider === "canonical" ||
+    params.provider === "tmdb"
+  ) {
     return (await fetchBackendDetailMetadata(params, base)) ?? base;
   }
   return base;

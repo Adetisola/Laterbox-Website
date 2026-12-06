@@ -1,10 +1,13 @@
+import dns from "node:dns/promises";
 import { NextRequest, NextResponse } from "next/server";
 import {
   getOptimizedFallbackPoster,
   MAX_UPSTREAM_POSTER_BYTES,
+  OG_ABSOLUTE_MAX_BYTES,
   optimizePosterToOgJpeg,
 } from "@/lib/share-poster-optimizer";
 import {
+  isPrivateOrLocalIpLiteral,
   isPublicHttpsImageUrl,
   resolveSharedTitleMetadata,
   validateSharedTitleParams,
@@ -15,7 +18,7 @@ export const runtime = "nodejs";
 
 const ALLOWED_IMAGE_MIME = /^image\/(jpe?g|png|webp|avif|gif)(?:;|$)/i;
 const DEFAULT_SITE_URL =
-  (process.env.NEXT_PUBLIC_SITE_URL || "https://laterbox-website.vercel.app").replace(/\/+$/, "");
+  (process.env.NEXT_PUBLIC_SITE_URL || "https://laterbox.xyz").replace(/\/+$/, "");
 
 function parseMediaKind(raw: string): SharedMediaKind | null {
   const clean = raw.trim().toLowerCase();
@@ -37,11 +40,24 @@ async function fallbackImageResponse(): Promise<NextResponse> {
   });
 }
 
+async function hostnameResolvesToPublicIp(hostname: string): Promise<boolean> {
+  if (isPrivateOrLocalIpLiteral(hostname)) return false;
+  try {
+    const records = await dns.lookup(hostname, { all: true, verbatim: true });
+    if (!records || records.length === 0) return false;
+    return records.every((rec) => !isPrivateOrLocalIpLiteral(rec.address));
+  } catch {
+    return false;
+  }
+}
+
 async function fetchSafeRemoteImage(initialUrl: string): Promise<Response | null> {
   let currentUrl = initialUrl;
 
   for (let hop = 0; hop <= 2; hop += 1) {
     if (!isPublicHttpsImageUrl(currentUrl)) return null;
+    const host = new URL(currentUrl).hostname;
+    if (!(await hostnameResolvesToPublicIp(host))) return null;
 
     const res = await fetch(currentUrl, {
       method: "GET",
@@ -120,6 +136,9 @@ export async function GET(
     }
 
     const optimized = await optimizePosterToOgJpeg(new Uint8Array(rawBytes));
+    if (optimized.buffer.byteLength >= OG_ABSOLUTE_MAX_BYTES) {
+      return fallbackImageResponse();
+    }
     return new NextResponse(new Uint8Array(optimized.buffer), {
       status: 200,
       headers: {

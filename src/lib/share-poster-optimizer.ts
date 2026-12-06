@@ -29,6 +29,16 @@ const ENCODE_STEPS: ReadonlyArray<{
     maxHeight: 560,
     qualities: [65, 50, 36],
   },
+  {
+    maxWidth: 320,
+    maxHeight: 420,
+    qualities: [55, 42, 30],
+  },
+  {
+    maxWidth: 240,
+    maxHeight: 320,
+    qualities: [50, 35, 25],
+  },
 ];
 
 const FALLBACK_BG = { r: 20, g: 20, b: 20 } as const;

@@ -17,7 +17,7 @@ import {
   type SharedTitleMetadata,
 } from "../shared-title.ts";
 
-const SITE_ORIGIN = "https://laterbox-website.vercel.app";
+const SITE_ORIGIN = "https://laterbox.xyz";
 
 test("validateNeutralSharedTitleParams resolves neutral routes and rejects reserved provider names", () => {
   assert.deepEqual(validateNeutralSharedTitleParams("movie", "tt15239678"), {
@@ -76,7 +76,7 @@ test("neutral canonical URL, intent URL, and proxy URL never expose moviebox", (
   );
   assert.equal(
     buildAndroidIntentUrl(movieboxParams),
-    "intent://laterbox-website.vercel.app/series/abc_42#Intent;scheme=https;package=com.laterbox.app;end"
+    "intent://laterbox.xyz/series/abc_42#Intent;scheme=https;package=com.laterbox.app;end"
   );
   assert.equal(
     buildPosterProxyUrl(SITE_ORIGIN, movieboxParams),
@@ -152,7 +152,7 @@ test("buildSharedTitleNextMetadata emits dynamic OG & Twitter metadata for movie
     rating: "8.5",
     genres: ["Sci-Fi"],
     canonicalUrl: `${SITE_ORIGIN}/movie/9988`,
-    androidIntentUrl: "intent://laterbox-website.vercel.app/movie/9988#Intent;scheme=https;package=com.laterbox.app;end",
+    androidIntentUrl: "intent://laterbox.xyz/movie/9988#Intent;scheme=https;package=com.laterbox.app;end",
   };
 
   const movieHead = buildSharedTitleNextMetadata(movieMeta, SITE_ORIGIN);
@@ -215,7 +215,7 @@ test("buildSharedTitleNextMetadata emits dynamic OG & Twitter metadata for movie
     rating: "9.5",
     genres: ["Drama", "Crime"],
     canonicalUrl: `${SITE_ORIGIN}/series/tvmaze/169`,
-    androidIntentUrl: "intent://laterbox-website.vercel.app/series/tvmaze/169#Intent;scheme=https;package=com.laterbox.app;end",
+    androidIntentUrl: "intent://laterbox.xyz/series/tvmaze/169#Intent;scheme=https;package=com.laterbox.app;end",
   };
   const seriesHead = buildSharedTitleNextMetadata(seriesMeta, SITE_ORIGIN);
   const ogSeries = seriesHead.openGraph as {
@@ -323,6 +323,60 @@ test("isPublicHttpsImageUrl blocks non-https, localhost, metadata, and private I
   assert.equal(isPublicHttpsImageUrl("https://172.16.5.4/internal.png"), false);
   assert.equal(isPublicHttpsImageUrl("https://192.168.1.1/internal.png"), false);
   assert.equal(isPublicHttpsImageUrl("https://user:pass@cdn.example.com/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[::1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[fc00::1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[fd12:3456:789a::1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[fe80::1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[::ffff:127.0.0.1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://2130706433/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://0x7f000001/poster.jpg"), false);
+});
+
+test("resolveSharedTitleMetadata supports tmdb and canonical providers via backend share endpoint", async () => {
+  const prevUrl = process.env.LATERBOX_MOVIEBOX_API_URL;
+  const prevKey = process.env.LATERBOX_SHARE_METADATA_KEY;
+  process.env.LATERBOX_MOVIEBOX_API_URL = "https://laterbox-moviebox-api.vercel.app/";
+  process.env.LATERBOX_SHARE_METADATA_KEY = "test-share-key";
+
+  const seenUrls: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    seenUrls.push(String(input));
+    return new Response(
+      JSON.stringify({
+        subject_id: "157336",
+        subject_type: 1,
+        title: "Interstellar",
+        description: "Explorers travel through a wormhole.",
+        stills: { url: "https://image.tmdb.org/t/p/w1280/interstellar.jpg" },
+        release_date: "2014-11-05",
+        imdb_rating: "8.7",
+        genre: "Sci-Fi, Drama",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const tmdbMeta = await resolveSharedTitleMetadata(
+      { kind: "movie", provider: "tmdb", id: "157336" },
+      SITE_ORIGIN
+    );
+    assert.equal(tmdbMeta.title, "Interstellar");
+    assert.equal(tmdbMeta.posterUrl, "https://image.tmdb.org/t/p/w1280/interstellar.jpg");
+    assert.ok(seenUrls[0].includes("/share/v1/title/157336?provider=tmdb&kind=movie"));
+
+    const canonMeta = await resolveSharedTitleMetadata(
+      { kind: "series", provider: "canonical", id: "canon_show_1" },
+      SITE_ORIGIN
+    );
+    assert.equal(canonMeta.title, "Interstellar");
+    assert.ok(seenUrls[1].includes("/share/v1/title/canon_show_1?provider=canonical&kind=series"));
+  } finally {
+    globalThis.fetch = origFetch;
+    process.env.LATERBOX_MOVIEBOX_API_URL = prevUrl;
+    process.env.LATERBOX_SHARE_METADATA_KEY = prevKey;
+  }
 });
 
 test("assetlinks.json declares com.laterbox.app with production SHA-256 fingerprint", () => {

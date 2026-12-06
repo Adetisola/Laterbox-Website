@@ -7,7 +7,7 @@ import { SUPPORT_EMAIL } from "@/lib/releases";
 export const metadata: Metadata = {
   title: "Privacy Policy",
   description:
-    "How Laterbox handles local-first data, optional user accounts and cloud sync, hybrid Experience Intelligence 2.0, Google Gemini Model Gateway processing, retention, and deletion rights.",
+    "How Laterbox handles local-first data, optional user accounts and cloud sync, Experience Intelligence 3.0 cloud personalization, Movies & Library search queries, Google Gemini processing, consent opt-out, and deletion rights.",
 };
 
 export default function PrivacyPolicyPage() {
@@ -25,15 +25,16 @@ export default function PrivacyPolicyPage() {
               Laterbox Privacy Policy
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-              Last updated: November 28, 2026
+              Last updated: December 1, 2026
             </p>
             <p className="mt-4 text-base leading-relaxed text-[var(--text-secondary)]">
-              Laterbox is a local-first Android application with optional user accounts, hybrid
-              Experience Intelligence, and zero advertising SDKs or third-party ad trackers. By
-              using Laterbox, you confirm that you are at least 18 years of age. This policy
-              explains what remains locally on your device, what is synchronized when you use an
-              optional account or cloud intelligence features, how our backend Model Gateway works
-              with Google AI models, and how you can delete your cloud or local data.
+              Laterbox is a local-first Android application with optional user accounts, Cloud
+              Personalization powered by Experience Intelligence 3.0, and zero advertising SDKs or
+              third-party ad trackers. By using Laterbox, you confirm that you are at least 18 years
+              of age. This policy explains what remains locally on your device, what behavioral
+              telemetry and search queries are processed when Cloud Personalization is enabled, how
+              our backend Model Gateway works with Google Gemini models, and how you can opt out or
+              delete your cloud data.
             </p>
           </header>
 
@@ -54,7 +55,7 @@ export default function PrivacyPolicyPage() {
                 Settings → Account &amp; Cloud Sync
               </strong>
               . When signed in, your library metadata, collections, watchlist, viewing progress,
-              title likes/dislikes, safe preferences, and Experience Intelligence profile are
+              title likes/dislikes, privacy preferences, and Experience Intelligence profile are
               synchronized to Google Cloud Firestore under an isolated per-account identifier so
               they stay consistent across your devices. Signing out isolates and clears
               account-scoped local database records on that device.
@@ -71,48 +72,70 @@ export default function PrivacyPolicyPage() {
 
           <section className="space-y-3">
             <h2 className="font-editorial text-2xl font-medium text-[var(--text-primary)]">
-              2. Hybrid Experience Intelligence 2.0 &amp; AI Processing
+              2. Experience Intelligence 3.0 &amp; Cloud Personalization
             </h2>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-              Personalization and discovery are built directly into Laterbox as Experience
-              Intelligence 2.0. To deliver relevant recommendations, media understanding, smart
-              notification copy, voice transcription, and Assistant responses seamlessly online and
-              offline:
+              Experience Intelligence 3.0 powers cloud-native taste understanding and personalized
+              Movies &amp; TV discovery across Android and Laterbox&apos;s cloud backend:
             </p>
             <ul className="list-disc pl-5 space-y-2 text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
-                  Interaction Signals &amp; Understanding Profiles:
+                  Behavioral Telemetry &amp; Search Queries (When Consented):
                 </strong>{" "}
-                Laterbox logs bounded behavioral signals (such as title likes/dislikes, watch
-                completion, rewatches, watchlist updates, viewing reminders, saves, and
-                privacy-sanitized topic cues) locally and synchronizes queued signal batches with
-                Laterbox&apos;s Experience Intelligence backend stored in Cloud Firestore. Raw
-                plaintext search queries, private personal notes, and collection names are excluded
-                from discovery signals.
+                When{" "}
+                <strong className="font-medium text-[var(--text-primary)]">
+                  Cloud Personalization
+                </strong>{" "}
+                is enabled (on by default for new installs), Laterbox collects and uploads
+                behavioral events—including{" "}
+                <strong className="font-medium text-[var(--text-primary)]">
+                  Movies and personal Library search queries
+                </strong>{" "}
+                (submitted queries, refinements, filter selections, and opened results), discovery
+                interactions (Hero Spotlight, Surprise Me, and rail clicks), playback lifecycle
+                signals (starts, pauses, seeks, segment skips, completion, actual watch duration,
+                autoplay acceptance/rejection, and abandonment), downloads, collections organization,
+                session boundaries, and recommendation impressions/outcomes. Private user notes remain
+                excluded from behavioral signals.
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
-                  Backend Model Gateway (Google Gemini &amp; Decision Models):
+                  Google Gemini &amp; Cloud Catalog Processing:
                 </strong>{" "}
-                All cloud AI operations—including Assistant chat, smart reminder digests, audio
-                voice transcription, catalog metadata enrichment, taste synthesis, and recommendation
-                scoring—route exclusively through Laterbox&apos;s authenticated backend Model Gateway
-                using Google Gemini and Decision models. No Google AI API keys are embedded inside
-                the Android application.
+                All cloud AI operations—including user taste synthesis, semantic catalog embeddings,
+                personalized homepage composition, Assistant chat, smart reminder digests, and voice
+                transcription—run strictly through Laterbox&apos;s authenticated backend Model Gateway
+                using Google Gemini and Decision models. No Google AI API keys are ever shipped
+                inside the Android app.
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
-                  Opt-In Assistant Taste Context:
+                  Consent Control &amp; Effect of Withdrawal:
+                </strong>{" "}
+                You may opt out of Cloud Personalization at any time via the disclosure banner in
+                Movies, under{" "}
+                <strong className="font-medium text-[var(--text-primary)]">
+                  Settings → About Laterbox → Cloud Personalization
+                </strong>
+                , or under{" "}
+                <strong className="font-medium text-[var(--text-primary)]">
+                  Settings → Reminders &amp; AI → Cloud Personalization
+                </strong>
+                . Withdrawing consent immediately stops pending cloud behavioral/search uploads,
+                invalidates cached personalized cloud homepage snapshots, and falls back cleanly to
+                local / non-personalized discovery. Dismissing the introductory banner acknowledges
+                the notice without withdrawing or altering your consent choice.
+              </li>
+              <li>
+                <strong className="font-medium text-[var(--text-primary)]">
+                  Opt-In Assistant Taste Context (Separate Control):
                 </strong>{" "}
                 Sharing your synthesized taste summary with Laterbox Assistant under{" "}
                 <strong className="font-medium text-[var(--text-primary)]">
                   Settings → Reminders &amp; AI → Share Taste Context with Assistant
                 </strong>{" "}
-                is disabled by default. Only when enabled does Laterbox include bounded,
-                non-sensitive interest, tonal, and like/dislike cues in Assistant requests; your
-                raw library and collection inventory remain isolated unless you specifically query
-                them in chat.
+                is disabled by default and operates independently from Cloud Personalization.
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
@@ -172,6 +195,17 @@ export default function PrivacyPolicyPage() {
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
+                  Playback Segment Timestamps (IntroDB &amp; SkipDB):
+                </strong>{" "}
+                Playback segment data is provided by IntroDB (<code>introdb.app</code>) and SkipDB
+                (<code>skipdb.tv</code>), helping power Laterbox&apos;s intelligent intro, recap
+                and credits skipping via read-only timestamp lookups (no personal watch history is
+                sent to segment providers). Segment data from IntroDB and SkipDB is made available
+                under the Open Database License (ODbL 1.0; SkipDB also includes Service Provider
+                Reciprocity for derivative databases).
+              </li>
+              <li>
+                <strong className="font-medium text-[var(--text-primary)]">
                   Updates &amp; Website Downloads:
                 </strong>{" "}
                 Android APKs and differential patches are published on GitHub Releases for{" "}
@@ -182,18 +216,36 @@ export default function PrivacyPolicyPage() {
 
           <section className="space-y-3">
             <h2 className="font-editorial text-2xl font-medium text-[var(--text-primary)]">
-              5. Retention, Deletion &amp; Privacy Controls
+              5. Retention, Deletion, Third-Party Processing &amp; Privacy Controls
             </h2>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-              Synced user understanding profiles, signal ledgers, and cross-device snapshots are
-              retained in Cloud Firestore while active or until deleted by you. You can permanently
-              erase your synced cloud intelligence profile, signal ledger, and account sync data at
-              any time via{" "}
+              Synced user understanding profiles, raw behavioral events, search queries, feedback
+              records, cached homepage compositions, and cross-device snapshots are retained in
+              Cloud Firestore while Cloud Personalization or your account sync is active or until
+              deleted by you. You can permanently erase your synced cloud personalization data at any
+              time via{" "}
+              <strong className="font-medium text-[var(--text-primary)]">
+                Settings → About Laterbox → Delete Cloud Personalization Data
+              </strong>
+              ,{" "}
+              <strong className="font-medium text-[var(--text-primary)]">
+                Settings → Reminders &amp; AI → Delete Cloud Personalization Data
+              </strong>
+              , or{" "}
               <strong className="font-medium text-[var(--text-primary)]">
                 Settings → Account &amp; Cloud Sync → Delete Cloud Sync &amp; Intelligence Data
-              </strong>
-              . Local database signals are bounded to 30 days / 500 records on-device and can be
-              wiped cleanly by signing out or clearing Android app data.
+              </strong>{" "}
+              (powered by <code>DELETE /ei/v3/account/data</code>). Deletion purges active
+              profiles, ingested signals, search records, cached snapshots, and feedback immediately
+              from active storage; temporary encrypted backups expire on standard rotation.
+            </p>
+            <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
+              Cloud AI inference, semantic embeddings, and storage rely on third-party infrastructure
+              operated by Google (Google Cloud Firestore / Firebase Authentication and Google Gemini
+              APIs routed exclusively via Laterbox&apos;s backend). Processing may occur on servers
+              outside your home country subject to Google&apos;s security and privacy commitments.
+              Local database signals are bounded to 30 days / 500 records on-device and can be wiped
+              cleanly by opting out, signing out, or clearing Android app data.
             </p>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
               Operational analytics records carry a 45-day expiration target (<code>expireAt</code>)
