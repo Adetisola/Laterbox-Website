@@ -53,18 +53,20 @@ export type ReleaseFetchErrorKind =
   | "not_found"
   | "invalid";
 
+interface ReleaseFetchError {
+  ok: false;
+  repo: string;
+  kind: ReleaseFetchErrorKind;
+  message: string;
+}
+
 export type LatestReleaseResult =
   | {
       ok: true;
       repo: string;
       latest: LaterboxRelease | null;
     }
-  | {
-      ok: false;
-      repo: string;
-      kind: ReleaseFetchErrorKind;
-      message: string;
-    };
+  | ReleaseFetchError;
 
 export type ChangelogPageResult =
   | {
@@ -77,12 +79,7 @@ export type ChangelogPageResult =
       hasPrevPage: boolean;
       totalPages: number | null;
     }
-  | {
-      ok: false;
-      repo: string;
-      kind: ReleaseFetchErrorKind;
-      message: string;
-    };
+  | ReleaseFetchError;
 
 export type SingleReleaseResult =
   | {
@@ -91,12 +88,7 @@ export type SingleReleaseResult =
       release: LaterboxRelease;
       latest: LaterboxRelease | null;
     }
-  | {
-      ok: false;
-      repo: string;
-      kind: ReleaseFetchErrorKind;
-      message: string;
-    };
+  | ReleaseFetchError;
 
 interface GitHubAssetRaw {
   id?: number;
@@ -284,52 +276,43 @@ function classifyApkAsset(asset: GitHubAssetRaw, extraHashes: Record<string, str
     ? rawDigest
     : extraHashes[name] || null;
 
-  if (lower.includes("arm64")) {
-    return {
-      key: "arm64",
-      label: "ARM64 APK",
-      shortLabel: "ARM64",
-      architectureNote: "arm64-v8a · Modern 64-bit Android devices",
-      filename: name,
-      downloadUrl,
-      sizeBytes: size,
-      sizeFormatted: formatBytes(size),
-      sha256,
-      recommended: false,
-    };
-  }
+  const variant: Pick<ReleaseApkAsset, "key" | "label" | "shortLabel" | "architectureNote" | "recommended"> | null =
+    lower.includes("arm64")
+      ? {
+          key: "arm64",
+          label: "ARM64 APK",
+          shortLabel: "ARM64",
+          architectureNote: "arm64-v8a · Modern 64-bit Android devices",
+          recommended: false,
+        }
+      : lower.includes("arm32") || lower.includes("armeabi")
+        ? {
+            key: "arm32",
+            label: "ARM32 APK",
+            shortLabel: "ARM32",
+            architectureNote: "armeabi-v7a · 32-bit Android devices",
+            recommended: false,
+          }
+        : lower.includes("universal") || lower === "app-release.apk"
+          ? {
+              key: "universal",
+              label: "Universal APK",
+              shortLabel: "Universal",
+              architectureNote: "arm64-v8a + armeabi-v7a · Recommended for all devices",
+              recommended: true,
+            }
+          : null;
 
-  if (lower.includes("arm32") || lower.includes("armeabi")) {
-    return {
-      key: "arm32",
-      label: "ARM32 APK",
-      shortLabel: "ARM32",
-      architectureNote: "armeabi-v7a · 32-bit Android devices",
-      filename: name,
-      downloadUrl,
-      sizeBytes: size,
-      sizeFormatted: formatBytes(size),
-      sha256,
-      recommended: false,
-    };
-  }
+  if (!variant) return null;
 
-  if (lower.includes("universal") || lower === "app-release.apk") {
-    return {
-      key: "universal",
-      label: "Universal APK",
-      shortLabel: "Universal",
-      architectureNote: "arm64-v8a + armeabi-v7a · Recommended for all devices",
-      filename: name,
-      downloadUrl,
-      sizeBytes: size,
-      sizeFormatted: formatBytes(size),
-      sha256,
-      recommended: true,
-    };
-  }
-
-  return null;
+  return {
+    ...variant,
+    filename: name,
+    downloadUrl,
+    sizeBytes: size,
+    sizeFormatted: formatBytes(size),
+    sha256,
+  };
 }
 
 export function compareSemverDesc(aTag: string, bTag: string): number {

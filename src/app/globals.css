@@ -16,8 +16,6 @@
   --accent-container: #332019;
   --accent-on: #FFFFFF;
   --status-success: #4CAF50;
-  --status-warning: #F59E0B;
-  --status-danger: #E55A50;
 
   /* Sunlit 15% Ambient Lighting & Soft Paper Tokens */
   --glow-rgb: 224, 112, 72;
@@ -52,7 +50,6 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-rebound: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-spring-bounce: cubic-bezier(0.34, 1.4, 0.64, 1);
   color-scheme: dark;
 }
 
@@ -72,8 +69,6 @@
   --accent-container: #F9EBE5;
   --accent-on: #FFFFFF;
   --status-success: #2E7D32;
-  --status-warning: #8F5200;
-  --status-danger: #B8322A;
 
   --glow-rgb: 200, 90, 50;
   --glow-opacity: 0.15;
