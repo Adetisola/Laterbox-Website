@@ -1,4 +1,3 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   getFallbackCatalogue,
   getFallbackDetail,
@@ -21,26 +20,14 @@ import type {
   SubtitleCue,
   SubtitleTrack,
 } from "./movies-types.ts";
+import { isPrivateOrLocalIpLiteral } from "./shared-title.ts";
+import {
+  buildUpstreamGuestHeaders,
+  GuestAuthError,
+  type VerifiedGuestSession,
+} from "./web-guest-auth.ts";
 
-export interface ProxyTokenPayload {
-  url: string;
-  headers?: Record<string, string>;
-  filename?: string;
-  kind?: "media" | "subtitle" | "image";
-  exp: number;
-}
-
-const EPHEMERAL_FALLBACK_SECRET = randomBytes(32).toString("hex");
-
-function getProxySecret(): string {
-  const envSecret = (
-    process.env.LATERBOX_PROXY_SECRET ||
-    process.env.LATERBOX_WEB_API_KEY ||
-    process.env.LATERBOX_MOVIEBOX_API_KEY ||
-    ""
-  ).trim();
-  return envSecret || EPHEMERAL_FALLBACK_SECRET;
-}
+const DEFAULT_MOVIEBOX_API_URL = "https://laterbox-moviebox-api.vercel.app";
 
 const FALLBACK_GRADIENTS = [
   "linear-gradient(145deg,#4B281B 0%,#1E1B1A 55%,#111010 100%)",
@@ -75,82 +62,13 @@ export function isSafePublicMediaUrl(raw: unknown): raw is string {
     if (parsed.protocol !== "https:") return false;
     if (parsed.username || parsed.password) return false;
     const host = parsed.hostname.toLowerCase();
-    if (
-      !host ||
-      host === "localhost" ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal")
-    ) {
-      return false;
-    }
-    if (
-      host === "::1" ||
-      host.startsWith("[::1]") ||
-      host.startsWith("127.") ||
-      host.startsWith("10.") ||
-      host.startsWith("192.168.") ||
-      host.startsWith("169.254.") ||
-      host.startsWith("0.") ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
-      /^fc|^fd|^fe80:/i.test(host)
-    ) {
+    if (!host || isPrivateOrLocalIpLiteral(host)) {
       return false;
     }
     return true;
   } catch {
     return false;
   }
-}
-
-export function signProxyPayload(
-  payload: Omit<ProxyTokenPayload, "exp">,
-  ttlMs = 2 * 60 * 60 * 1000
-): string {
-  const full: ProxyTokenPayload = {
-    ...payload,
-    exp: Date.now() + ttlMs,
-  };
-  const body = Buffer.from(JSON.stringify(full), "utf8").toString("base64url");
-  const sig = createHmac("sha256", getProxySecret())
-    .update(body)
-    .digest("base64url");
-  return `${body}.${sig}`;
-}
-
-export function verifyProxyToken(token: string): ProxyTokenPayload | null {
-  if (!token || typeof token !== "string") return null;
-  const parts = token.split(".");
-  if (parts.length !== 2) return null;
-  const [body, sig] = parts;
-  if (!body || !sig) return null;
-
-  const expected = createHmac("sha256", getProxySecret())
-    .update(body)
-    .digest("base64url");
-  const a = Buffer.from(sig, "utf8");
-  const b = Buffer.from(expected, "utf8");
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-
-  try {
-    const parsed = JSON.parse(
-      Buffer.from(body, "base64url").toString("utf8")
-    ) as ProxyTokenPayload;
-    if (!parsed || typeof parsed.exp !== "number" || Date.now() > parsed.exp) {
-      return null;
-    }
-    if (!isSafePublicMediaUrl(parsed.url)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function buildSignedProxyUrl(
-  payload: Omit<ProxyTokenPayload, "exp">,
-  asDownload = false
-): string {
-  const token = signProxyPayload(payload);
-  return `/api/movies/proxy?token=${encodeURIComponent(token)}${asDownload ? "&download=1" : ""}`;
 }
 
 function asString(raw: unknown): string | null {
@@ -196,11 +114,11 @@ export function parseSubjectSummary(
   backdropOverride?: string | null
 ): MovieTitleSummary | null {
   const id =
-    asString(obj.subjectId) || asString(obj.id);
+    asString(obj.subjectId) || asString(obj.subject_id) || asString(obj.id);
   const title = asString(obj.title) || asString(obj.name);
   if (!id || id === "0" || !title) return null;
 
-  const subjectType = asNumber(obj.subjectType);
+  const subjectType = asNumber(obj.subjectType ?? obj.subject_type);
   const kind = parseMediaKindWire(subjectType, asString(obj.type));
 
   const coverObj =
@@ -236,7 +154,9 @@ export function parseSubjectSummary(
   const rating = asNumber(obj.imdbRatingValue ?? obj.imdb_rating ?? obj.rating);
   const genreStr = asString(obj.genre) || "";
   const genres = Array.isArray(obj.genres)
-    ? obj.genres.filter((g): g is string => typeof g === "string" && g.trim().length > 0)
+    ? obj.genres.filter(
+        (g): g is string => typeof g === "string" && g.trim().length > 0
+      )
     : genreStr
         .split(",")
         .map((g) => g.trim())
@@ -359,6 +279,20 @@ function parseMarkerWindow(
   obj: Record<string, unknown>,
   key: "intro" | "recap"
 ): MarkerWindow | null {
+  const startMsDirect = asNumber(obj[`${key}_start_ms`] ?? obj[`${key}StartMs`]);
+  const endMsDirect = asNumber(obj[`${key}_end_ms`] ?? obj[`${key}EndMs`]);
+  if (
+    startMsDirect !== null &&
+    endMsDirect !== null &&
+    endMsDirect > startMsDirect &&
+    startMsDirect >= 0
+  ) {
+    return {
+      startSec: Math.round(startMsDirect / 1000),
+      endSec: Math.round(endMsDirect / 1000),
+    };
+  }
+
   const win = obj[key];
   if (!win || typeof win !== "object") return null;
   const w = win as Record<string, unknown>;
@@ -375,12 +309,44 @@ function parseMarkerWindow(
   return null;
 }
 
+function detectBrowserForbiddenHeaders(
+  headersMap: Record<string, string>
+): { requiresCustomHeaders: boolean; requiredHeaderKeys: string[] } {
+  const nonBrowserKeys: string[] = [];
+  for (const [rawKey, rawVal] of Object.entries(headersMap)) {
+    const lower = rawKey.toLowerCase();
+    const val = rawVal.trim().toLowerCase();
+    if (lower === "accept") continue;
+    if (lower === "user-agent") {
+      if (val.includes("okhttp") || val.includes("com.community.mbox") || val.includes("cronet")) {
+        nonBrowserKeys.push("User-Agent");
+      }
+      continue;
+    }
+    if (
+      lower === "cookie" ||
+      lower === "referer" ||
+      lower === "origin" ||
+      lower.startsWith("x-")
+    ) {
+      nonBrowserKeys.push(rawKey);
+    }
+  }
+  return {
+    requiresCustomHeaders: nonBrowserKeys.length > 0,
+    requiredHeaderKeys: nonBrowserKeys,
+  };
+}
+
+/**
+ * Parses `/api/stream/{subject_id}` responses directly without wrapping or relaying
+ * video bytes through Vercel. Prioritizes direct browser-playable H.264 MP4 URLs first.
+ */
 export function parseMovieBoxStreamPayload(
   raw: Record<string, unknown>,
   titleId: string,
   seasonNumber = 1,
-  episodeNumber = 1,
-  wrapWithProxy = true
+  episodeNumber = 1
 ): PlaybackResolution | null {
   const streamsArray = Array.isArray(raw.streams)
     ? (raw.streams as Record<string, unknown>[])
@@ -398,6 +364,8 @@ export function parseMovieBoxStreamPayload(
     const format: StreamFormat =
       rawFmt === "HLS" || rawUrl.includes(".m3u8")
         ? "HLS"
+        : rawFmt === "DASH" || rawUrl.includes(".mpd")
+        ? "DASH"
         : rawFmt === "WEBM"
         ? "WEBM"
         : "MP4";
@@ -421,56 +389,46 @@ export function parseMovieBoxStreamPayload(
       headersMap.Cookie = topCookie;
     }
 
-    const filenameSafe = `${titleId.replace(/[^A-Za-z0-9_-]/g, "_")}_${qualityLabel.replace(/[^A-Za-z0-9]/g, "")}.${format.toLowerCase()}`;
-    const hasCustomHeaders = Object.keys(headersMap).length > 0;
-
-    const playUrl =
-      wrapWithProxy && hasCustomHeaders
-        ? buildSignedProxyUrl({
-            url: rawUrl,
-            headers: headersMap,
-            filename: filenameSafe,
-            kind: "media",
-          })
-        : rawUrl;
-    const downloadUrl = wrapWithProxy
-      ? buildSignedProxyUrl(
-          {
-            url: rawUrl,
-            headers: hasCustomHeaders ? headersMap : undefined,
-            filename: filenameSafe,
-            kind: "media",
-          },
-          true
-        )
-      : rawUrl;
+    const hdrMeta = detectBrowserForbiddenHeaders(headersMap);
+    const codec = asString(obj.codec);
 
     sources.push({
       id: `mb_${i}_${parsedHeight}_${format.toLowerCase()}`,
-      url: playUrl,
-      downloadUrl,
+      url: rawUrl,
+      downloadUrl: rawUrl,
       format,
       qualityLabel,
       qualityHeight: parsedHeight,
-      sizeMb: Math.round(asNumber(obj.size_mb) ?? 420),
-      codec: asString(obj.codec),
-      durationSeconds: Math.round(asNumber(obj.duration_sec) ?? 2880),
+      sizeMb: Math.round(asNumber(obj.size_mb) ?? 0),
+      codec,
+      durationSeconds: Math.round(asNumber(obj.duration_sec) ?? 0),
       providerName: asString(obj.source) || "Laterbox",
+      requiresCustomHeaders: hdrMeta.requiresCustomHeaders,
+      requiredHeaderKeys: hdrMeta.requiredHeaderKeys,
     });
   }
 
   sources.sort((a, b) => {
+    const aDirect = !a.requiresCustomHeaders && a.format === "MP4" ? 1 : 0;
+    const bDirect = !b.requiresCustomHeaders && b.format === "MP4" ? 1 : 0;
+    if (bDirect !== aDirect) return bDirect - aDirect;
+
+    const aH264 = (a.codec || "").toLowerCase().includes("h264") ? 1 : 0;
+    const bH264 = (b.codec || "").toLowerCase().includes("h264") ? 1 : 0;
+    if (bH264 !== aH264) return bH264 - aH264;
+
     if (b.qualityHeight !== a.qualityHeight) {
       return b.qualityHeight - a.qualityHeight;
     }
-    const aIsAdaptive = a.format === "HLS" ? 1 : 0;
-    const bIsAdaptive = b.format === "HLS" ? 1 : 0;
+    const aIsAdaptive = a.format === "HLS" || a.format === "DASH" ? 1 : 0;
+    const bIsAdaptive = b.format === "HLS" || b.format === "DASH" ? 1 : 0;
     return aIsAdaptive - bIsAdaptive;
   });
 
   if (sources.length === 0) return null;
 
-  const isEpisodic = seasonNumber > 0 && episodeNumber > 0 && raw.subtitleHeading !== null;
+  const isEpisodic =
+    seasonNumber > 0 && episodeNumber > 0 && raw.subtitleHeading !== null;
   const subtitleHeading =
     asString(raw.subtitleHeading) ||
     (isEpisodic ? `Season ${seasonNumber} · Episode ${episodeNumber}` : null);
@@ -488,39 +446,61 @@ export function parseMovieBoxStreamPayload(
   };
 }
 
-function getUpstreamConfig(): { baseUrl: string; headers: Record<string, string> } | null {
-  const baseUrl = (process.env.LATERBOX_MOVIEBOX_API_URL || "")
+export function getUpstreamMovieBoxBaseUrl(): string {
+  const configured = (process.env.LATERBOX_MOVIEBOX_API_URL || "")
     .trim()
     .replace(/\/+$/, "");
-  if (!baseUrl.startsWith("https://") && !baseUrl.startsWith("http://")) {
-    return null;
+  if (configured.startsWith("https://") || configured.startsWith("http://")) {
+    return configured;
   }
-  const headers: Record<string, string> = { Accept: "application/json" };
-  const apiKey = (
-    process.env.LATERBOX_WEB_API_KEY ||
-    process.env.LATERBOX_MOVIEBOX_API_KEY ||
-    process.env.LATERBOX_SHARE_METADATA_KEY ||
-    ""
-  ).trim();
-  if (apiKey) {
-    headers["X-Laterbox-Web-Key"] = apiKey;
-    headers["X-Laterbox-Share-Key"] = apiKey;
-  }
-  return { baseUrl, headers };
+  return DEFAULT_MOVIEBOX_API_URL;
 }
 
-async function fetchUpstreamJson(
-  pathAndQuery: string
+async function fetchUpstreamWithGuestSession(
+  pathAndQuery: string,
+  guestSession: VerifiedGuestSession | null
 ): Promise<Record<string, unknown> | null> {
-  const cfg = getUpstreamConfig();
-  if (!cfg) return null;
+  if (!guestSession) return null;
+  const baseUrl = getUpstreamMovieBoxBaseUrl();
+  const headers = buildUpstreamGuestHeaders(guestSession);
+
+  let res: Response;
   try {
-    const res = await fetch(`${cfg.baseUrl}${pathAndQuery}`, {
-      headers: cfg.headers,
-      next: { revalidate: 300 },
-      signal: AbortSignal.timeout(4500),
+    res = await fetch(`${baseUrl}${pathAndQuery}`, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
     });
-    if (!res.ok) return null;
+  } catch {
+    return null;
+  }
+
+  if (res.status === 401) {
+    throw new GuestAuthError(
+      401,
+      "upstream_unauthorized",
+      "Upstream API rejected guest session token."
+    );
+  }
+  if (res.status === 429) {
+    const retrySec = Number(res.headers.get("retry-after") || "0");
+    throw new GuestAuthError(
+      429,
+      "upstream_rate_limited",
+      "Upstream guest rate limit reached.",
+      Number.isFinite(retrySec) && retrySec > 0 ? retrySec : undefined
+    );
+  }
+  if (res.status === 426) {
+    throw new GuestAuthError(
+      426,
+      "upstream_version_gate",
+      "Upstream API applied Android version enforcement (HTTP 426) to X-Laterbox-Client: web."
+    );
+  }
+  if (!res.ok) return null;
+
+  try {
     const parsed = (await res.json()) as Record<string, unknown>;
     return parsed && typeof parsed === "object" ? parsed : null;
   } catch {
@@ -528,8 +508,10 @@ async function fetchUpstreamJson(
   }
 }
 
-export async function fetchMoviesHomeFeed(): Promise<MoviesHomeFeed> {
-  const raw = await fetchUpstreamJson("/home");
+export async function fetchMoviesHomeFeed(
+  guestSession: VerifiedGuestSession | null = null
+): Promise<MoviesHomeFeed> {
+  const raw = await fetchUpstreamWithGuestSession("/home", guestSession);
   if (raw) {
     const parsed = parseMovieBoxHomePayload(raw);
     if (parsed) return parsed;
@@ -537,57 +519,77 @@ export async function fetchMoviesHomeFeed(): Promise<MoviesHomeFeed> {
   return getFallbackHomeFeed();
 }
 
-export async function fetchMoviesCatalogue(options: {
-  kind?: MediaKind | "all";
-  sort?: CatalogueSort;
-  genre?: string;
-  q?: string;
-  page?: number;
-}): Promise<{ items: MovieTitleSummary[]; sourceBadge: "Laterbox" | "Sample Catalogue" }> {
+export async function fetchMoviesCatalogue(
+  options: {
+    kind?: MediaKind | "all";
+    sort?: CatalogueSort;
+    genre?: string;
+    q?: string;
+    page?: number;
+  },
+  guestSession: VerifiedGuestSession | null = null
+): Promise<{
+  items: MovieTitleSummary[];
+  sourceBadge: "Laterbox" | "Sample Catalogue";
+}> {
   const kind = options.kind ?? "all";
   const sort = options.sort ?? "popular";
   const q = (options.q ?? "").trim();
   const genre = (options.genre ?? "").trim();
 
-  if (q) {
-    const params = new URLSearchParams({ q });
-    const raw = await fetchUpstreamJson(`/search?${params.toString()}`);
-    const list = Array.isArray(raw?.items)
-      ? (raw.items as Record<string, unknown>[])
-      : Array.isArray(raw?.results)
-      ? (raw.results as Record<string, unknown>[])
-      : null;
-    if (list) {
-      const items = list
-        .map((item) => parseSubjectSummary(item))
-        .filter((x): x is MovieTitleSummary => Boolean(x));
-      if (items.length > 0) {
-        return { items, sourceBadge: "Laterbox" };
+  if (guestSession) {
+    if (q) {
+      const params = new URLSearchParams({ q });
+      const raw = await fetchUpstreamWithGuestSession(
+        `/search?${params.toString()}`,
+        guestSession
+      );
+      const list = Array.isArray(raw?.items)
+        ? (raw.items as Record<string, unknown>[])
+        : Array.isArray(raw?.results)
+        ? (raw.results as Record<string, unknown>[])
+        : null;
+      if (list) {
+        const items = list
+          .map((item) => parseSubjectSummary(item))
+          .filter((x): x is MovieTitleSummary => Boolean(x));
+        if (items.length > 0) {
+          return { items, sourceBadge: "Laterbox" };
+        }
       }
-    }
-  } else if (kind === "movie" || kind === "tv_series") {
-    const params = new URLSearchParams({
-      sort,
-      page: String(options.page ?? 1),
-    });
-    if (genre && genre !== "all") params.set("genre", genre);
-    const endpoint = kind === "movie" ? "/movies" : "/tv-series";
-    const raw = await fetchUpstreamJson(`${endpoint}?${params.toString()}`);
-    const dataObj =
-      raw?.data && typeof raw.data === "object"
-        ? (raw.data as Record<string, unknown>)
-        : raw;
-    const list = Array.isArray(dataObj?.items)
-      ? (dataObj.items as Record<string, unknown>[])
-      : Array.isArray(dataObj?.subjectList)
-      ? (dataObj.subjectList as Record<string, unknown>[])
-      : null;
-    if (list) {
-      const items = list
-        .map((item) => parseSubjectSummary(item))
-        .filter((x): x is MovieTitleSummary => Boolean(x));
-      if (items.length > 0) {
-        return { items, sourceBadge: "Laterbox" };
+    } else if (kind === "movie" || kind === "tv_series") {
+      const sortWire =
+        sort === "top_rated"
+          ? "Rating"
+          : sort === "newest"
+          ? "Latest"
+          : "Hottest";
+      const params = new URLSearchParams({
+        sort: sortWire,
+        page: String(options.page ?? 1),
+      });
+      if (genre && genre !== "all") params.set("genre", genre);
+      const endpoint = kind === "movie" ? "/movies" : "/tv-series";
+      const raw = await fetchUpstreamWithGuestSession(
+        `${endpoint}?${params.toString()}`,
+        guestSession
+      );
+      const dataObj =
+        raw?.data && typeof raw.data === "object"
+          ? (raw.data as Record<string, unknown>)
+          : raw;
+      const list = Array.isArray(dataObj?.items)
+        ? (dataObj.items as Record<string, unknown>[])
+        : Array.isArray(dataObj?.subjectList)
+        ? (dataObj.subjectList as Record<string, unknown>[])
+        : null;
+      if (list) {
+        const items = list
+          .map((item) => parseSubjectSummary(item))
+          .filter((x): x is MovieTitleSummary => Boolean(x));
+        if (items.length > 0) {
+          return { items, sourceBadge: "Laterbox" };
+        }
       }
     }
   }
@@ -599,27 +601,37 @@ export async function fetchMoviesCatalogue(options: {
 }
 
 export async function fetchMovieSuggestions(
-  q: string
+  q: string,
+  guestSession: VerifiedGuestSession | null = null
 ): Promise<MovieTitleSummary[]> {
   const clean = q.trim();
   if (!clean) return [];
-  const raw = await fetchUpstreamJson(
-    `/search/suggest?q=${encodeURIComponent(clean)}`
-  );
-  const itemsRaw = Array.isArray(raw?.items)
-    ? (raw.items as Record<string, unknown>[])
-    : null;
-  if (itemsRaw) {
-    const parsed = itemsRaw
-      .map((item) => parseSubjectSummary(item))
-      .filter((x): x is MovieTitleSummary => Boolean(x));
-    if (parsed.length > 0) return parsed.slice(0, 6);
+  if (guestSession) {
+    const raw = await fetchUpstreamWithGuestSession(
+      `/search/suggest?q=${encodeURIComponent(clean)}`,
+      guestSession
+    );
+    const itemsRaw = Array.isArray(raw?.items)
+      ? (raw.items as Record<string, unknown>[])
+      : null;
+    if (itemsRaw) {
+      const parsed = itemsRaw
+        .map((item) => parseSubjectSummary(item))
+        .filter((x): x is MovieTitleSummary => Boolean(x));
+      if (parsed.length > 0) return parsed.slice(0, 6);
+    }
   }
   return getFallbackSuggestions(clean);
 }
 
-export async function fetchMovieDetails(id: string): Promise<MediaDetails | null> {
-  const raw = await fetchUpstreamJson(`/detail/${encodeURIComponent(id)}`);
+export async function fetchMovieDetails(
+  id: string,
+  guestSession: VerifiedGuestSession | null = null
+): Promise<MediaDetails | null> {
+  const raw = await fetchUpstreamWithGuestSession(
+    `/detail/${encodeURIComponent(id)}`,
+    guestSession
+  );
   if (raw) {
     const subject =
       raw.subject && typeof raw.subject === "object"
@@ -635,7 +647,9 @@ export async function fetchMovieDetails(id: string): Promise<MediaDetails | null
               seasonNumber: idx + 1,
               episodeCount: Math.max(1, summary.episodesCount || 8),
               episodes: Array.from(
-                { length: Math.min(12, Math.max(1, summary.episodesCount || 8)) },
+                {
+                  length: Math.min(12, Math.max(1, summary.episodesCount || 8)),
+                },
                 (__, epIdx) => ({
                   seasonNumber: idx + 1,
                   episodeNumber: epIdx + 1,
@@ -658,82 +672,71 @@ export async function fetchMovieDetails(id: string): Promise<MediaDetails | null
   return getFallbackDetail(id);
 }
 
-export async function resolveMoviePlayback(options: {
-  id: string;
-  kind?: MediaKind;
-  season?: number;
-  episode?: number;
-  detailPath?: string | null;
-}): Promise<PlaybackResolution | null> {
+export async function resolveMoviePlayback(
+  options: {
+    id: string;
+    kind?: MediaKind;
+    season?: number;
+    episode?: number;
+    detailPath?: string | null;
+  },
+  guestSession: VerifiedGuestSession | null = null
+): Promise<PlaybackResolution | null> {
   const season = options.season ?? 1;
   const episode = options.episode ?? 1;
-  const params = new URLSearchParams();
-  if (options.kind && options.kind !== "movie") {
-    params.set("se", String(season));
-    params.set("ep", String(episode));
-  }
-  if (options.detailPath) {
-    params.set("detail_path", options.detailPath);
-  }
-  const qs = params.toString() ? `?${params.toString()}` : "";
-  const raw = await fetchUpstreamJson(
-    `/api/stream/${encodeURIComponent(options.id)}${qs}`
-  );
-  if (raw) {
-    const parsed = parseMovieBoxStreamPayload(
-      raw,
-      options.id,
-      options.kind === "movie" ? 0 : season,
-      options.kind === "movie" ? 0 : episode,
-      true
+
+  if (guestSession) {
+    const params = new URLSearchParams();
+    if (options.kind && options.kind !== "movie") {
+      params.set("se", String(season));
+      params.set("ep", String(episode));
+    }
+    if (options.detailPath) {
+      params.set("detail_path", options.detailPath);
+    }
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    const raw = await fetchUpstreamWithGuestSession(
+      `/api/stream/${encodeURIComponent(options.id)}${qs}`,
+      guestSession
     );
-    if (parsed) {
-      const captionsRaw = await fetchUpstreamJson(
-        `/api/stream/${encodeURIComponent(options.id)}/captions${qs}`
+    if (raw) {
+      const parsed = parseMovieBoxStreamPayload(
+        raw,
+        options.id,
+        options.kind === "movie" ? 0 : season,
+        options.kind === "movie" ? 0 : episode
       );
-      const captionList = Array.isArray(captionsRaw?.captions)
-        ? (captionsRaw.captions as Record<string, unknown>[])
-        : [];
-      const subtitles: SubtitleTrack[] = [];
-      for (let i = 0; i < captionList.length; i += 1) {
-        const cap = captionList[i];
-        const capUrl = asString(cap.url);
-        if (!capUrl || !isSafePublicMediaUrl(capUrl)) continue;
-        const lang = (asString(cap.lan) || asString(cap.lang) || "EN").toUpperCase();
-        subtitles.push({
-          id: `sub-${i}-${lang.toLowerCase()}`,
-          lang,
-          label: asString(cap.lanName) || lang,
-          url: buildSignedProxyUrl({
+      if (parsed) {
+        const captionsRaw = await fetchUpstreamWithGuestSession(
+          `/api/stream/${encodeURIComponent(options.id)}/captions${qs}`,
+          guestSession
+        );
+        const captionList = Array.isArray(captionsRaw?.captions)
+          ? (captionsRaw.captions as Record<string, unknown>[])
+          : [];
+        const subtitles: SubtitleTrack[] = [];
+        for (let i = 0; i < captionList.length; i += 1) {
+          const cap = captionList[i];
+          const capUrl = asString(cap.url);
+          if (!capUrl || !isSafePublicMediaUrl(capUrl)) continue;
+          const lang = (
+            asString(cap.code) ||
+            asString(cap.lan) ||
+            asString(cap.lang) ||
+            "EN"
+          ).toUpperCase();
+          subtitles.push({
+            id: `sub-${i}-${lang.toLowerCase()}`,
+            lang,
+            label: asString(cap.language) || asString(cap.lanName) || lang,
             url: capUrl,
-            filename: `${options.id}_${lang}.vtt`,
-            kind: "subtitle",
-          }),
-          cues: [] as SubtitleCue[],
-        });
+            cues: [] as SubtitleCue[],
+          });
+        }
+        return { ...parsed, subtitles };
       }
-      return { ...parsed, subtitles };
     }
   }
-  const fallback = getFallbackPlayback(options.id, season, episode);
-  if (!fallback) return null;
-  const safeId = options.id.replace(/[^A-Za-z0-9_-]/g, "_");
-  const epTag =
-    options.kind && options.kind !== "movie"
-      ? `_S${season}E${episode}`
-      : "";
-  return {
-    ...fallback,
-    sources: fallback.sources.map((src) => ({
-      ...src,
-      downloadUrl: buildSignedProxyUrl(
-        {
-          url: src.downloadUrl,
-          filename: `${safeId}${epTag}_${src.qualityLabel}.${src.format.toLowerCase()}`,
-          kind: "media",
-        },
-        true
-      ),
-    })),
-  };
+
+  return getFallbackPlayback(options.id, season, episode);
 }

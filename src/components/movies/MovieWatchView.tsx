@@ -2,6 +2,11 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isFirebaseWebConfigured } from "@/lib/firebase-client";
+import {
+  LaterboxApiClientError,
+  laterboxAuthenticatedFetch,
+} from "@/lib/laterbox-api-client";
 import {
   DEFAULT_PREFS,
   getPref,
@@ -11,7 +16,10 @@ import {
   setPref,
   toggleWatchlistItem,
 } from "@/lib/laterbox-db";
-import { serializeCuesToVtt } from "@/lib/movies-catalogue-fallback";
+import {
+  parseSubtitleText,
+  serializeCuesToVtt,
+} from "@/lib/movies-catalogue-fallback";
 import type {
   MediaDetails,
   PlaybackResolution,
@@ -21,6 +29,7 @@ import type {
 interface MovieWatchViewProps {
   detail: MediaDetails;
   initialPlayback: PlaybackResolution | null;
+  needsLiveHydration?: boolean;
 }
 
 type PopoverKind = "quality" | "subs" | "dub" | "speed" | null;
@@ -34,55 +43,28 @@ function formatClock(totalSeconds: number): string {
 }
 
 function formatMbOrGb(mb: number): string {
+  if (mb <= 0) return "Adaptive";
   if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
   return `${Math.round(mb)} MB`;
 }
 
-function parseVttString(vtt: string): SubtitleCue[] {
-  const lines = vtt.replace(/\r/g, "").split("\n");
-  const cues: SubtitleCue[] = [];
-  const toSec = (stamp: string): number => {
-    const clean = stamp.trim().replace(",", ".");
-    const parts = clean.split(":").map(Number);
-    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-    if (parts.length === 2) return parts[0] * 60 + parts[1];
-    return 0;
-  };
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i].trim();
-    if (line.includes("-->")) {
-      const [startRaw, endRaw] = line.split("-->");
-      const startSec = toSec(startRaw);
-      const endSec = toSec(endRaw.trim().split(" ")[0]);
-      i += 1;
-      const textLines: string[] = [];
-      while (i < lines.length && lines[i].trim() !== "") {
-        textLines.push(lines[i].trim());
-        i += 1;
-      }
-      if (textLines.length > 0 && endSec > startSec) {
-        cues.push({ startSec, endSec, text: textLines.join(" ") });
-      }
-    }
-    i += 1;
-  }
-  return cues;
-}
-
 export function MovieWatchView({
-  detail,
+  detail: initialDetail,
   initialPlayback,
+  needsLiveHydration = false,
 }: MovieWatchViewProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
+  const [detail, setDetail] = useState<MediaDetails>(initialDetail);
   const [seasonNumber, setSeasonNumber] = useState(1);
   const [episodeNumber, setEpisodeNumber] = useState(1);
   const [playback, setPlayback] = useState<PlaybackResolution | null>(
     initialPlayback
   );
-  const [loadingEpisode, setLoadingEpisode] = useState(false);
+  const [loadingEpisode, setLoadingEpisode] = useState(needsLiveHydration);
+  const [streamErrorNotice, setStreamErrorNotice] = useState<string | null>(null);
+  const [failedSourceIds, setFailedSourceIds] = useState<Record<string, boolean>>({});
 
   const [selectedSourceId, setSelectedSourceId] = useState<string>(
     initialPlayback?.sources[0]?.id ?? ""
@@ -140,25 +122,69 @@ export function MovieWatchView({
           getPref<boolean>("ambientGlow", DEFAULT_PREFS.ambientGlow),
         ]);
       if (!active) return;
-      setIsSaved(wl.some((w) => w.id === detail.id));
+      setIsSaved(wl.some((w) => w.id === initialDetail.id));
       setSpeed(savedSpeed);
       setSubSize(savedSize);
       setSubOpacity(savedOpacity);
       setAmbientGlow(savedGlow);
 
-      const prev = hist.find((h) => h.id === detail.id);
+      let initSeason = 1;
+      let initEp = 1;
+      const prev = hist.find((h) => h.id === initialDetail.id);
       if (prev && prev.positionSec > 5) {
         resumeSeekRef.current = prev.positionSec;
         if (isEpisodic && prev.seasonNumber && prev.episodeNumber) {
-          setSeasonNumber(prev.seasonNumber);
-          setEpisodeNumber(prev.episodeNumber);
+          initSeason = prev.seasonNumber;
+          initEp = prev.episodeNumber;
+          setSeasonNumber(initSeason);
+          setEpisodeNumber(initEp);
+        }
+      }
+
+      if (needsLiveHydration || isFirebaseWebConfigured()) {
+        try {
+          const detailRes = await laterboxAuthenticatedFetch(
+            `/api/movies/detail/${encodeURIComponent(initialDetail.id)}`
+          );
+          let resolvedDetail = initialDetail;
+          if (detailRes.ok && active) {
+            resolvedDetail = (await detailRes.json()) as MediaDetails;
+            setDetail(resolvedDetail);
+          }
+          const sp = new URLSearchParams({
+            kind: resolvedDetail.kind,
+            season: String(initSeason),
+            episode: String(initEp),
+          });
+          if (resolvedDetail.detailPath) {
+            sp.set("detailPath", resolvedDetail.detailPath);
+          }
+          const streamRes = await laterboxAuthenticatedFetch(
+            `/api/movies/stream/${encodeURIComponent(resolvedDetail.id)}?${sp.toString()}`
+          );
+          if (streamRes.ok && active) {
+            const livePlay = (await streamRes.json()) as PlaybackResolution;
+            setPlayback(livePlay);
+            setSelectedSourceId(livePlay.sources[0]?.id ?? "");
+            if (livePlay.subtitles[0]?.lang) {
+              setActiveSubLang(livePlay.subtitles[0].lang);
+            }
+            setFailedSourceIds({});
+            setStreamErrorNotice(null);
+          }
+        } catch (err) {
+          if (active && err instanceof LaterboxApiClientError) {
+            setStreamErrorNotice(err.message);
+          }
+        } finally {
+          if (active) setLoadingEpisode(false);
         }
       }
     })();
     return () => {
       active = false;
     };
-  }, [detail.id, isEpisodic]);
+  }, [initialDetail, isEpisodic, needsLiveHydration]);
 
   const activeSource = useMemo(() => {
     const list = playback?.sources ?? [];
@@ -191,7 +217,7 @@ export function MovieWatchView({
         if (!res.ok) return;
         const txt = await res.text();
         if (!active) return;
-        const parsed = parseVttString(txt);
+        const parsed = parseSubtitleText(txt);
         setRemoteVttCues((prev) => ({
           ...prev,
           [activeSubtitleTrack.id]: parsed,
@@ -270,18 +296,24 @@ export function MovieWatchView({
         episode: String(nextEp),
       });
       if (detail.detailPath) sp.set("detailPath", detail.detailPath);
-      const res = await fetch(
+      const res = await laterboxAuthenticatedFetch(
         `/api/movies/stream/${encodeURIComponent(detail.id)}?${sp.toString()}`
       );
       if (res.ok) {
         const next = (await res.json()) as PlaybackResolution;
         setPlayback(next);
         setSelectedSourceId(next.sources[0]?.id ?? "");
+        setFailedSourceIds({});
+        setStreamErrorNotice(null);
         setCurrentTime(0);
         if (videoRef.current) {
           videoRef.current.currentTime = 0;
         }
         showToast(`Loaded S${nextSeason} · E${nextEp}`);
+      }
+    } catch (err) {
+      if (err instanceof LaterboxApiClientError) {
+        setStreamErrorNotice(err.message);
       }
     } finally {
       setLoadingEpisode(false);
@@ -392,6 +424,9 @@ export function MovieWatchView({
     const link = document.createElement("a");
     link.href = sourceUrl;
     link.download = filename;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.referrerPolicy = "no-referrer";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -399,8 +434,10 @@ export function MovieWatchView({
     if (dlIncludeSubs && activeSubtitleTrack) {
       if (activeSubtitleTrack.url) {
         const subLink = document.createElement("a");
-        subLink.href = `${activeSubtitleTrack.url}&download=1`;
-        subLink.download = `${detail.id}_${activeSubtitleTrack.lang}.vtt`;
+        subLink.href = activeSubtitleTrack.url;
+        subLink.download = `${detail.id}_${activeSubtitleTrack.lang}.srt`;
+        subLink.target = "_blank";
+        subLink.rel = "noopener noreferrer";
         document.body.appendChild(subLink);
         subLink.click();
         document.body.removeChild(subLink);
@@ -448,7 +485,7 @@ export function MovieWatchView({
     detail.providerId === "ia"
       ? `${intentKind}/ia/${encodeURIComponent(detail.id)}`
       : `${intentKind}/${encodeURIComponent(detail.id)}`;
-  const androidIntent = `intent://laterbox-website.vercel.app/${intentPath}#Intent;scheme=https;package=com.laterbox.app;end`;
+  const androidIntent = `intent://laterbox.xyz/${intentPath}#Intent;scheme=https;package=com.laterbox.app;end`;
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 pb-20 pt-24 sm:px-6 lg:pt-28">
@@ -487,7 +524,7 @@ export function MovieWatchView({
             : "0 20px 50px -18px rgba(0,0,0,0.55)",
         }}
       >
-        {activeSource ? (
+        {activeSource && !streamErrorNotice ? (
           <video
             ref={videoRef}
             key={activeSource.url}
@@ -495,9 +532,32 @@ export function MovieWatchView({
             playsInline
             muted={muted}
             preload="metadata"
+            // @ts-expect-error React 19 video referrerPolicy attribute
+            referrerPolicy="no-referrer"
             onClick={togglePlay}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
+            onError={() => {
+              const allSources = playback?.sources ?? [];
+              const nextFailed = {
+                ...failedSourceIds,
+                [activeSource.id]: true,
+              };
+              setFailedSourceIds(nextFailed);
+              const fallbackCandidate = allSources.find(
+                (s) => !nextFailed[s.id] && s.format === "MP4"
+              );
+              if (fallbackCandidate) {
+                setSelectedSourceId(fallbackCandidate.id);
+                return;
+              }
+              setPlaying(false);
+              setStreamErrorNotice(
+                activeSource.requiresCustomHeaders
+                  ? `Direct browser playback rejected by upstream CDN (requires non-browser headers: ${(activeSource.requiredHeaderKeys ?? []).join(", ")}).`
+                  : "Direct browser playback was throttled or rejected by the upstream video CDN (HTTP 428/429/403)."
+              );
+            }}
             onLoadedMetadata={(e) => {
               const vid = e.currentTarget;
               if (Number.isFinite(vid.duration) && vid.duration > 0) {
@@ -522,16 +582,25 @@ export function MovieWatchView({
             className="flex h-full w-full items-center justify-center p-6 text-center"
             style={{ background: detail.accentGradient }}
           >
-            <div>
+            <div className="max-w-md">
               <p className="font-editorial text-2xl text-[#F8F7F3]">
                 {detail.title}
                 {headingSuffix}
               </p>
-              <p className="mt-2 text-xs text-white/75">
+              <p className="mt-2 text-xs leading-relaxed text-white/80">
                 {loadingEpisode
-                  ? "Loading episode stream..."
-                  : "Playback stream unavailable right now."}
+                  ? "Resolving verified guest stream..."
+                  : streamErrorNotice ||
+                    "Playback stream unavailable right now."}
               </p>
+              {streamErrorNotice ? (
+                <a
+                  href={androidIntent}
+                  className="btn-paper-primary mt-4 inline-flex h-9 items-center px-4 text-xs font-semibold"
+                >
+                  Open in Laterbox Android App ↗
+                </a>
+              ) : null}
             </div>
           </div>
         )}

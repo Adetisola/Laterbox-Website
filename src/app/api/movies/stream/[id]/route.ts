@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveMoviePlayback } from "@/lib/movies-server";
 import type { MediaKind } from "@/lib/movies-types";
+import {
+  authenticateWebGuestRequest,
+  GuestAuthError,
+} from "@/lib/web-guest-auth";
 
 export async function GET(
   request: NextRequest,
@@ -11,32 +15,57 @@ export async function GET(
   if (!cleanId || cleanId.length > 120) {
     return NextResponse.json({ error: "Invalid title id" }, { status: 400 });
   }
-  const sp = request.nextUrl.searchParams;
-  const rawKind = sp.get("kind");
-  const kind: MediaKind | undefined =
-    rawKind === "movie" || rawKind === "tv_series" || rawKind === "short_drama"
-      ? rawKind
-      : undefined;
-  const season = Math.max(1, Math.min(100, Number(sp.get("season") || "1") || 1));
-  const episode = Math.max(1, Math.min(500, Number(sp.get("episode") || "1") || 1));
-  const detailPath = sp.get("detailPath");
 
-  const resolved = await resolveMoviePlayback({
-    id: cleanId,
-    kind,
-    season,
-    episode,
-    detailPath,
-  });
+  try {
+    const guestSession = await authenticateWebGuestRequest(
+      request.headers,
+      "stream"
+    );
+    const sp = request.nextUrl.searchParams;
+    const rawKind = sp.get("kind");
+    const kind: MediaKind | undefined =
+      rawKind === "movie" || rawKind === "tv_series" || rawKind === "short_drama"
+        ? rawKind
+        : undefined;
+    const season = Math.max(
+      1,
+      Math.min(100, Number(sp.get("season") || "1") || 1)
+    );
+    const episode = Math.max(
+      1,
+      Math.min(500, Number(sp.get("episode") || "1") || 1)
+    );
+    const detailPath = sp.get("detailPath");
 
-  if (!resolved) {
+    const resolved = await resolveMoviePlayback(
+      { id: cleanId, kind, season, episode, detailPath },
+      guestSession
+    );
+
+    if (!resolved) {
+      return NextResponse.json(
+        { available: false, error: "Playback sources unavailable" },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json(resolved, {
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  } catch (err) {
+    if (err instanceof GuestAuthError) {
+      const headers: Record<string, string> = { "Cache-Control": "no-store" };
+      if (err.retryAfterSeconds) {
+        headers["Retry-After"] = String(err.retryAfterSeconds);
+      }
+      return NextResponse.json(
+        { code: err.code, error: err.message },
+        { status: err.status, headers }
+      );
+    }
     return NextResponse.json(
-      { available: false, error: "Playback sources unavailable" },
-      { status: 404 }
+      { available: false, error: "Failed to resolve playback" },
+      { status: 500 }
     );
   }
-
-  return NextResponse.json(resolved, {
-    headers: { "Cache-Control": "private, no-store" },
-  });
 }

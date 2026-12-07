@@ -2,6 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isFirebaseWebConfigured } from "@/lib/firebase-client";
+import {
+  LaterboxApiClientError,
+  laterboxAuthenticatedFetch,
+} from "@/lib/laterbox-api-client";
 import {
   loadWatchHistory,
   loadWatchlist,
@@ -44,6 +49,7 @@ const SORT_OPTIONS: { id: CatalogueSort; label: string }[] = [
 ];
 
 export function MoviesHub({ initialFeed }: MoviesHubProps) {
+  const [feed, setFeed] = useState<MoviesHomeFeed>(initialFeed);
   const [category, setCategory] = useState<RailCategory>("home");
   const [sort, setSort] = useState<CatalogueSort>("popular");
   const [genre, setGenre] = useState<string>("all");
@@ -61,10 +67,11 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
   const [sourceBadge, setSourceBadge] = useState<string>(
     initialFeed.sourceBadge
   );
+  const [apiNotice, setApiNotice] = useState<string | null>(null);
 
   const searchBoxRef = useRef<HTMLDivElement>(null);
 
-  // Load persisted Watchlist & History from IndexedDB on mount
+  // Load persisted Watchlist & History from IndexedDB, and hydrate live guest feed when Firebase Web SDK is configured
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -75,6 +82,22 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
       if (!active) return;
       setWatchlist(wl);
       setHistory(hist);
+
+      if (isFirebaseWebConfigured()) {
+        try {
+          const res = await laterboxAuthenticatedFetch("/api/movies/home");
+          if (res.ok && active) {
+            const liveFeed = (await res.json()) as MoviesHomeFeed;
+            setFeed(liveFeed);
+            setSourceBadge(liveFeed.sourceBadge);
+            setApiNotice(null);
+          }
+        } catch (err) {
+          if (active && err instanceof LaterboxApiClientError) {
+            setApiNotice(err.message);
+          }
+        }
+      }
     })();
     return () => {
       active = false;
@@ -103,7 +126,7 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
     }
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch(
+        const res = await laterboxAuthenticatedFetch(
           `/api/movies/suggest?q=${encodeURIComponent(q)}`
         );
         if (!res.ok) return;
@@ -112,8 +135,10 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
         };
         setSuggestions(data.suggestions ?? []);
         setSuggestOpen(true);
-      } catch {
-        // ignore network errors during typing
+      } catch (err) {
+        if (err instanceof LaterboxApiClientError) {
+          setApiNotice(err.message);
+        }
       }
     }, 180);
     return () => window.clearTimeout(timer);
@@ -150,9 +175,10 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
         if (genre !== "all") sp.set("genre", genre);
         if (searchQuery.trim()) sp.set("q", searchQuery.trim());
 
-        const res = await fetch(`/api/movies/catalogue?${sp.toString()}`, {
-          signal: controller.signal,
-        });
+        const res = await laterboxAuthenticatedFetch(
+          `/api/movies/catalogue?${sp.toString()}`,
+          { signal: controller.signal }
+        );
         if (!res.ok) return;
         const data = (await res.json()) as {
           items?: MovieTitleSummary[];
@@ -161,8 +187,11 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
         if (!active) return;
         setCatalogueItems(data.items ?? []);
         if (data.sourceBadge) setSourceBadge(data.sourceBadge);
-      } catch {
-        // ignore abort
+        setApiNotice(null);
+      } catch (err) {
+        if (active && err instanceof LaterboxApiClientError) {
+          setApiNotice(err.message);
+        }
       } finally {
         if (active) setCatalogueLoading(false);
       }
@@ -215,7 +244,7 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
     [history]
   );
 
-  const banners = initialFeed.featuredBanners;
+  const banners = feed.featuredBanners;
   const activeBanner = banners[bannerIndex % Math.max(1, banners.length)];
 
   const displayedGridItems: MovieTitleSummary[] = useMemo(() => {
@@ -492,6 +521,15 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
             </section>
           ) : null}
 
+          {apiNotice ? (
+            <div
+              role="alert"
+              className="mb-4 rounded-[12px] border border-[var(--status-warning)]/40 bg-[var(--surface-elevated)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
+            >
+              {apiNotice}
+            </div>
+          ) : null}
+
           {/* Genre Shortcut Chips */}
           <div className="mb-6 flex flex-wrap gap-2">
             <button
@@ -502,7 +540,7 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
             >
               All Genres
             </button>
-            {initialFeed.genres.map((g) => (
+            {feed.genres.map((g) => (
               <button
                 key={g}
                 type="button"
@@ -545,7 +583,7 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
                 </section>
               ) : null}
 
-              {initialFeed.sections.map((section) => (
+              {feed.sections.map((section) => (
                 <section key={section.id}>
                   <div className="mb-3 flex items-center justify-between">
                     <h2 className="font-editorial text-lg font-medium text-[var(--text-primary)]">

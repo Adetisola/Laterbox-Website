@@ -76,7 +76,7 @@ export interface MediaDetails extends MovieTitleSummary {
   recapWindow: MarkerWindow | null;
 }
 
-export type StreamFormat = "MP4" | "HLS" | "WEBM";
+export type StreamFormat = "MP4" | "HLS" | "DASH" | "WEBM";
 
 export interface PlaybackSource {
   id: string;
@@ -89,6 +89,8 @@ export interface PlaybackSource {
   codec: string | null;
   durationSeconds: number;
   providerName: string;
+  requiresCustomHeaders?: boolean;
+  requiredHeaderKeys?: string[];
 }
 
 export interface SubtitleCue {

@@ -1,13 +1,38 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  callUpstreamInboxResolver,
+  routeInboxPlatformForUrl,
+} from "@/lib/inbox-resolver-server";
+import {
   extractMetadataAndReaderFromHtml,
   inferPlatformAndType,
   validatePublicWebUrl,
 } from "@/lib/inbox-utils";
+import {
+  authenticateWebGuestRequest,
+  GuestAuthError,
+} from "@/lib/web-guest-auth";
 
 const MAX_HTML_BYTES = 1_500_000;
 
 export async function POST(request: NextRequest) {
+  let guestSession = null;
+  try {
+    guestSession = await authenticateWebGuestRequest(request.headers, "inbox");
+  } catch (err) {
+    if (err instanceof GuestAuthError) {
+      const headers: Record<string, string> = { "Cache-Control": "no-store" };
+      if (err.retryAfterSeconds) {
+        headers["Retry-After"] = String(err.retryAfterSeconds);
+      }
+      return NextResponse.json(
+        { code: err.code, error: err.message },
+        { status: err.status, headers }
+      );
+    }
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   let body: unknown;
   try {
     body = await request.json();
@@ -27,12 +52,39 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Route X/Twitter, Instagram, and Spotify through verified guest /api/inbox/resolve/* when authenticated
+  const resolverPlatform = routeInboxPlatformForUrl(validated.toString());
+  if (resolverPlatform && guestSession) {
+    try {
+      const resolved = await callUpstreamInboxResolver(
+        resolverPlatform,
+        validated,
+        guestSession
+      );
+      if (resolved.status === 200) {
+        return NextResponse.json({ ok: true, extracted: resolved.preview });
+      }
+    } catch (err) {
+      if (err instanceof GuestAuthError && (err.status === 401 || err.status === 429 || err.status === 426)) {
+        const headers: Record<string, string> = { "Cache-Control": "no-store" };
+        if (err.retryAfterSeconds) {
+          headers["Retry-After"] = String(err.retryAfterSeconds);
+        }
+        return NextResponse.json(
+          { code: err.code, error: err.message },
+          { status: err.status, headers }
+        );
+      }
+      // Fall back to standard HTML metadata extraction below on 404/502
+    }
+  }
+
   const fallbackMeta = inferPlatformAndType(validated);
 
   try {
     const res = await fetch(validated.toString(), {
       headers: {
-        "User-Agent": "LaterboxWeb/1.0 (+https://laterbox-website.vercel.app)",
+        "User-Agent": "LaterboxWeb/1.0 (+https://laterbox.xyz)",
         Accept: "text/html,application/xhtml+xml",
       },
       redirect: "follow",

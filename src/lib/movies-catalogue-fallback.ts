@@ -668,3 +668,39 @@ export function serializeCuesToVtt(cues: SubtitleCue[]): string {
   );
   return `WEBVTT\n\n${blocks.join("\n\n")}\n`;
 }
+
+export function parseSubtitleText(rawText: string): SubtitleCue[] {
+  const cleaned = rawText.replace(/^\uFEFF/, "").replace(/\r/g, "");
+  const lines = cleaned.split("\n");
+  const cues: SubtitleCue[] = [];
+
+  const toSec = (stamp: string): number => {
+    const norm = stamp.trim().replace(",", ".");
+    const parts = norm.split(":").map(Number);
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    return 0;
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    if (line.includes("-->")) {
+      const [startRaw, endRaw] = line.split("-->");
+      const startSec = toSec(startRaw);
+      const endSec = toSec(endRaw.trim().split(" ")[0]);
+      i += 1;
+      const textLines: string[] = [];
+      while (i < lines.length && lines[i].trim() !== "") {
+        const plain = lines[i].replace(/<[^>]+>/g, "").trim();
+        if (plain) textLines.push(plain);
+        i += 1;
+      }
+      if (textLines.length > 0 && endSec > startSec) {
+        cues.push({ startSec, endSec, text: textLines.join(" ") });
+      }
+    }
+    i += 1;
+  }
+  return cues;
+}
