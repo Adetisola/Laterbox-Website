@@ -205,6 +205,7 @@ export function VersionPolicySection({
       <SectionCard
         title="App Update & Backend Enforcement Rules"
         description="Choose how Laterbox handles minimum supported releases and in-app update prompts."
+        tooltip="Disabled allows all versions. Monitor only logs older versions and can show a dismissible Update Available prompt. Enforce blocking rejects API calls below the minimum build with HTTP 426 and shows a required update modal."
       >
         <div className="space-y-5">
           {releasesLoading && productionReleases.length === 0 ? (
@@ -216,6 +217,7 @@ export function VersionPolicySection({
           <FormField
             label="Minimum version rollout mode"
             htmlFor="field-versionPolicy.enforcementMode"
+            tooltip="Always start with Monitor only first to verify active version distribution in Analytics before enabling Enforce blocking."
             helperText="Start with Monitor only to verify version-header adoption before enforcing blocking updates."
             error={modeErr}
           >

@@ -891,5 +891,47 @@ test("describeValidationIssue and summarizePendingConfigChanges handle EI 3.0 & 
   assert.ok(v3Diff[0].effect.includes("EI 3.0 paused"));
 });
 
+test("getDirtySections identifies only modified Control Centre sections cleanly", async () => {
+  const { getDirtySections } = await import("../control-centre/editing-state.ts");
+  const base: import("../control-centre/types.ts").ConfigPayload = {
+    schemaVersion: 1,
+    expiresAt: null,
+    general: { minRefreshIntervalSeconds: 60, staleCacheMaxAgeSeconds: 604800 },
+    versionPolicy: {
+      minimumSupportedVersionCode: 0,
+      recommendedVersionCode: 0,
+      enforcementEnabled: false,
+      enforcementMode: "disabled",
+      recommendedTag: "",
+      updateMessage: "",
+    },
+    maintenance: {
+      enabled: false,
+      mode: "none",
+      title: "",
+      message: "",
+      allowLocalOfflineAccess: true,
+    },
+    announcements: [],
+    features: { movies_tv_enabled: true },
+    ui: { components: [] },
+    analytics: { collectionEnabled: true, pausedReason: "" },
+  };
+
+  assert.equal(getDirtySections(base, base).size, 0);
+
+  const modified: import("../control-centre/types.ts").ConfigPayload = {
+    ...base,
+    features: { movies_tv_enabled: false },
+    analytics: { collectionEnabled: false, pausedReason: "Maintenance" },
+  };
+  const dirty = getDirtySections(base, modified);
+  assert.equal(dirty.size, 2);
+  assert.ok(dirty.has("features"));
+  assert.ok(dirty.has("analytics"));
+  assert.ok(!dirty.has("maintenance"));
+});
+
+
 
 

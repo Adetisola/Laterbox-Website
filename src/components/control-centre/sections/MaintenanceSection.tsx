@@ -244,6 +244,7 @@ export function MaintenanceSection({
       <SectionCard
         title="App Status & Top Strip Banner (Global)"
         description="Applies globally to all supported Android builds (no per-version targeting). Pause online services or display a persistent top status strip across every screen. To target specific Android build ranges, use Screen Notices below."
+        tooltip="Global Top Strip appears at the top of every screen for all users. Use Screen Notices below if you want a dismissible banner only on specific tabs (like Movies or Inbox) or specific app versions."
         actions={
           maintenance.enabled ? (
             <StatusBadge tone={maintenance.mode === "full" ? "danger" : "warning"}>
