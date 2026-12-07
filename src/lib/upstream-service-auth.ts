@@ -33,14 +33,15 @@ export function getWebServiceSecret(): string {
  * Format (LF-joined):
  *   v1
  *   <METHOD>
- *   <PATH_TEMPLATE>
+ *   <PATH>
  *   <CANONICAL_QUERY>
  *   <TIMESTAMP>
  *   <NONCE>
  *   <BODY_HASH>
  *
- * - PATH_TEMPLATE is the FastAPI route template (e.g. /detail/{subject_id}),
- *   not the instantiated URL path.
+ * - PATH is the actual request URL pathname (e.g. /detail/12345), NOT the
+ *   route template (/detail/{subject_id}). Signing the actual pathname
+ *   prevents signature reuse across different resource identifiers.
  * - CANONICAL_QUERY is sorted, percent-encoded key=value pairs joined by &.
  *   Empty string when there are no query parameters.
  * - TIMESTAMP is Unix seconds (integer).
@@ -50,7 +51,7 @@ export function getWebServiceSecret(): string {
  */
 export function buildCanonicalRequest(
   method: string,
-  pathTemplate: string,
+  path: string,
   canonicalQuery: string,
   timestamp: number,
   nonce: string,
@@ -59,7 +60,7 @@ export function buildCanonicalRequest(
   return [
     PROTOCOL_VERSION,
     method.toUpperCase(),
-    pathTemplate,
+    path,
     canonicalQuery,
     String(timestamp),
     nonce,
@@ -119,7 +120,7 @@ export function nowSeconds(): number {
  */
 export function signRequest(options: {
   method: string;
-  pathTemplate: string;
+  path: string;
   query?: string;
   body?: string | null;
   timestamp?: number;
@@ -133,7 +134,7 @@ export function signRequest(options: {
 
   const canonical = buildCanonicalRequest(
     options.method,
-    options.pathTemplate,
+    options.path,
     canonicalQuery,
     timestamp,
     nonce,

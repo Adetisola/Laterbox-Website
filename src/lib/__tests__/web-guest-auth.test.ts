@@ -210,7 +210,7 @@ test("buildUpstreamGuestHeaders attaches X-Laterbox-Web-Service when signing opt
     // With signing options: HMAC header attached
     const withSig = buildUpstreamGuestHeaders(session, {
       method: "GET",
-      pathTemplate: "/home",
+      path: "/home",
     });
     assert.ok("X-Laterbox-Web-Service" in withSig);
     assert.ok(withSig["X-Laterbox-Web-Service"]!.startsWith("v1="));
@@ -241,7 +241,7 @@ test("buildUpstreamGuestHeaders signs POST inbox resolver with body hash", () =>
 
     const headers = buildUpstreamGuestHeaders(session, {
       method: "POST",
-      pathTemplate: "/api/inbox/resolve/twitter",
+      path: "/api/inbox/resolve/twitter",
       body,
     });
     assert.ok("X-Laterbox-Web-Service" in headers);

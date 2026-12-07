@@ -37,7 +37,7 @@ test("canonicalizeQuery sorts and encodes parameters deterministically", () => {
 test("buildCanonicalRequest produces LF-joined canonical string", () => {
   const canon = buildCanonicalRequest(
     "GET",
-    "/detail/{subject_id}",
+    "/detail/12345",
     "",
     1700000000,
     "abcdef0123456789",
@@ -45,15 +45,38 @@ test("buildCanonicalRequest produces LF-joined canonical string", () => {
   );
   assert.equal(
     canon,
-    "v1\nGET\n/detail/{subject_id}\n\n1700000000\nabcdef0123456789\n"
+    "v1\nGET\n/detail/12345\n\n1700000000\nabcdef0123456789\n"
   );
+});
+
+test("buildCanonicalRequest signs actual pathname, not route template", () => {
+  const canonFor123 = buildCanonicalRequest(
+    "GET",
+    "/detail/12345",
+    "",
+    1700000000,
+    "fixednonce0123456789abcdef",
+    ""
+  );
+  const canonFor678 = buildCanonicalRequest(
+    "GET",
+    "/detail/67890",
+    "",
+    1700000000,
+    "fixednonce0123456789abcdef",
+    ""
+  );
+  assert.notEqual(canonFor123, canonFor678);
+  assert.ok(canonFor123.includes("/detail/12345"));
+  assert.ok(canonFor123.includes("/detail/12345"));
+  assert.ok(!canonFor123.includes("{subject_id}"));
 });
 
 test("signRequest returns header value with v1= prefix", () => {
   withSecret(() => {
     const header = signRequest({
       method: "GET",
-      pathTemplate: "/home",
+      path: "/home",
     });
     assert.ok(header.startsWith("v1="));
     const parts = header.slice("v1=".length).split(".");
@@ -69,7 +92,7 @@ test("signRequest is deterministic for identical inputs", () => {
   withSecret(() => {
     const a = signRequest({
       method: "GET",
-      pathTemplate: "/movies",
+      path: "/movies",
       query: "sort=popular&page=1",
       timestamp: 1700000000,
       nonce: "fixednonce0123456789abcdef",
@@ -77,7 +100,7 @@ test("signRequest is deterministic for identical inputs", () => {
     });
     const b = signRequest({
       method: "GET",
-      pathTemplate: "/movies",
+      path: "/movies",
       query: "sort=popular&page=1",
       timestamp: 1700000000,
       nonce: "fixednonce0123456789abcdef",
@@ -91,13 +114,13 @@ test("signRequest produces different signatures for different paths", () => {
   withSecret(() => {
     const a = signRequest({
       method: "GET",
-      pathTemplate: "/home",
+      path: "/home",
       timestamp: 1700000000,
       nonce: "fixednonce0123456789abcdef",
     });
     const b = signRequest({
       method: "GET",
-      pathTemplate: "/movies",
+      path: "/movies",
       timestamp: 1700000000,
       nonce: "fixednonce0123456789abcdef",
     });
@@ -110,14 +133,14 @@ test("signRequest includes body hash for POST requests", () => {
     const body = JSON.stringify({ url: "https://example.com" });
     const withHash = signRequest({
       method: "POST",
-      pathTemplate: "/api/inbox/resolve/twitter",
+      path: "/api/inbox/resolve/twitter",
       body,
       timestamp: 1700000000,
       nonce: "fixednonce0123456789abcdef",
     });
     const withoutHash = signRequest({
       method: "POST",
-      pathTemplate: "/api/inbox/resolve/twitter",
+      path: "/api/inbox/resolve/twitter",
       body: null,
       timestamp: 1700000000,
       nonce: "fixednonce0123456789abcdef",
@@ -183,10 +206,110 @@ test("signRequest throws when LATERBOX_WEB_SERVICE_KEY is missing", () => {
     assert.throws(() => {
       signRequest({
         method: "GET",
-        pathTemplate: "/home",
+        path: "/home",
       });
     }, /LATERBOX_WEB_SERVICE_KEY is not configured/);
   } finally {
     process.env.LATERBOX_WEB_SERVICE_KEY = prev;
   }
+});
+
+test("signRequest binds signature to actual path, not route template", () => {
+  withSecret(() => {
+    const sig123 = signRequest({
+      method: "GET",
+      path: "/detail/12345",
+      timestamp: 1700000000,
+      nonce: "fixednonce0123456789abcdef",
+    });
+    const sig678 = signRequest({
+      method: "GET",
+      path: "/detail/67890",
+      timestamp: 1700000000,
+      nonce: "fixednonce0123456789abcdef",
+    });
+    assert.notEqual(sig123, sig678);
+  });
+});
+
+test("signRequest binds signature to stream subject ID", () => {
+  withSecret(() => {
+    const sigStream1 = signRequest({
+      method: "GET",
+      path: "/api/stream/movie-abc",
+      timestamp: 1700000000,
+      nonce: "fixednonce0123456789abcdef",
+    });
+    const sigStream2 = signRequest({
+      method: "GET",
+      path: "/api/stream/movie-xyz",
+      timestamp: 1700000000,
+      nonce: "fixednonce0123456789abcdef",
+    });
+    assert.notEqual(sigStream1, sigStream2);
+  });
+});
+
+test("signRequest binds signature to captions subject ID", () => {
+  withSecret(() => {
+    const sigCaps1 = signRequest({
+      method: "GET",
+      path: "/api/stream/movie-abc/captions",
+      timestamp: 1700000000,
+      nonce: "fixednonce0123456789abcdef",
+    });
+    const sigCaps2 = signRequest({
+      method: "GET",
+      path: "/api/stream/movie-xyz/captions",
+      timestamp: 1700000000,
+      nonce: "fixednonce0123456789abcdef",
+    });
+    assert.notEqual(sigCaps1, sigCaps2);
+  });
+});
+
+test("signRequest binds signature to changed path even with same query", () => {
+  withSecret(() => {
+    const sigA = signRequest({
+      method: "GET",
+      path: "/detail/aaaa",
+      query: "q=test",
+      timestamp: 1700000000,
+      nonce: "fixednonce0123456789abcdef",
+    });
+    const sigB = signRequest({
+      method: "GET",
+      path: "/detail/bbbb",
+      query: "q=test",
+      timestamp: 1700000000,
+      nonce: "fixednonce0123456789abcdef",
+    });
+    assert.notEqual(sigA, sigB);
+  });
+});
+
+test("canonicalizeQuery handles duplicate parameters deterministically", () => {
+  assert.equal(
+    canonicalizeQuery("a=1&a=2&b=3"),
+    "a=1&a=2&b=3"
+  );
+  // Reordered duplicates produce same result
+  assert.equal(
+    canonicalizeQuery("a=2&a=1&b=3"),
+    "a=1&a=2&b=3"
+  );
+});
+
+test("canonicalizeQuery encodes spaces and special characters", () => {
+  assert.equal(canonicalizeQuery("q=hello world"), "q=hello%20world");
+  assert.equal(canonicalizeQuery("q=foo+bar"), "q=foo%20bar");
+  assert.equal(canonicalizeQuery("q=é"), "q=%C3%A9");
+});
+
+test("canonicalizeQuery handles empty values", () => {
+  assert.equal(canonicalizeQuery("a=&b=1"), "a=&b=1");
+});
+
+test("canonicalizeQuery handles parameters with no explicit value", () => {
+  assert.equal(canonicalizeQuery("flag"), "flag=");
 });
