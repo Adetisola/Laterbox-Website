@@ -2,6 +2,10 @@
 
 import { useState } from "react";
 import {
+  LaterboxApiClientError,
+  laterboxAuthenticatedFetch,
+} from "@/lib/laterbox-api-client";
+import {
   inferPlatformAndType,
   pickInboxGradient,
   validatePublicWebUrl,
@@ -43,7 +47,7 @@ export function SaveLinkModal({
     setErrorMsg(null);
     setExtracting(true);
     try {
-      const res = await fetch("/api/inbox/extract", {
+      const res = await laterboxAuthenticatedFetch("/api/inbox/extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: raw }),
@@ -61,8 +65,12 @@ export function SaveLinkModal({
       setUrlInput(data.extracted.url);
       if (!title.trim()) setTitle(data.extracted.title);
       setContentType(data.extracted.contentType);
-    } catch {
-      setErrorMsg("Preview fetch timed out—you can still save directly.");
+    } catch (err) {
+      if (err instanceof LaterboxApiClientError) {
+        setErrorMsg(err.message);
+      } else {
+        setErrorMsg("Preview fetch timed out—you can still save directly.");
+      }
     } finally {
       setExtracting(false);
     }
@@ -83,7 +91,7 @@ export function SaveLinkModal({
       let latestExtract = extracted;
       if (!latestExtract || latestExtract.url !== validated.toString()) {
         try {
-          const res = await fetch("/api/inbox/extract", {
+          const res = await laterboxAuthenticatedFetch("/api/inbox/extract", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ url: validated.toString() }),

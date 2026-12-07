@@ -5,17 +5,16 @@ import {
   getFallbackDetail,
   getFallbackHomeFeed,
   getFallbackPlayback,
+  parseSubtitleText,
   serializeCuesToVtt,
 } from "../movies-catalogue-fallback.ts";
 import {
   isSafePublicMediaUrl,
   parseMovieBoxHomePayload,
   parseMovieBoxStreamPayload,
-  signProxyPayload,
-  verifyProxyToken,
 } from "../movies-server.ts";
 
-test("isSafePublicMediaUrl blocks private networks, localhost, and credentials", () => {
+test("isSafePublicMediaUrl blocks private networks, localhost, IPv6 local, and credentials", () => {
   assert.equal(isSafePublicMediaUrl("https://cdn.example.com/video.mp4"), true);
   assert.equal(isSafePublicMediaUrl("http://static.tvmaze.com/poster.jpg"), true);
   assert.equal(isSafePublicMediaUrl("http://localhost:3000/video.mp4"), false);
@@ -23,30 +22,8 @@ test("isSafePublicMediaUrl blocks private networks, localhost, and credentials",
   assert.equal(isSafePublicMediaUrl("https://10.0.0.5/stream.mp4"), false);
   assert.equal(isSafePublicMediaUrl("https://192.168.1.2/stream.mp4"), false);
   assert.equal(isSafePublicMediaUrl("https://169.254.169.254/latest"), false);
+  assert.equal(isSafePublicMediaUrl("https://[::1]/stream.mp4"), false);
   assert.equal(isSafePublicMediaUrl("https://user:pass@example.com/a.mp4"), false);
-});
-
-test("signProxyPayload and verifyProxyToken round-trip and reject tampering or expiry", () => {
-  const token = signProxyPayload({
-    url: "https://media.example.com/movie.mp4",
-    headers: { Referer: "https://upstream.example" },
-    filename: "movie_1080p.mp4",
-    kind: "media",
-  });
-
-  const decoded = verifyProxyToken(token);
-  assert.ok(decoded);
-  assert.equal(decoded.url, "https://media.example.com/movie.mp4");
-  assert.equal(decoded.filename, "movie_1080p.mp4");
-
-  const tampered = `${token.slice(0, -3)}xxx`;
-  assert.equal(verifyProxyToken(tampered), null);
-
-  const expired = signProxyPayload(
-    { url: "https://media.example.com/movie.mp4", kind: "media" },
-    -1000
-  );
-  assert.equal(verifyProxyToken(expired), null);
 });
 
 test("parseMovieBoxHomePayload parses operatingList banners and section rails", () => {
@@ -95,49 +72,60 @@ test("parseMovieBoxHomePayload parses operatingList banners and section rails", 
   assert.ok(feed.genres.includes("Sci-Fi"));
 });
 
-test("parseMovieBoxStreamPayload sorts qualities descending and wraps downloads with signed proxy", () => {
+test("parseMovieBoxStreamPayload keeps direct CDN URLs without proxying and prioritizes direct H.264 MP4", () => {
   const resolved = parseMovieBoxStreamPayload(
     {
-      title: "Dune: Prophecy",
-      intro: { start_sec: 10, end_sec: 55 },
+      title: "The Man with the Bag",
+      intro_start_ms: 10000,
+      intro_end_ms: 55000,
       streams: [
         {
-          url: "https://cdn.example.com/480.mp4",
+          url: "https://bcdn.hakunaymatata.com/resource/h265/480.mp4?sign=abc",
           format: "MP4",
           quality: "480p",
+          codec: "hevc",
           size_mb: 310,
+          headers: { "User-Agent": "okhttp/4.9.3" },
         },
         {
-          url: "https://cdn.example.com/master.m3u8",
-          format: "HLS",
-          quality: "1080p",
-          headers: { Referer: "https://source.example.com" },
+          url: "https://sbcdnw.hakunaymatata.com/dash/index.mpd",
+          format: "DASH",
+          quality: "1080p (Adaptive)",
+          codec: "hevc/h264",
+          headers: { Referer: "https://moviebox.ph/", Cookie: "Edge-Cache-Cookie=abc" },
         },
         {
-          url: "https://cdn.example.com/1080.mp4",
+          url: "https://bcdnxw.hakunaymatata.com/resource/1080.mp4?sign=xyz",
           format: "MP4",
           quality: "1080p",
-          size_mb: 1120,
+          codec: "h264",
+          size_mb: 1751,
+          headers: {
+            "User-Agent": "Mozilla/5.0",
+            Accept: "*/*",
+          },
         },
       ],
     },
-    "dune-prophecy",
+    "4966777862557782312",
     1,
     2
   );
 
   assert.ok(resolved);
   assert.equal(resolved.sources.length, 3);
-  assert.equal(resolved.sources[0].qualityLabel, "1080p");
-  assert.equal(resolved.sources[0].format, "MP4");
-  assert.match(resolved.sources[0].downloadUrl, /^\/api\/movies\/proxy\?token=/);
-  assert.match(resolved.sources[0].downloadUrl, /&download=1$/);
-  assert.match(resolved.sources[1].url, /^\/api\/movies\/proxy\?token=/);
+  assert.equal(resolved.sources[0].url, "https://bcdnxw.hakunaymatata.com/resource/1080.mp4?sign=xyz");
+  assert.equal(resolved.sources[0].downloadUrl, "https://bcdnxw.hakunaymatata.com/resource/1080.mp4?sign=xyz");
+  assert.equal(resolved.sources[0].requiresCustomHeaders, false);
+  assert.equal(resolved.sources[1].requiresCustomHeaders, true);
+  assert.deepEqual(resolved.sources[1].requiredHeaderKeys, ["Referer", "Cookie"]);
+  assert.equal(resolved.sources[2].requiresCustomHeaders, true);
+  assert.deepEqual(resolved.sources[2].requiredHeaderKeys, ["User-Agent"]);
   assert.deepEqual(resolved.introWindow, { startSec: 10, endSec: 55 });
   assert.equal(resolved.subtitleHeading, "Season 1 · Episode 2");
 });
 
-test("fallback catalogue, detail, playback, and VTT serializer return valid data", () => {
+test("fallback catalogue, detail, playback, and SRT/VTT parsers work cleanly", () => {
   const home = getFallbackHomeFeed();
   assert.ok(home.featuredBanners.length >= 3);
   assert.ok(home.sections.length >= 3);
@@ -157,4 +145,11 @@ test("fallback catalogue, detail, playback, and VTT serializer return valid data
   const vtt = serializeCuesToVtt(playback.subtitles[0].cues);
   assert.ok(vtt.startsWith("WEBVTT"));
   assert.ok(vtt.includes("-->"));
+
+  const srtParsed = parseSubtitleText(
+    "\uFEFF1\r\n00:00:05,000 --> 00:00:09,500\r\n<i>Hello</i> world\r\n\r\n2\r\n00:00:10,000 --> 00:00:14,000\r\nSecond line\r\n"
+  );
+  assert.equal(srtParsed.length, 2);
+  assert.equal(srtParsed[0].startSec, 5);
+  assert.equal(srtParsed[0].text, "Hello world");
 });

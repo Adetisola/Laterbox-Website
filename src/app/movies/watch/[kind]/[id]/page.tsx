@@ -7,7 +7,7 @@ import {
   fetchMovieDetails,
   resolveMoviePlayback,
 } from "@/lib/movies-server";
-import type { MediaKind } from "@/lib/movies-types";
+import type { MediaDetails, MediaKind } from "@/lib/movies-types";
 import { fetchLatestRelease } from "@/lib/releases";
 
 interface WatchRouteProps {
@@ -15,6 +15,7 @@ interface WatchRouteProps {
 }
 
 const VALID_KINDS = new Set<string>(["movie", "tv_series", "short_drama"]);
+const SAFE_ID_RE = /^[A-Za-z0-9._:-]{1,120}$/;
 
 function normalizeKind(raw: string): MediaKind | null {
   const lower = raw.trim().toLowerCase();
@@ -23,15 +24,48 @@ function normalizeKind(raw: string): MediaKind | null {
   return null;
 }
 
+function buildPendingLiveDetailShell(id: string, kind: MediaKind): MediaDetails {
+  return {
+    id,
+    providerId: "moviebox",
+    kind,
+    title: "Loading Title…",
+    releaseYear: null,
+    rating: null,
+    durationMinutes: null,
+    runtimeLabel: kind === "movie" ? "Feature" : "Series",
+    posterUrl: null,
+    backdropUrl: null,
+    accentGradient: "linear-gradient(145deg,#4B281B 0%,#1E1B1A 55%,#111010 100%)",
+    genres: [],
+    summary: "",
+    country: null,
+    detailPath: null,
+    sourceBadge: "Laterbox",
+    seasonsCount: kind === "movie" ? 0 : 1,
+    episodesCount: kind === "movie" ? 0 : 1,
+    cast: [],
+    seasons: [],
+    dubOptions: [{ id: "orig", label: "Original" }],
+    introWindow: null,
+    recapWindow: null,
+  };
+}
+
 export async function generateMetadata({
   params,
 }: WatchRouteProps): Promise<Metadata> {
   const { kind: rawKind, id: rawId } = await params;
   const kind = normalizeKind(rawKind);
   const id = decodeURIComponent(rawId).trim();
-  if (!kind || !id) return { title: "Title Not Found" };
+  if (!kind || !SAFE_ID_RE.test(id)) return { title: "Title Not Found" };
   const detail = await fetchMovieDetails(id);
-  if (!detail) return { title: "Title Not Found" };
+  if (!detail) {
+    return {
+      title: "Watch | Movies & TV",
+      description: "Stream and download movies and series in Laterbox Movies & TV.",
+    };
+  }
   return {
     title: `${detail.title} | Movies & TV`,
     description:
@@ -44,21 +78,24 @@ export default async function MovieWatchPage({ params }: WatchRouteProps) {
   const { kind: rawKind, id: rawId } = await params;
   const kind = normalizeKind(rawKind);
   const id = decodeURIComponent(rawId).trim();
-  if (!kind || !id) notFound();
+  if (!kind || !SAFE_ID_RE.test(id)) notFound();
 
-  const [detail, releaseResult] = await Promise.all([
+  const [ssrDetail, releaseResult] = await Promise.all([
     fetchMovieDetails(id),
     fetchLatestRelease(),
   ]);
-  if (!detail) notFound();
 
-  const initialPlayback = await resolveMoviePlayback({
-    id: detail.id,
-    kind: detail.kind,
-    season: 1,
-    episode: 1,
-    detailPath: detail.detailPath,
-  });
+  const initialPlayback = ssrDetail
+    ? await resolveMoviePlayback({
+        id: ssrDetail.id,
+        kind: ssrDetail.kind,
+        season: 1,
+        episode: 1,
+        detailPath: ssrDetail.detailPath,
+      })
+    : null;
+
+  const effectiveDetail = ssrDetail ?? buildPendingLiveDetailShell(id, kind);
 
   const downloadUrl = releaseResult.ok
     ? releaseResult.latest?.primaryApk?.downloadUrl ?? null
@@ -69,8 +106,9 @@ export default async function MovieWatchPage({ params }: WatchRouteProps) {
       <SiteHeader primaryDownloadUrl={downloadUrl} />
       <main className="hero-ambient-wash flex-1">
         <MovieWatchView
-          detail={detail}
+          detail={effectiveDetail}
           initialPlayback={initialPlayback}
+          needsLiveHydration={!ssrDetail}
         />
       </main>
       <SiteFooter primaryDownloadUrl={downloadUrl} />
