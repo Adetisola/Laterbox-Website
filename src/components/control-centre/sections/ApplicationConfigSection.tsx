@@ -3,7 +3,12 @@
 import React from "react";
 import type { ConfigPayload, PublishedConfigRecord } from "@/lib/control-centre/types";
 import { formatDateTime } from "@/lib/control-centre/format-datetime";
-import { FormField, SectionCard, inputClassName } from "@/components/control-centre/ui/AdminPrimitives";
+import {
+  FormField,
+  SectionCard,
+  formatDurationHuman,
+  inputClassName,
+} from "@/components/control-centre/ui/AdminPrimitives";
 
 interface ApplicationConfigSectionProps {
   config: ConfigPayload;
@@ -18,17 +23,31 @@ export function ApplicationConfigSection({
   fieldErrors,
   onChange,
 }: ApplicationConfigSectionProps) {
+  const [copied, setCopied] = React.useState(false);
+
+  async function handleCopyJson() {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(config, null, 2));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard unavailable
+    }
+  }
+
   return (
     <div className="space-y-6">
       <SectionCard
         title="Client Refresh & Cache Policy"
         description="Configure how frequently Laterbox Android polls for remote updates and how long cached configurations remain valid offline."
+        tooltip="These settings govern the Android RemoteConfigManager polling and offline fallback lifecycle."
       >
         <div className="grid gap-5 sm:grid-cols-2">
           <FormField
             label="Minimum Refresh Interval (seconds)"
             htmlFor="field-general.minRefreshIntervalSeconds"
-            helperText="Allowed range: 60–86400s. Android throttles foreground polling to this interval."
+            tooltip="Minimum time between automatic foreground remote-config fetches on each Android device. Lower values deliver changes faster but increase API reads."
+            helperText={`Currently ${formatDurationHuman(config.general.minRefreshIntervalSeconds)} (allowed: 60s–24h).`}
             error={fieldErrors["general.minRefreshIntervalSeconds"]}
           >
             <input
@@ -51,7 +70,8 @@ export function ApplicationConfigSection({
           <FormField
             label="Stale Cache Max Age (seconds)"
             htmlFor="field-general.staleCacheMaxAgeSeconds"
-            helperText="Allowed range: 300–2592000s. Offline clients fall back to bundled defaults after this age."
+            tooltip="How long an offline Android device keeps using its last downloaded config before reverting to safe built-in app defaults."
+            helperText={`Currently ${formatDurationHuman(config.general.staleCacheMaxAgeSeconds)} (allowed: 5m–30d).`}
             error={fieldErrors["general.staleCacheMaxAgeSeconds"]}
           >
             <input
@@ -76,6 +96,7 @@ export function ApplicationConfigSection({
           <FormField
             label="Optional Configuration Expiry (ISO-8601 UTC)"
             htmlFor="field-expiresAt"
+            tooltip="If set, Android clients automatically revert to bundled defaults after this UTC timestamp unless a newer revision is published."
             helperText={
               config.expiresAt
                 ? `Displays in WAT: ${formatDateTime(config.expiresAt)}. Leave blank for no expiry.`
@@ -101,6 +122,15 @@ export function ApplicationConfigSection({
       <SectionCard
         title="Developer Inspection (Advanced)"
         description="Read-only technical snapshot and internal identifiers for troubleshooting. Ordinary app management does not require inspecting this section."
+        actions={
+          <button
+            type="button"
+            onClick={() => void handleCopyJson()}
+            className="min-h-[36px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
+          >
+            {copied ? "Copied JSON ✓" : "Copy Draft JSON"}
+          </button>
+        }
       >
         {published && (
           <dl className="mb-4 grid gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-3.5 sm:grid-cols-3 text-xs font-mono-meta">

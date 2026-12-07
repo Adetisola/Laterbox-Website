@@ -10,8 +10,11 @@ import type {
 import {
   AlertBanner,
   FormField,
+  InfoTooltip,
   SectionCard,
   StatusBadge,
+  ToggleSwitch,
+  formatDurationHuman,
   inputClassName,
 } from "@/components/control-centre/ui/AdminPrimitives";
 
@@ -174,9 +177,15 @@ export function ExperienceIntelligenceSection({
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4">
             <div className="min-w-0 space-y-1">
-              <p className="text-xs font-semibold text-[var(--text-primary)]">
-                Global Model Gateway Execution
-              </p>
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  Global Model Gateway Execution
+                </p>
+                <InfoTooltip
+                  label="About Global Model Gateway Execution"
+                  text="Server-side master switch for all Gemini & decision-model calls. Local on-device Experience Intelligence, Watchlist, and deterministic fallbacks remain online."
+                />
+              </div>
               <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
                 Pausing stops all upstream Gemini &amp; decision-model invocations immediately on publish while keeping local on-device Experience Intelligence, Watchlist, and deterministic fallbacks online.
               </p>
@@ -599,6 +608,7 @@ export function ExperienceIntelligenceSection({
           <FormField
             label="Daily Token Budget"
             htmlFor="field-intelligence.dailyTokenBudget"
+            tooltip="Hard daily cap on total tokens sent through the Model Gateway across all tasks (UTC day). Set to 0 for unlimited."
             error={fieldErrors["intelligence.dailyTokenBudget"]}
             helperText="0–500,000,000 tokens per UTC day (0 = unlimited). Background tasks yield at 90%."
           >
@@ -615,13 +625,14 @@ export function ExperienceIntelligenceSection({
                   dailyTokenBudget: Number.isFinite(v) ? Math.max(0, v) : 0,
                 }));
               }}
-              className={inputClassName(Boolean(fieldErrors["intelligence.dailyTokenBudget"]))}
+              className={`${inputClassName(Boolean(fieldErrors["intelligence.dailyTokenBudget"]))} font-mono-meta`}
             />
           </FormField>
 
           <FormField
             label="Monthly Cost Budget (USD)"
             htmlFor="field-intelligence.monthlyCostBudgetUsd"
+            tooltip="Estimated monthly spend ceiling. When reached, the gateway falls back to deterministic local ranking cleanly."
             error={fieldErrors["intelligence.monthlyCostBudgetUsd"]}
             helperText="0–50,000 USD estimate guard before falling back cleanly."
           >
@@ -639,194 +650,240 @@ export function ExperienceIntelligenceSection({
                   monthlyCostBudgetUsd: Number.isFinite(v) ? Math.max(0, v) : 0,
                 }));
               }}
-              className={inputClassName(Boolean(fieldErrors["intelligence.monthlyCostBudgetUsd"]))}
-            />
-          </FormField>
-
-          <FormField
-            label="Max Retries Per Model"
-            htmlFor="field-intelligence.maxRetriesPerModel"
-            error={fieldErrors["intelligence.maxRetriesPerModel"]}
-            helperText="Transient retry count per candidate model (0–4)."
-          >
-            <input
-              id="field-intelligence.maxRetriesPerModel"
-              type="number"
-              min={0}
-              max={4}
-              value={draftIntel.maxRetriesPerModel}
-              onChange={(e) => {
-                const v = Number.parseInt(e.target.value, 10);
-                updateIntel((curr) => ({
-                  ...curr,
-                  maxRetriesPerModel: Number.isFinite(v) ? Math.min(4, Math.max(0, v)) : 0,
-                }));
-              }}
-              className={inputClassName(Boolean(fieldErrors["intelligence.maxRetriesPerModel"]))}
-            />
-          </FormField>
-
-          <FormField
-            label="Circuit Failure Threshold"
-            htmlFor="field-intelligence.circuitFailureThreshold"
-            error={fieldErrors["intelligence.circuitFailureThreshold"]}
-            helperText="Consecutive upstream failures before opening a model circuit (2–20)."
-          >
-            <input
-              id="field-intelligence.circuitFailureThreshold"
-              type="number"
-              min={2}
-              max={20}
-              value={draftIntel.circuitFailureThreshold}
-              onChange={(e) => {
-                const v = Number.parseInt(e.target.value, 10);
-                updateIntel((curr) => ({
-                  ...curr,
-                  circuitFailureThreshold: Number.isFinite(v) ? Math.min(20, Math.max(2, v)) : 4,
-                }));
-              }}
-              className={inputClassName(Boolean(fieldErrors["intelligence.circuitFailureThreshold"]))}
-            />
-          </FormField>
-
-          <FormField
-            label="Circuit Cooldown (seconds)"
-            htmlFor="field-intelligence.circuitCooldownSec"
-            error={fieldErrors["intelligence.circuitCooldownSec"]}
-            helperText="Half-open retry wait per failed model (5–600s)."
-          >
-            <input
-              id="field-intelligence.circuitCooldownSec"
-              type="number"
-              min={5}
-              max={600}
-              value={draftIntel.circuitCooldownSec}
-              onChange={(e) => {
-                const v = Number.parseFloat(e.target.value);
-                updateIntel((curr) => ({
-                  ...curr,
-                  circuitCooldownSec: Number.isFinite(v) ? Math.min(600, Math.max(5, v)) : 45,
-                }));
-              }}
-              className={inputClassName(Boolean(fieldErrors["intelligence.circuitCooldownSec"]))}
-            />
-          </FormField>
-
-          <FormField
-            label="Project Quota Cooldown (seconds)"
-            htmlFor="field-intelligence.projectQuotaCooldownSec"
-            error={fieldErrors["intelligence.projectQuotaCooldownSec"]}
-            helperText="Project-wide cooldown after quota exhaustion (5–300s)."
-          >
-            <input
-              id="field-intelligence.projectQuotaCooldownSec"
-              type="number"
-              min={5}
-              max={300}
-              value={draftIntel.projectQuotaCooldownSec}
-              onChange={(e) => {
-                const v = Number.parseFloat(e.target.value);
-                updateIntel((curr) => ({
-                  ...curr,
-                  projectQuotaCooldownSec: Number.isFinite(v) ? Math.min(300, Math.max(5, v)) : 20,
-                }));
-              }}
-              className={inputClassName(Boolean(fieldErrors["intelligence.projectQuotaCooldownSec"]))}
-            />
-          </FormField>
-
-          <FormField
-            label="Recommendation Fit Confidence Min"
-            htmlFor="field-intelligence.decision1FitConfidenceMin"
-            error={fieldErrors["intelligence.decision1FitConfidenceMin"]}
-            helperText="Minimum confidence (0.00–0.99) required for cloud recommendation fit adjustments."
-          >
-            <input
-              id="field-intelligence.decision1FitConfidenceMin"
-              type="number"
-              min={0}
-              max={0.99}
-              step="0.05"
-              value={draftIntel.decision1FitConfidenceMin}
-              onChange={(e) => {
-                const v = Number.parseFloat(e.target.value);
-                updateIntel((curr) => ({
-                  ...curr,
-                  decision1FitConfidenceMin: Number.isFinite(v)
-                    ? Math.min(0.99, Math.max(0, Number(v.toFixed(2))))
-                    : 0.55,
-                }));
-              }}
-              className={inputClassName(
-                Boolean(fieldErrors["intelligence.decision1FitConfidenceMin"])
-              )}
-            />
-          </FormField>
-
-          <FormField
-            label="Catalog Classification Confidence Min"
-            htmlFor="field-intelligence.decision1ClassificationConfidenceMin"
-            error={fieldErrors["intelligence.decision1ClassificationConfidenceMin"]}
-            helperText="Minimum confidence (0.00–0.99) required to promote enriched catalog metadata."
-          >
-            <input
-              id="field-intelligence.decision1ClassificationConfidenceMin"
-              type="number"
-              min={0}
-              max={0.99}
-              step="0.05"
-              value={draftIntel.decision1ClassificationConfidenceMin}
-              onChange={(e) => {
-                const v = Number.parseFloat(e.target.value);
-                updateIntel((curr) => ({
-                  ...curr,
-                  decision1ClassificationConfidenceMin: Number.isFinite(v)
-                    ? Math.min(0.99, Math.max(0, Number(v.toFixed(2))))
-                    : 0.6,
-                }));
-              }}
-              className={inputClassName(
-                Boolean(fieldErrors["intelligence.decision1ClassificationConfidenceMin"])
-              )}
+              className={`${inputClassName(Boolean(fieldErrors["intelligence.monthlyCostBudgetUsd"]))} font-mono-meta`}
             />
           </FormField>
         </div>
+
+        <details className="mt-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 p-4">
+          <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--text-primary)]">
+            Advanced Gateway Retries, Circuit Breakers &amp; Confidence Thresholds
+          </summary>
+          <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+            Defaults are tuned for production stability. Adjust only when troubleshooting upstream quota limits or model accuracy.
+          </p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <FormField
+              label="Max Retries Per Model"
+              htmlFor="field-intelligence.maxRetriesPerModel"
+              tooltip="How many times to retry transient errors on a single model before falling back to the next model in the route."
+              error={fieldErrors["intelligence.maxRetriesPerModel"]}
+              helperText="Transient retry count per candidate model (0–4)."
+            >
+              <input
+                id="field-intelligence.maxRetriesPerModel"
+                type="number"
+                min={0}
+                max={4}
+                value={draftIntel.maxRetriesPerModel}
+                onChange={(e) => {
+                  const v = Number.parseInt(e.target.value, 10);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    maxRetriesPerModel: Number.isFinite(v) ? Math.min(4, Math.max(0, v)) : 0,
+                  }));
+                }}
+                className={`${inputClassName(Boolean(fieldErrors["intelligence.maxRetriesPerModel"]))} font-mono-meta`}
+              />
+            </FormField>
+
+            <FormField
+              label="Circuit Failure Threshold"
+              htmlFor="field-intelligence.circuitFailureThreshold"
+              tooltip="Number of consecutive failures before temporarily bypassing a degraded model."
+              error={fieldErrors["intelligence.circuitFailureThreshold"]}
+              helperText="Consecutive upstream failures before opening circuit (2–20)."
+            >
+              <input
+                id="field-intelligence.circuitFailureThreshold"
+                type="number"
+                min={2}
+                max={20}
+                value={draftIntel.circuitFailureThreshold}
+                onChange={(e) => {
+                  const v = Number.parseInt(e.target.value, 10);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    circuitFailureThreshold: Number.isFinite(v) ? Math.min(20, Math.max(2, v)) : 4,
+                  }));
+                }}
+                className={`${inputClassName(Boolean(fieldErrors["intelligence.circuitFailureThreshold"]))} font-mono-meta`}
+              />
+            </FormField>
+
+            <FormField
+              label="Circuit Cooldown (seconds)"
+              htmlFor="field-intelligence.circuitCooldownSec"
+              tooltip="How long an open model circuit stays bypassed before allowing a probe request."
+              error={fieldErrors["intelligence.circuitCooldownSec"]}
+              helperText={`Currently ${formatDurationHuman(draftIntel.circuitCooldownSec)} (5–600s).`}
+            >
+              <input
+                id="field-intelligence.circuitCooldownSec"
+                type="number"
+                min={5}
+                max={600}
+                value={draftIntel.circuitCooldownSec}
+                onChange={(e) => {
+                  const v = Number.parseFloat(e.target.value);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    circuitCooldownSec: Number.isFinite(v) ? Math.min(600, Math.max(5, v)) : 45,
+                  }));
+                }}
+                className={`${inputClassName(Boolean(fieldErrors["intelligence.circuitCooldownSec"]))} font-mono-meta`}
+              />
+            </FormField>
+
+            <FormField
+              label="Project Quota Cooldown (seconds)"
+              htmlFor="field-intelligence.projectQuotaCooldownSec"
+              tooltip="Project-wide pause after upstream quota exhaustion (HTTP 429) to avoid hammering rate limits."
+              error={fieldErrors["intelligence.projectQuotaCooldownSec"]}
+              helperText={`Currently ${formatDurationHuman(draftIntel.projectQuotaCooldownSec)} (5–300s).`}
+            >
+              <input
+                id="field-intelligence.projectQuotaCooldownSec"
+                type="number"
+                min={5}
+                max={300}
+                value={draftIntel.projectQuotaCooldownSec}
+                onChange={(e) => {
+                  const v = Number.parseFloat(e.target.value);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    projectQuotaCooldownSec: Number.isFinite(v) ? Math.min(300, Math.max(5, v)) : 20,
+                  }));
+                }}
+                className={`${inputClassName(Boolean(fieldErrors["intelligence.projectQuotaCooldownSec"]))} font-mono-meta`}
+              />
+            </FormField>
+
+            <FormField
+              label="Recommendation Fit Confidence Min"
+              htmlFor="field-intelligence.decision1FitConfidenceMin"
+              tooltip="Minimum model confidence (0–0.99) required before cloud ranking overrides local recommendation order."
+              error={fieldErrors["intelligence.decision1FitConfidenceMin"]}
+              helperText={`Requires ≥ ${Math.round(draftIntel.decision1FitConfidenceMin * 100)}% confidence.`}
+            >
+              <input
+                id="field-intelligence.decision1FitConfidenceMin"
+                type="number"
+                min={0}
+                max={0.99}
+                step="0.05"
+                value={draftIntel.decision1FitConfidenceMin}
+                onChange={(e) => {
+                  const v = Number.parseFloat(e.target.value);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    decision1FitConfidenceMin: Number.isFinite(v)
+                      ? Math.min(0.99, Math.max(0, Number(v.toFixed(2))))
+                      : 0.55,
+                  }));
+                }}
+                className={`${inputClassName(
+                  Boolean(fieldErrors["intelligence.decision1FitConfidenceMin"])
+                )} font-mono-meta`}
+              />
+            </FormField>
+
+            <FormField
+              label="Catalog Classification Confidence Min"
+              htmlFor="field-intelligence.decision1ClassificationConfidenceMin"
+              tooltip="Minimum confidence (0–0.99) required before saving AI-inferred genres, moods, or regional tags into the catalog."
+              error={fieldErrors["intelligence.decision1ClassificationConfidenceMin"]}
+              helperText={`Requires ≥ ${Math.round(draftIntel.decision1ClassificationConfidenceMin * 100)}% confidence.`}
+            >
+              <input
+                id="field-intelligence.decision1ClassificationConfidenceMin"
+                type="number"
+                min={0}
+                max={0.99}
+                step="0.05"
+                value={draftIntel.decision1ClassificationConfidenceMin}
+                onChange={(e) => {
+                  const v = Number.parseFloat(e.target.value);
+                  updateIntel((curr) => ({
+                    ...curr,
+                    decision1ClassificationConfidenceMin: Number.isFinite(v)
+                      ? Math.min(0.99, Math.max(0, Number(v.toFixed(2))))
+                      : 0.6,
+                  }));
+                }}
+                className={`${inputClassName(
+                  Boolean(fieldErrors["intelligence.decision1ClassificationConfidenceMin"])
+                )} font-mono-meta`}
+              />
+            </FormField>
+          </div>
+        </details>
       </SectionCard>
 
       {/* 3b. EI 3.0 Engine, Catalog & Regional Pipeline Policies */}
       <SectionCard
         title="Experience Intelligence 3.0 Pipeline Policies"
         description="Configure cloud EI 3.0 composition, semantic vector retrieval, background catalog enrichment, and stream availability checks."
+        tooltip="Each toggle controls a distinct stage of the server-side EI 3.0 pipeline. On-device learning stays active even if cloud stages are paused."
       >
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {(
               [
-                ["eiV3Enabled", "Enable EI 3.0 Cloud Engine", true],
-                ["catalogIndexingEnabled", "Enable Catalog Indexing", true],
-                ["semanticRetrievalEnabled", "Enable Semantic Retrieval", true],
-                ["geminiCatalogEnrichmentEnabled", "Gemini Catalog Enrichment", true],
-                ["catalogWebSearchGroundingEnabled", "Catalog Web Grounding", false],
-                ["streamVerificationEnabled", "Stream Availability Checks", true],
-                ["allowUnknownStreamStatusInRecommendations", "Allow Unverified Streams", true],
+                [
+                  "eiV3Enabled",
+                  "EI 3.0 Cloud Engine",
+                  "Personalized homepage composition in the cloud.",
+                  true,
+                ],
+                [
+                  "catalogIndexingEnabled",
+                  "Catalog Indexing",
+                  "Periodically sweep providers into the unified catalog.",
+                  true,
+                ],
+                [
+                  "semanticRetrievalEnabled",
+                  "Semantic Retrieval",
+                  "Use vector embeddings to match mood and taste.",
+                  true,
+                ],
+                [
+                  "geminiCatalogEnrichmentEnabled",
+                  "Gemini Catalog Enrichment",
+                  "Generate mood, theme, and regional tags for new titles.",
+                  true,
+                ],
+                [
+                  "catalogWebSearchGroundingEnabled",
+                  "Catalog Web Grounding",
+                  "Allow grounded web lookups for obscure titles (higher cost).",
+                  false,
+                ],
+                [
+                  "streamVerificationEnabled",
+                  "Stream Availability Checks",
+                  "Verify playback links before promoting titles on home.",
+                  true,
+                ],
+                [
+                  "allowUnknownStreamStatusInRecommendations",
+                  "Allow Unverified Streams",
+                  "Include titles whose stream status hasn't been checked yet.",
+                  true,
+                ],
               ] as const
-            ).map(([key, label, defVal]) => {
+            ).map(([key, label, tip, defVal]) => {
               const checked = (draftIntel[key] ?? defVal) as boolean;
               return (
-                <label
+                <ToggleSwitch
                   key={key}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3 cursor-pointer"
-                >
-                  <span className="font-medium text-[var(--text-primary)]">{label}</span>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={(e) =>
-                      updateIntel((curr) => ({ ...curr, [key]: e.target.checked }))
-                    }
-                    className="h-4 w-4 accent-[var(--accent-primary)]"
-                  />
-                </label>
+                  id={`field-intelligence.${key}`}
+                  checked={checked}
+                  onChange={(next) => updateIntel((curr) => ({ ...curr, [key]: next }))}
+                  label={label}
+                  tooltip={tip}
+                />
               );
             })}
           </div>
@@ -835,6 +892,8 @@ export function ExperienceIntelligenceSection({
             <FormField
               label="Homepage Composition TTL (s)"
               htmlFor="field-intelligence.homepageCompositionTtlSec"
+              tooltip="How long a user's composed cloud homepage stays fresh before recomposing."
+              helperText={`Currently ${formatDurationHuman(draftIntel.homepageCompositionTtlSec ?? 1800)}.`}
               error={fieldErrors["intelligence.homepageCompositionTtlSec"]}
             >
               <input
@@ -850,12 +909,14 @@ export function ExperienceIntelligenceSection({
                     homepageCompositionTtlSec: Number.isFinite(v) ? Math.max(60, v) : 1800,
                   }));
                 }}
-                className={inputClassName(Boolean(fieldErrors["intelligence.homepageCompositionTtlSec"]))}
+                className={`${inputClassName(Boolean(fieldErrors["intelligence.homepageCompositionTtlSec"]))} font-mono-meta`}
               />
             </FormField>
             <FormField
               label="Understanding Refresh Interval (s)"
               htmlFor="field-intelligence.userUnderstandingRefreshIntervalSec"
+              tooltip="Minimum interval between cloud taste-profile refreshes for a single user."
+              helperText={`Currently ${formatDurationHuman(draftIntel.userUnderstandingRefreshIntervalSec ?? 1800)}.`}
               error={fieldErrors["intelligence.userUnderstandingRefreshIntervalSec"]}
             >
               <input
@@ -871,9 +932,9 @@ export function ExperienceIntelligenceSection({
                     userUnderstandingRefreshIntervalSec: Number.isFinite(v) ? Math.max(60, v) : 1800,
                   }));
                 }}
-                className={inputClassName(
+                className={`${inputClassName(
                   Boolean(fieldErrors["intelligence.userUnderstandingRefreshIntervalSec"])
-                )}
+                )} font-mono-meta`}
               />
             </FormField>
             <FormField
