@@ -5,7 +5,6 @@ import {
   getAuth,
   setPersistence,
   browserSessionPersistence,
-  signInWithEmailAndPassword,
   GoogleAuthProvider,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -75,15 +74,6 @@ async function ensureAuth(): Promise<Auth> {
     await setPersistence(cachedAuth, browserSessionPersistence);
   }
   return cachedAuth;
-}
-
-export async function signInWithEmailPasswordForToken(
-  email: string,
-  password: string
-): Promise<string> {
-  const auth = await ensureAuth();
-  const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
-  return credential.user.getIdToken(true);
 }
 
 export async function signInWithGoogleForToken(): Promise<string> {

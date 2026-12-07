@@ -145,31 +145,3 @@ export function assessUiComponentCompatibility(
     explanation: `Supported by Android vCode ${effectiveMin}+.`,
   };
 }
-
-export function getUiComponentTypeLabel(type: UiComponentConfig["type"]): {
-  label: string;
-  description: string;
-} {
-  switch (type) {
-    case "announcement_banner":
-      return {
-        label: "Legacy Inline Notice",
-        description: "Legacy notice block replaced by Multi-Surface Notices.",
-      };
-    case "hero_carousel":
-      return {
-        label: "Hero Carousel",
-        description: "Controls custom banner graphics, captions, actions, and rotation timing on Movies & TV.",
-      };
-    case "content_rail":
-      return {
-        label: "Legacy Content Rail",
-        description: "Legacy rail block replaced by built-in Movies & TV shelves.",
-      };
-    case "featured_callout_card":
-      return {
-        label: "Featured Card",
-        description: "Single highlighted promotional card on Movies & TV with a button to open an app screen or web page.",
-      };
-  }
-}

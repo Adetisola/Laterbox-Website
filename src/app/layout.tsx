@@ -4,22 +4,19 @@ import { getSiteBaseUrl } from "@/lib/releases";
 import "./globals.css";
 
 const inter = localFont({
-  src: "./fonts/inter.ttf",
+  src: "./fonts/inter.woff2",
   variable: "--font-inter",
   display: "swap",
 });
 
 const newsreader = localFont({
-  src: [
-    { path: "./fonts/newsreader.ttf", style: "normal" },
-    { path: "./fonts/newsreader_italic.ttf", style: "italic" },
-  ],
+  src: "./fonts/newsreader.woff2",
   variable: "--font-newsreader",
   display: "swap",
 });
 
 const jetbrainsMono = localFont({
-  src: "./fonts/jetbrainsmono.ttf",
+  src: "./fonts/jetbrainsmono.woff2",
   variable: "--font-jetbrains-mono",
   display: "swap",
 });
