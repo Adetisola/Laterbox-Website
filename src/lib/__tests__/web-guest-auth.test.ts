@@ -190,6 +190,67 @@ test("authenticateWebGuestRequest enforces X-Laterbox-Client: web, rejects spoof
   assert.equal("X-API-Key" in upstream, false);
 });
 
+test("buildUpstreamGuestHeaders attaches X-Laterbox-Web-Service when signing options provided", () => {
+  const prev = process.env.LATERBOX_WEB_SERVICE_KEY;
+  process.env.LATERBOX_WEB_SERVICE_KEY = "test-secret-do-not-use-in-production-0123456789abcdef";
+  try {
+    const token = signTestJwt();
+    const session = {
+      uid: "anon-uid-123",
+      idToken: token,
+      clientIp: "203.0.113.42",
+      issuedAt: Math.floor(Date.now() / 1000),
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    };
+
+    // Without signing options: no HMAC header
+    const withoutSig = buildUpstreamGuestHeaders(session);
+    assert.equal("X-Laterbox-Web-Service" in withoutSig, false);
+
+    // With signing options: HMAC header attached
+    const withSig = buildUpstreamGuestHeaders(session, {
+      method: "GET",
+      pathTemplate: "/home",
+    });
+    assert.ok("X-Laterbox-Web-Service" in withSig);
+    assert.ok(withSig["X-Laterbox-Web-Service"]!.startsWith("v1="));
+    assert.equal(withSig["X-Laterbox-Client"], "web");
+    assert.equal(withSig["X-Firebase-Auth"], token);
+
+    // Secret never appears in headers
+    const headerValue = withSig["X-Laterbox-Web-Service"]!;
+    assert.ok(!headerValue.includes("test-secret"));
+  } finally {
+    process.env.LATERBOX_WEB_SERVICE_KEY = prev;
+  }
+});
+
+test("buildUpstreamGuestHeaders signs POST inbox resolver with body hash", () => {
+  const prev = process.env.LATERBOX_WEB_SERVICE_KEY;
+  process.env.LATERBOX_WEB_SERVICE_KEY = "test-secret-do-not-use-in-production-0123456789abcdef";
+  try {
+    const token = signTestJwt();
+    const session = {
+      uid: "anon-uid-123",
+      idToken: token,
+      clientIp: "203.0.113.42",
+      issuedAt: Math.floor(Date.now() / 1000),
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    };
+    const body = JSON.stringify({ url: "https://x.com/user/status/123" });
+
+    const headers = buildUpstreamGuestHeaders(session, {
+      method: "POST",
+      pathTemplate: "/api/inbox/resolve/twitter",
+      body,
+    });
+    assert.ok("X-Laterbox-Web-Service" in headers);
+    assert.ok(headers["X-Laterbox-Web-Service"]!.startsWith("v1="));
+  } finally {
+    process.env.LATERBOX_WEB_SERVICE_KEY = prev;
+  }
+});
+
 test("enforceGuestRateLimit applies endpoint-specific quotas per UID and IP", () => {
   resetGuestAuthRateLimitsForTesting();
   const baseNow = 1_765_000_000_000;

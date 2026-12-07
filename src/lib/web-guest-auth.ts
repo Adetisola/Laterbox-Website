@@ -1,4 +1,16 @@
+/**
+ * Server-only module for Firebase anonymous guest authentication on the
+ * website. Verifies Firebase ID tokens, enforces rate limits, and builds
+ * upstream headers (including HMAC signature via upstream-service-auth)
+ * for calls to the MovieBox backend. Must only be imported from
+ * server-side Next.js code.
+ */
 import { createPublicKey, createVerify } from "node:crypto";
+import {
+  canonicalizeQuery,
+  getWebServiceHeaderName,
+  signRequest,
+} from "./upstream-service-auth.ts";
 
 export type GuestEndpointCategory = "catalogue" | "stream" | "inbox";
 
@@ -445,8 +457,16 @@ export async function authenticateWebGuestRequest(
   }
 }
 
+export interface BuildUpstreamGuestHeadersOptions {
+  method?: string;
+  pathTemplate?: string;
+  query?: string;
+  body?: string | null;
+}
+
 export function buildUpstreamGuestHeaders(
-  session: VerifiedGuestSession
+  session: VerifiedGuestSession,
+  options: BuildUpstreamGuestHeadersOptions = {}
 ): Record<string, string> {
   const out: Record<string, string> = {
     Accept: "application/json",
@@ -456,5 +476,19 @@ export function buildUpstreamGuestHeaders(
   if (session.appCheckToken) {
     out["X-Firebase-AppCheck"] = session.appCheckToken;
   }
+
+  // Attach website-server HMAC signature when route information is provided.
+  // The backend verifies this to exempt verified website requests from Android
+  // version enforcement. X-Laterbox-Client alone is never trusted for this.
+  if (options.method && options.pathTemplate !== undefined) {
+    const signature = signRequest({
+      method: options.method,
+      pathTemplate: options.pathTemplate,
+      query: options.query,
+      body: options.body ?? null,
+    });
+    out[getWebServiceHeaderName()] = signature;
+  }
+
   return out;
 }
