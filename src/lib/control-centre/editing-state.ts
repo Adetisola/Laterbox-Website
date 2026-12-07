@@ -30,3 +30,28 @@ export function areConfigsEqual(
   if (!a || !b) return false;
   return JSON.stringify(canonicalize(a)) === JSON.stringify(canonicalize(b));
 }
+
+export function getDirtySections(
+  published: ConfigPayload | null | undefined,
+  draft: ConfigPayload | null | undefined
+): Set<string> {
+  const dirty = new Set<string>();
+  if (!published || !draft) return dirty;
+  const eq = (x: unknown, y: unknown) =>
+    JSON.stringify(canonicalize(x)) === JSON.stringify(canonicalize(y));
+
+  if (!eq(published.features, draft.features)) dirty.add("features");
+  if (!eq(published.maintenance, draft.maintenance) || !eq(published.announcements, draft.announcements)) {
+    dirty.add("maintenance");
+  }
+  if (!eq(published.ui, draft.ui)) dirty.add("ui");
+  if (!eq(published.versionPolicy, draft.versionPolicy)) dirty.add("version");
+  if (!eq(published.analytics, draft.analytics)) dirty.add("analytics");
+  if (!eq(published.intelligence, draft.intelligence)) dirty.add("intelligence");
+  if (!eq(published.notifications, draft.notifications)) dirty.add("notifications");
+  if (!eq(published.general, draft.general) || !eq(published.expiresAt, draft.expiresAt)) {
+    dirty.add("application");
+  }
+  return dirty;
+}
+

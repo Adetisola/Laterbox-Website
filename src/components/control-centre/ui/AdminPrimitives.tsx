@@ -36,15 +36,175 @@ export function StatusBadge({
   );
 }
 
+export function formatDurationHuman(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) {
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem === 0 ? `${mins} min${mins === 1 ? "" : "s"}` : `${mins}m ${rem}s`;
+  }
+  if (s < 86400) {
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    return mins === 0 ? `${hrs} hr${hrs === 1 ? "" : "s"}` : `${hrs}h ${mins}m`;
+  }
+  const days = Math.floor(s / 86400);
+  const hrs = Math.floor((s % 86400) / 3600);
+  return hrs === 0 ? `${days} day${days === 1 ? "" : "s"}` : `${days}d ${hrs}h`;
+}
+
+export function InfoTooltip({
+  text,
+  label = "More information",
+  align = "center",
+}: {
+  text: string;
+  label?: string;
+  align?: "left" | "center" | "right";
+}) {
+  const [open, setOpen] = React.useState(false);
+  const containerRef = React.useRef<HTMLSpanElement | null>(null);
+  const tooltipId = React.useId();
+
+  React.useEffect(() => {
+    if (!open) return;
+    const handleOutside = (event: MouseEvent | TouchEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside, { passive: true });
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [open]);
+
+  const alignClasses =
+    align === "left"
+      ? "left-0"
+      : align === "right"
+      ? "right-0"
+      : "left-1/2 -translate-x-1/2";
+
+  return (
+    <span
+      ref={containerRef}
+      className="relative inline-flex items-center align-middle"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        aria-describedby={open ? tooltipId : undefined}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((prev) => !prev);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={(e) => {
+          if (!containerRef.current?.contains(e.relatedTarget as Node)) {
+            setOpen(false);
+          }
+        }}
+        className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-secondary)] text-[10px] font-semibold leading-none text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer transition-colors"
+      >
+        ?
+      </button>
+      {open && (
+        <span
+          id={tooltipId}
+          role="tooltip"
+          className={`absolute bottom-full z-50 mb-2 w-64 max-w-[min(16rem,calc(100vw-2rem))] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 text-[11px] font-normal leading-relaxed text-[var(--text-primary)] shadow-lg ${alignClasses}`}
+        >
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function ToggleSwitch({
+  checked,
+  onChange,
+  label,
+  description,
+  tooltip,
+  disabled = false,
+  id,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+  description?: string;
+  tooltip?: string;
+  disabled?: boolean;
+  id?: string;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5">
+      <div className="min-w-0 space-y-0.5">
+        <div className="flex items-center gap-1.5">
+          <label
+            htmlFor={id}
+            className="text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+          >
+            {label}
+          </label>
+          {tooltip && <InfoTooltip text={tooltip} label={`About ${label}`} />}
+        </div>
+        {description && (
+          <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            {description}
+          </p>
+        )}
+      </div>
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+        className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${
+          checked
+            ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]"
+            : "border-[var(--border-strong)] bg-[var(--surface-elevated)]"
+        }`}
+      >
+        <span
+          className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+            checked ? "translate-x-5" : "translate-x-1"
+          }`}
+        />
+      </button>
+    </div>
+  );
+}
+
 export function SectionCard({
   title,
   description,
+  tooltip,
   actions,
   children,
   className = "",
 }: {
   title?: string;
   description?: string;
+  tooltip?: string;
   actions?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
@@ -57,9 +217,12 @@ export function SectionCard({
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between border-b border-[var(--border-subtle)] pb-4">
           <div className="min-w-0 flex-1 sm:basis-[260px]">
             {title && (
-              <h2 className="font-editorial text-lg sm:text-xl font-medium tracking-tight text-[var(--text-primary)] break-words">
-                {title}
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="font-editorial text-lg sm:text-xl font-medium tracking-tight text-[var(--text-primary)] break-words">
+                  {title}
+                </h2>
+                {tooltip && <InfoTooltip text={tooltip} label={`About ${title}`} />}
+              </div>
             )}
             {description && (
               <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)] break-words">
@@ -83,6 +246,7 @@ export function FormField({
   label,
   htmlFor,
   helperText,
+  tooltip,
   error,
   required,
   children,
@@ -90,23 +254,27 @@ export function FormField({
   label: string;
   htmlFor?: string;
   helperText?: string;
+  tooltip?: string;
   error?: string | null;
   required?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div className="space-y-1.5 min-w-0">
-      <label
-        htmlFor={htmlFor}
-        className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]"
-      >
-        <span>{label}</span>
-        {required && (
-          <span className="text-[var(--status-danger)]" aria-hidden="true">
-            *
-          </span>
-        )}
-      </label>
+      <div className="flex items-center gap-1.5">
+        <label
+          htmlFor={htmlFor}
+          className="flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)]"
+        >
+          <span>{label}</span>
+          {required && (
+            <span className="text-[var(--status-danger)]" aria-hidden="true">
+              *
+            </span>
+          )}
+        </label>
+        {tooltip && <InfoTooltip text={tooltip} label={`About ${label}`} />}
+      </div>
       {children}
       {error ? (
         <p role="alert" className="text-xs font-medium text-[var(--status-danger)]">
@@ -120,7 +288,7 @@ export function FormField({
 }
 
 export function inputClassName(hasError = false): string {
-  return `w-full rounded-lg border px-3 py-2 text-sm text-[var(--text-primary)] bg-[var(--surface-elevated)] placeholder:text-[var(--text-tertiary)] transition-colors ${
+  return `w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm text-[var(--text-primary)] bg-[var(--surface-elevated)] placeholder:text-[var(--text-tertiary)] transition-colors ${
     hasError
       ? "border-[var(--status-danger)] ring-1 ring-[var(--status-danger)]/30"
       : "border-[var(--border-strong)] focus:border-[var(--accent-primary)]"

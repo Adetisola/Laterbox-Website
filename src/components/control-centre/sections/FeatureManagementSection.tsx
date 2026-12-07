@@ -2,6 +2,7 @@
 
 import React from "react";
 import type { CapabilitiesCatalog, ConfigPayload } from "@/lib/control-centre/types";
+import type { AdminSectionId } from "@/lib/control-centre/error-normalization";
 import {
   assessFeatureCompatibility,
   getFeaturePresentation,
@@ -13,6 +14,7 @@ interface FeatureManagementSectionProps {
   catalog: CapabilitiesCatalog;
   latestAndroidVersionCode: number;
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
+  onOpenSection?: (sec: AdminSectionId) => void;
 }
 
 export function FeatureManagementSection({

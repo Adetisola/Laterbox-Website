@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
   Activity01Icon,
+  AiBrain01Icon,
+  Alert01Icon,
   Cancel01Icon,
   ChartBarLineIcon,
   DashboardSquare01Icon,
@@ -53,7 +55,7 @@ import {
   LATEST_PUBLISHED_FALLBACK,
   REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE,
 } from "@/lib/control-centre/compatibility";
-import { areConfigsEqual } from "@/lib/control-centre/editing-state";
+import { areConfigsEqual, getDirtySections } from "@/lib/control-centre/editing-state";
 import { signOutFirebaseClient } from "@/lib/control-centre/firebase-client";
 import type {
   AdminOverview,
@@ -114,7 +116,7 @@ const NAV_GROUPS: Array<{
         id: "intelligence",
         label: "EI 3.0 & Model Gateway",
         description: "Monitor EI 3.0 catalog coverage, regional quality, model budgets, and kill switch.",
-        icon: Activity01Icon,
+        icon: AiBrain01Icon,
       },
       {
         id: "notifications",
@@ -137,7 +139,7 @@ const NAV_GROUPS: Array<{
         id: "maintenance",
         label: "Notices & Maintenance",
         description: "Pause online services for maintenance or post notices inside the app.",
-        icon: Notification01Icon,
+        icon: Alert01Icon,
       },
       {
         id: "ui",
@@ -289,6 +291,11 @@ export function ControlCentreShell({
 
   const dirty = useMemo(
     () => Boolean(published && draftConfig && !areConfigsEqual(published.config, draftConfig)),
+    [published, draftConfig]
+  );
+
+  const dirtySections = useMemo(
+    () => getDirtySections(published?.config, draftConfig),
     [published, draftConfig]
   );
 
@@ -1042,6 +1049,7 @@ export function ControlCentreShell({
                   const sectionHasError = describedValidationIssues.some(
                     (i) => i.section === item.id
                   );
+                  const sectionDirty = dirtySections.has(item.id);
                   return (
                     <button
                       key={item.id}
@@ -1063,12 +1071,22 @@ export function ControlCentreShell({
                         />
                         <span className="truncate">{item.label}</span>
                       </span>
-                      {sectionHasError && (
-                        <span
-                          aria-label="Section has validation errors"
-                          className="h-2 w-2 rounded-full bg-[var(--status-danger)] shrink-0"
-                        />
-                      )}
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        {sectionDirty && !sectionHasError && (
+                          <span
+                            title="Unpublished edits in this section"
+                            aria-label="Unpublished edits"
+                            className="h-2 w-2 rounded-full bg-[var(--status-warning)]"
+                          />
+                        )}
+                        {sectionHasError && (
+                          <span
+                            title="Validation issues in this section"
+                            aria-label="Section has validation errors"
+                            className="h-2 w-2 rounded-full bg-[var(--status-danger)]"
+                          />
+                        )}
+                      </span>
                     </button>
                   );
                 })}
@@ -1112,7 +1130,7 @@ export function ControlCentreShell({
   );
 
   return (
-    <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] flex">
+    <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] flex overflow-x-clip">
       {/* Desktop Sticky Sidebar */}
       <aside className="hidden lg:flex lg:w-68 lg:shrink-0 lg:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-primary)] px-4 py-5 sticky top-0 h-screen overflow-y-auto">
         {sidebarContent}
@@ -1120,7 +1138,7 @@ export function ControlCentreShell({
 
       {/* Mobile Slide-Over Drawer */}
       {mobileNavOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true" aria-label="All Control Centre sections">
           <div
             className="fixed inset-0 bg-black/50"
             onClick={() => setMobileNavOpen(false)}
@@ -1152,13 +1170,13 @@ export function ControlCentreShell({
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Workspace Header */}
         <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--surface-primary)]/95 backdrop-blur">
-          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-between">
-            <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1 md:basis-[320px]">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-2.5 sm:py-3.5 flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center md:justify-between">
+            <div className="flex items-center gap-3 min-w-0 flex-1 md:basis-[320px]">
               <button
                 type="button"
                 aria-label="Open navigation menu"
                 onClick={() => setMobileNavOpen(true)}
-                className="lg:hidden inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
+                className="lg:hidden relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:bg-[var(--surface-secondary)] cursor-pointer"
               >
                 <HugeiconsIcon
                   icon={Menu01Icon}
@@ -1166,11 +1184,17 @@ export function ControlCentreShell({
                   color="currentColor"
                   strokeWidth={1.5}
                 />
+                {dirtySections.size > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[var(--status-warning)]"
+                  />
+                )}
               </button>
 
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-editorial text-xl sm:text-2xl font-medium tracking-tight text-[var(--text-primary)] break-words">
+                  <h1 className="font-editorial text-lg sm:text-2xl font-medium tracking-tight text-[var(--text-primary)] break-words">
                     {activeNavMeta.label}
                   </h1>
                   {validationErrors.length > 0 ? (
@@ -1178,20 +1202,34 @@ export function ControlCentreShell({
                       {validationErrors.length} {validationErrors.length === 1 ? "Issue" : "Issues"} to fix
                     </StatusBadge>
                   ) : dirty ? (
-                    <StatusBadge tone="warning">Unpublished changes</StatusBadge>
+                    <StatusBadge tone="warning">
+                      {dirtySections.size > 1
+                        ? `Draft · ${dirtySections.size} sections`
+                        : "Unpublished draft"}
+                    </StatusBadge>
                   ) : (
-                    <StatusBadge tone="success">All changes live</StatusBadge>
+                    <StatusBadge tone="success">Live</StatusBadge>
                   )}
                 </div>
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)] break-words">
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)] break-words hidden sm:block">
                   {activeNavMeta.description}
                 </p>
               </div>
             </div>
 
-            {/* Single Primary Publishing Action */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
-              {(isConfigSection || dirty) && (
+            {/* Publishing & Discard Actions */}
+            {(isConfigSection || dirty) && (
+              <div className="flex items-center gap-2 shrink-0 max-w-full">
+                {dirty && (
+                  <button
+                    type="button"
+                    onClick={handleDiscardLocalChanges}
+                    disabled={publishing || validating}
+                    className="min-h-[40px] sm:min-h-[42px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer"
+                  >
+                    Discard
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleOpenPublishModal()}
@@ -1203,21 +1241,23 @@ export function ControlCentreShell({
                     loadingWorkspace ||
                     validationErrors.length > 0
                   }
-                  className="min-h-[44px] rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-2 text-xs font-medium text-[var(--accent-on)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                  className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-[42px] rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-1.5 text-xs font-medium text-[var(--accent-on)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
                 >
                   {validating
                     ? "Checking changes…"
                     : publishing
                     ? "Publishing…"
+                    : dirty && dirtySections.size > 0
+                    ? `Review & Publish (${dirtySections.size})`
                     : "Publish Changes"}
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         </header>
 
         {/* Main Workspace Canvas */}
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 lg:px-8 pt-6 pb-24 lg:pb-6 space-y-5">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-24 lg:pb-8 space-y-5">
           {bannerMessage && (
             <AlertBanner
               tone={bannerMessage.kind}
@@ -1254,6 +1294,7 @@ export function ControlCentreShell({
                 <OverviewSection
                   overview={overview}
                   published={published}
+                  analyticsData={analyticsData}
                   eiData={eiData}
                   latestAndroidTag={effectiveLatestAndroidRelease.tagName}
                   latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode}
@@ -1325,6 +1366,7 @@ export function ControlCentreShell({
                   catalog={catalog}
                   latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode}
                   onChange={updateDraft}
+                  onOpenSection={requestSectionChange}
                 />
               )}
 
@@ -1386,46 +1428,91 @@ export function ControlCentreShell({
         </main>
       </div>
 
-      {/* Mobile Icon-Only Bottom Navigation */}
+      {/* Standard 5-Tab Labeled Mobile Bottom Navigation */}
       <nav
-        aria-label="Mobile quick sections"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--surface-primary)]/95 backdrop-blur px-2 py-1.5"
+        aria-label="Mobile navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--surface-primary)]/95 backdrop-blur px-1 pt-1 pb-[max(0.375rem,env(safe-area-inset-bottom))]"
       >
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-1 overflow-x-auto">
-          {ALL_NAV_ITEMS.map((item) => {
-            const active = activeSection === item.id;
-            const sectionHasError = describedValidationIssues.some(
-              (i) => i.section === item.id
-            );
+        <div className="mx-auto grid max-w-lg grid-cols-5 gap-0.5">
+          {(
+            [
+              { id: "overview", shortLabel: "Overview", icon: DashboardSquare01Icon },
+              { id: "analytics", shortLabel: "Analytics", icon: ChartBarLineIcon },
+              { id: "features", shortLabel: "Features", icon: ToggleOnIcon },
+              { id: "maintenance", shortLabel: "Notices", icon: Alert01Icon },
+            ] as const
+          ).map((tab) => {
+            const active = activeSection === tab.id;
+            const hasErr = describedValidationIssues.some((i) => i.section === tab.id);
+            const hasDirty = dirtySections.has(tab.id);
             return (
               <button
-                key={item.id}
+                key={tab.id}
                 type="button"
-                aria-label={item.label}
                 aria-current={active ? "page" : undefined}
-                title={item.label}
-                onClick={() => requestSectionChange(item.id)}
-                className={`relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                onClick={() => requestSectionChange(tab.id)}
+                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[10px] font-medium transition-colors cursor-pointer ${
                   active
-                    ? "bg-[var(--accent-container)] text-[var(--accent-primary)]"
+                    ? "bg-[var(--accent-container)] text-[var(--accent-primary)] font-semibold"
                     : "text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <HugeiconsIcon
-                  icon={item.icon}
-                  size={20}
+                  icon={tab.icon}
+                  size={19}
                   color="currentColor"
-                  strokeWidth={1.5}
+                  strokeWidth={1.6}
                 />
-                {sectionHasError && (
+                <span className="truncate max-w-full">{tab.shortLabel}</span>
+                {hasErr ? (
                   <span
                     aria-hidden="true"
-                    className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[var(--status-danger)]"
+                    className="absolute top-1.5 right-3 h-2 w-2 rounded-full bg-[var(--status-danger)]"
+                  />
+                ) : hasDirty ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-3 h-2 w-2 rounded-full bg-[var(--status-warning)]"
+                  />
+                ) : null}
+              </button>
+            );
+          })}
+          {(() => {
+            const isOtherActive = !["overview", "analytics", "features", "maintenance"].includes(
+              activeSection
+            );
+            const otherHasDirty = Array.from(dirtySections).some(
+              (s) => !["overview", "analytics", "features", "maintenance"].includes(s)
+            );
+            return (
+              <button
+                type="button"
+                aria-label="Open all sections"
+                aria-expanded={mobileNavOpen}
+                onClick={() => setMobileNavOpen(true)}
+                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[10px] font-medium transition-colors cursor-pointer ${
+                  isOtherActive || mobileNavOpen
+                    ? "bg-[var(--accent-container)] text-[var(--accent-primary)] font-semibold"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <HugeiconsIcon
+                  icon={Menu01Icon}
+                  size={19}
+                  color="currentColor"
+                  strokeWidth={1.6}
+                />
+                <span>More</span>
+                {otherHasDirty && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-3 h-2 w-2 rounded-full bg-[var(--status-warning)]"
                   />
                 )}
               </button>
             );
-          })}
+          })()}
         </div>
       </nav>
 

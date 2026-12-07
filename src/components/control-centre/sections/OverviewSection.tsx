@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import type { AdminOverview, EiAdminOverview, PublishedConfigRecord } from "@/lib/control-centre/types";
+import type { AdminOverview, AnalyticsOverview, EiAdminOverview, PublishedConfigRecord } from "@/lib/control-centre/types";
 import type { AdminSectionId } from "@/lib/control-centre/error-normalization";
 import { formatLocalDateTime } from "@/lib/control-centre/format-datetime";
 import { isNoticeActiveNow } from "@/lib/control-centre/maintenance-state";
@@ -18,6 +18,7 @@ import {
 interface OverviewSectionProps {
   overview: AdminOverview;
   published: PublishedConfigRecord;
+  analyticsData?: AnalyticsOverview | null;
   eiData?: EiAdminOverview | null;
   latestAndroidTag: string;
   latestAndroidVersionCode: number;

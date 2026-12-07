@@ -214,12 +214,28 @@ export interface AdminOverview {
   publishedByEmail: string;
   publishedSummary: string;
   draftBaseRevision: number;
+  draftIsStale?: boolean;
   draftUpdatedAt: string;
   draftUpdatedByEmail: string;
   hasUnpublishedChanges: boolean;
   pendingDiff: string[];
   maintenance: MaintenanceConfig;
+  maintenanceActiveNow?: boolean;
   versionPolicy: VersionPolicy;
+  analytics?: AnalyticsControlConfig;
+  activeAnnouncementCount?: number;
+  totalAnnouncementCount?: number;
+  intelligenceSummary?: {
+    globalPaused: boolean;
+    pausedReason: string;
+    eiV3Enabled: boolean;
+    disabledModelCount: number;
+  };
+  notificationsSummary?: {
+    globalPaused: boolean;
+    pausedReason: string;
+    moviesTvNotificationsEnabled: boolean;
+  };
   enabledFeatureCount: number;
   totalFeatureCount: number;
   recentAudit: AuditEventRecord[];
@@ -256,9 +272,36 @@ export interface AnalyticsKpis {
   mau?: number;
   totalSessions: number;
   totalEvents: number;
+  totalRawSignals?: number;
   totalScreenViews: number;
   totalFeatureUses: number;
   totalErrorEvents?: number;
+  stickinessPercent?: number | null;
+  screensPerSession?: number | null;
+  errorRatePercent?: number;
+  peakSessionsActive?: number;
+}
+
+export interface AnalyticsDataQuality {
+  cacheStatus: "hit" | "miss" | "bypass" | string;
+  windowSemantics: "rolling_24h_hourly" | "utc_calendar_days" | string;
+  windowStartIso: string;
+  windowEndIso: string;
+  installCutoffIso: string;
+  truncated: {
+    liveSessions: boolean;
+    installs: boolean;
+    sessionWindows: boolean;
+  };
+  limits?: {
+    liveSessions: number;
+    installs: number;
+    sessionWindows: number;
+  };
+  droppedContradictoryBuckets: number;
+  backfilledSessionBuckets: number;
+  versionCoveragePercent: number;
+  missingVersionInstalls: number;
 }
 
 export interface AnalyticsTrendPoint {
@@ -313,7 +356,12 @@ export interface AnalyticsOverview {
   ttlPolicyConfirmed?: boolean;
   ttlPolicyNote?: string;
   missingVersionInstallCount?: number;
+  otherVersionsCount?: number;
+  otherVersionsSharePercent?: number;
+  stale?: boolean;
+  quotaDegraded?: boolean;
   kpis: AnalyticsKpis;
+  dataQuality?: AnalyticsDataQuality;
   trend: AnalyticsTrendPoint[];
   topScreens: AnalyticsRankedItem[];
   topFeatures: AnalyticsRankedItem[];
