@@ -458,7 +458,7 @@ export function getUpstreamMovieBoxBaseUrl(): string {
 
 interface UpstreamSigningOptions {
   method: string;
-  pathTemplate: string;
+  path: string;
   query?: string;
   body?: string | null;
 }
@@ -521,7 +521,7 @@ export async function fetchMoviesHomeFeed(
 ): Promise<MoviesHomeFeed> {
   const raw = await fetchUpstreamWithGuestSession("/home", guestSession, {
     method: "GET",
-    pathTemplate: "/home",
+    path: "/home",
   });
   if (raw) {
     const parsed = parseMovieBoxHomePayload(raw);
@@ -556,7 +556,7 @@ export async function fetchMoviesCatalogue(
         guestSession,
         {
           method: "GET",
-          pathTemplate: "/search",
+          path: "/search",
           query: params.toString(),
         }
       );
@@ -591,7 +591,7 @@ export async function fetchMoviesCatalogue(
         guestSession,
         {
           method: "GET",
-          pathTemplate: endpoint,
+          path: endpoint,
           query: params.toString(),
         }
       );
@@ -633,7 +633,7 @@ export async function fetchMovieSuggestions(
       guestSession,
       {
         method: "GET",
-        pathTemplate: "/search/suggest",
+        path: "/search/suggest",
         query: `q=${encodeURIComponent(clean)}`,
       }
     );
@@ -659,7 +659,7 @@ export async function fetchMovieDetails(
     guestSession,
     {
       method: "GET",
-      pathTemplate: "/detail/{subject_id}",
+      path: `/detail/${encodeURIComponent(id)}`,
     }
   );
   if (raw) {
@@ -730,7 +730,7 @@ export async function resolveMoviePlayback(
       guestSession,
       {
         method: "GET",
-        pathTemplate: "/api/stream/{subject_id}",
+        path: `/api/stream/${encodeURIComponent(options.id)}`,
         query: qs ? qs.slice(1) : "",
       }
     );
@@ -747,7 +747,7 @@ export async function resolveMoviePlayback(
           guestSession,
           {
             method: "GET",
-            pathTemplate: "/api/stream/{subject_id}/captions",
+            path: `/api/stream/${encodeURIComponent(options.id)}/captions`,
             query: qs ? qs.slice(1) : "",
           }
         );

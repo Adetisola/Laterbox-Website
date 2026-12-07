@@ -459,7 +459,7 @@ export async function authenticateWebGuestRequest(
 
 export interface BuildUpstreamGuestHeadersOptions {
   method?: string;
-  pathTemplate?: string;
+  path?: string;
   query?: string;
   body?: string | null;
 }
@@ -480,10 +480,10 @@ export function buildUpstreamGuestHeaders(
   // Attach website-server HMAC signature when route information is provided.
   // The backend verifies this to exempt verified website requests from Android
   // version enforcement. X-Laterbox-Client alone is never trusted for this.
-  if (options.method && options.pathTemplate !== undefined) {
+  if (options.method && options.path !== undefined) {
     const signature = signRequest({
       method: options.method,
-      pathTemplate: options.pathTemplate,
+      path: options.path,
       query: options.query,
       body: options.body ?? null,
     });

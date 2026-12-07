@@ -195,7 +195,7 @@ export async function callUpstreamInboxResolver(
   const headers = {
     ...buildUpstreamGuestHeaders(guestSession, {
       method: "POST",
-      pathTemplate: `/api/inbox/resolve/${platform}`,
+      path: `/api/inbox/resolve/${platform}`,
       body,
     }),
     "Content-Type": "application/json",
