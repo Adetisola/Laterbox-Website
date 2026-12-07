@@ -19,8 +19,10 @@ import { resolveAnalyticsControlPresentation } from "@/lib/control-centre/analyt
 import {
   AlertBanner,
   FormField,
+  InfoTooltip,
   SectionCard,
   StatusBadge,
+  ToggleSwitch,
   inputClassName,
 } from "@/components/control-centre/ui/AdminPrimitives";
 
@@ -36,11 +38,11 @@ interface AnalyticsSectionProps {
   onChange?: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
 }
 
-const RANGE_OPTIONS: Array<{ value: AnalyticsRange; label: string; longLabel: string }> = [
-  { value: "4d", label: "4 Days", longLabel: "Last 4 days" },
-  { value: "24h", label: "24 Hours", longLabel: "Last 24 hours" },
-  { value: "7d", label: "7 Days", longLabel: "Last 7 days" },
-  { value: "30d", label: "30 Days", longLabel: "Last 30 days" },
+const RANGE_OPTIONS: Array<{ value: AnalyticsRange; label: string; shortLabel: string; longLabel: string }> = [
+  { value: "24h", label: "24 Hours", shortLabel: "24h", longLabel: "Last 24 hours" },
+  { value: "4d", label: "4 Days", shortLabel: "4d", longLabel: "Last 4 days" },
+  { value: "7d", label: "7 Days", shortLabel: "7d", longLabel: "Last 7 days" },
+  { value: "30d", label: "30 Days", shortLabel: "30d", longLabel: "Last 30 days" },
 ];
 
 export function describeAnalyticsRange(range: AnalyticsRange): string {
@@ -59,6 +61,7 @@ export function AnalyticsSection({
   onChange,
 }: AnalyticsSectionProps) {
   const kpis = data?.kpis;
+  const dq = data?.dataQuality;
   const trend = data?.trend ?? [];
   const topFeatures = data?.topFeatures ?? [];
   const topScreens = data?.topScreens ?? [];
@@ -66,7 +69,10 @@ export function AnalyticsSection({
   const performanceSummary = data?.performanceSummary ?? [];
   const versions = data?.versionDistribution ?? [];
   const missingVersionCount = data?.missingVersionInstallCount ?? 0;
+  const otherVersionsCount = data?.otherVersionsCount ?? 0;
+  const otherVersionsShare = data?.otherVersionsSharePercent ?? 0;
   const periodLabel = describeAnalyticsRange(range);
+  const bucketUnitLabel = range === "24h" ? "hour" : "UTC day";
 
   const publishedCollectionEnabled =
     publishedConfig?.analytics?.collectionEnabled ?? data?.collectionEnabled ?? true;
@@ -83,114 +89,91 @@ export function AnalyticsSection({
     draftPausedReason,
   });
 
+  const truncatedReasons: string[] = [];
+  if (dq?.truncated?.liveSessions) {
+    truncatedReasons.push(`live sessions (${dq.limits?.liveSessions ?? 500} cap)`);
+  }
+  if (dq?.truncated?.installs) {
+    truncatedReasons.push(`installations (${dq.limits?.installs ?? 2000} cap)`);
+  }
+  if (dq?.truncated?.sessionWindows) {
+    truncatedReasons.push(`session windows (${dq.limits?.sessionWindows ?? 2000} cap)`);
+  }
+
+  const stickinessPct =
+    kpis?.stickinessPercent !== undefined
+      ? kpis.stickinessPercent
+      : kpis?.dau !== undefined && kpis?.mau && kpis.mau > 0
+      ? Math.round((kpis.dau / kpis.mau) * 1000) / 10
+      : null;
+
+  const screensPerSession =
+    kpis?.screensPerSession !== undefined
+      ? kpis.screensPerSession
+      : kpis && kpis.totalSessions > 0
+      ? Math.round((kpis.totalScreenViews / kpis.totalSessions) * 100) / 100
+      : null;
+
+  const errorRatePct =
+    kpis?.errorRatePercent !== undefined
+      ? kpis.errorRatePercent
+      : kpis && kpis.totalEvents > 0 && kpis.totalErrorEvents !== undefined
+      ? Math.round((kpis.totalErrorEvents / kpis.totalEvents) * 10000) / 100
+      : 0;
+
   return (
     <div className="space-y-6 min-w-0">
-      {/* Administrative Emergency Control for Built-in Product Analytics */}
-      {draftConfig && onChange && (
-        <SectionCard
-          title="Administrative Emergency Control"
-          description="Built-in, default-enabled product and reliability analytics across Laterbox Android installations. Pause only during incidents or maintenance."
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge tone={controlPresentation.liveBadge.tone}>
-                {controlPresentation.liveBadge.label}
-              </StatusBadge>
-              {controlPresentation.draftBadge && (
-                <StatusBadge tone={controlPresentation.draftBadge.tone}>
-                  {controlPresentation.draftBadge.label}
-                </StatusBadge>
-              )}
-            </div>
+      {/* Immediate top alert ONLY when analytics collection is paused or has a pending pause/resume change */}
+      {(!publishedCollectionEnabled || controlPresentation.pendingExplanation) && (
+        <AlertBanner
+          tone={!publishedCollectionEnabled ? "warning" : "info"}
+          title={
+            !publishedCollectionEnabled
+              ? "Analytics collection is currently paused live"
+              : "Unpublished analytics collection change"
           }
-        >
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4">
-              <div className="min-w-0 space-y-1">
-                <p className="text-xs font-semibold text-[var(--text-primary)]">
-                  Built-in product &amp; reliability analytics collection
-                </p>
-                <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                  When paused live, the backend rejects new event writes cleanly without interrupting app features. Changes apply only after you Publish Changes.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draftCollectionEnabled}
-                onClick={() => {
-                  const nextEnabled = !draftCollectionEnabled;
-                  onChange((prev) => ({
-                    ...prev,
-                    analytics: {
-                      collectionEnabled: nextEnabled,
-                      pausedReason: nextEnabled ? "" : prev.analytics?.pausedReason ?? "",
-                    },
-                  }));
-                }}
-                className={`shrink-0 self-start sm:self-center rounded-lg border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
-                  draftCollectionEnabled
-                    ? "border-[var(--status-success)]/40 bg-[var(--status-success-bg)] text-[var(--status-success)] hover:opacity-90"
-                    : "border-[var(--status-warning)]/40 bg-[var(--status-warning-bg)] text-[var(--status-warning)] hover:opacity-90"
-                }`}
-              >
-                {controlPresentation.actionButtonLabel}
-              </button>
-            </div>
+          message={
+            controlPresentation.pendingExplanation ||
+            (publishedPausedReason
+              ? `Paused reason: ${publishedPausedReason}. Resume below and publish to restart telemetry ingestion.`
+              : "Backend is currently rejecting new analytics writes cleanly. Resume below and publish to restart.")
+          }
+        />
+      )}
 
-            {controlPresentation.pendingExplanation && (
-              <AlertBanner
-                tone="info"
-                title="Unpublished local draft change"
-                message={controlPresentation.pendingExplanation}
-              />
-            )}
+      {/* Stale / Quota Degraded or Query Cap Warnings */}
+      {(data?.stale || data?.quotaDegraded) && (
+        <AlertBanner
+          tone="warning"
+          title="Showing cached analytics snapshot"
+          message="Firestore quota limits were reached on the last fetch. Metrics shown are the most recent cached snapshot and will update once quota recovers."
+        />
+      )}
 
-            {!draftCollectionEnabled && (
-              <FormField
-                label="Operational pause reason (optional)"
-                htmlFor="field-analytics.pausedReason"
-                helperText="Recorded in Control Centre audit history (plain text, up to 240 characters)."
-              >
-                <input
-                  id="field-analytics.pausedReason"
-                  type="text"
-                  maxLength={240}
-                  value={draftPausedReason}
-                  onChange={(e) => {
-                    const pausedReason = e.target.value;
-                    onChange((prev) => ({
-                      ...prev,
-                      analytics: {
-                        collectionEnabled: false,
-                        pausedReason,
-                      },
-                    }));
-                  }}
-                  placeholder="e.g. Investigating analytics storage or scheduled maintenance"
-                  className={inputClassName(false)}
-                />
-              </FormField>
-            )}
-          </div>
-        </SectionCard>
+      {truncatedReasons.length > 0 && (
+        <AlertBanner
+          tone="warning"
+          title="Some counts hit Firestore query caps"
+          message={`Results for ${truncatedReasons.join(", ")} reached the per-query safety limit, so totals may be slightly undercounted.`}
+        />
       )}
 
       <SectionCard
         title="App Activity & Usage"
         description={
           data
-            ? `${periodLabel} • Refreshes every 45 seconds • Updated ${formatDateTime(data.generatedAt)} WAT`
-            : "Built-in, default-enabled pseudonymous usage and reliability summary from Laterbox installations."
+            ? `${periodLabel} • Auto-refreshes every 5 min • Updated ${formatDateTime(data.generatedAt)} WAT${
+                dq?.cacheStatus === "hit" ? " (cached)" : ""
+              }`
+            : "Built-in, privacy-safe usage and reliability summary from Laterbox installations."
         }
+        tooltip="All metrics use pseudonymous install IDs with a 45-day retention window. Personal content, search queries, URLs, and chat prompts are never collected."
         actions={
           <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
-            <StatusBadge tone="accent">
-              {data?.liveWindowMinutes ?? 5}-min live window
-            </StatusBadge>
             <div
               role="group"
               aria-label="Analytics reporting period"
-              className="flex flex-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] p-0.5 max-w-full"
+              className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] p-0.5 max-w-full"
             >
               {RANGE_OPTIONS.map((opt) => {
                 const active = range === opt.value;
@@ -200,13 +183,14 @@ export function AnalyticsSection({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onRangeChange(opt.value)}
-                    className={`min-h-[44px] sm:min-h-0 rounded-md px-3 py-2 sm:py-1 text-xs transition-colors cursor-pointer ${
+                    className={`min-h-[38px] sm:min-h-[32px] rounded-md px-2.5 sm:px-3 py-1 text-xs transition-colors cursor-pointer ${
                       active
                         ? "bg-[var(--surface-primary)] text-[var(--text-primary)] font-semibold shadow-xs border border-[var(--border-subtle)]"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     }`}
                   >
-                    {opt.label}
+                    <span className="sm:hidden">{opt.shortLabel}</span>
+                    <span className="hidden sm:inline">{opt.label}</span>
                   </button>
                 );
               })}
@@ -215,7 +199,7 @@ export function AnalyticsSection({
               type="button"
               disabled={loading}
               onClick={onRefresh}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
+              className="min-h-[38px] sm:min-h-[32px] rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
             >
               {loading ? "Refreshing…" : "Refresh"}
             </button>
@@ -237,10 +221,16 @@ export function AnalyticsSection({
             {/* A. Currently active */}
             <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 flex flex-col justify-between gap-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  Live sessions (estimate)
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                  <span>Live sessions</span>
+                  <InfoTooltip
+                    label="About live sessions"
+                    text={`Estimated foreground sessions that sent a heartbeat within the last ${data?.liveWindowMinutes ?? 5} minutes. Offline replayed events and ended sessions are excluded.`}
+                  />
                 </span>
-                <StatusBadge tone="success">Live</StatusBadge>
+                <StatusBadge tone="success">
+                  {data?.liveWindowMinutes ?? 5}m window
+                </StatusBadge>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="min-w-0">
@@ -256,20 +246,24 @@ export function AnalyticsSection({
                     {formatCount(kpis?.liveActiveInstalls ?? 0)}
                   </p>
                   <p className="text-[11px] font-medium text-[var(--text-secondary)]">
-                    Active installations
+                    Active installs
                   </p>
                 </div>
               </div>
               <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
-                Sessions with a heartbeat in the last {data?.liveWindowMinutes ?? 5} minutes. Offline replays are excluded.
+                Real-time estimate from active heartbeats; offline replays excluded.
               </p>
             </div>
 
             {/* B. Known & Active Installations */}
             <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 flex flex-col justify-between gap-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  Installations
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                  <span>Installations</span>
+                  <InfoTooltip
+                    label="About installations"
+                    text="Counts unique pseudonymous app installations with qualifying activity (session start, screen view, feature use, error, or timing) in the rolling window. Heartbeat-only installs are counted in Known (45d) but not DAU/WAU/MAU."
+                  />
                 </span>
                 <StatusBadge tone="accent">{periodLabel}</StatusBadge>
               </div>
@@ -295,29 +289,53 @@ export function AnalyticsSection({
                   )}
                 </div>
                 {kpis?.dau !== undefined && kpis?.wau !== undefined && kpis?.mau !== undefined && (
-                  <ul className="mt-2 space-y-0.5 text-[11px] text-[var(--text-secondary)]">
-                    <li>24h active (DAU): {formatCount(kpis.dau)}</li>
-                    <li>7d active (WAU): {formatCount(kpis.wau)}</li>
-                    <li>30d active (MAU): {formatCount(kpis.mau)}</li>
-                  </ul>
+                  <div className="mt-2.5 grid grid-cols-3 gap-1.5 rounded-lg bg-[var(--surface-primary)]/70 p-2 text-center text-[11px]">
+                    <div>
+                      <p className="text-[10px] text-[var(--text-tertiary)]">DAU (24h)</p>
+                      <p className="font-semibold text-[var(--text-primary)]">{formatCount(kpis.dau)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-[var(--text-tertiary)]">WAU (7d)</p>
+                      <p className="font-semibold text-[var(--text-primary)]">{formatCount(kpis.wau)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-[var(--text-tertiary)]">MAU (30d)</p>
+                      <p className="font-semibold text-[var(--text-primary)]">{formatCount(kpis.mau)}</p>
+                    </div>
+                  </div>
                 )}
               </div>
-              <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
-                Counts distinct pseudonymous app installations within the retained window, not verified individuals.
-              </p>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>Stickiness (DAU/MAU)</span>
+                  <InfoTooltip
+                    label="About DAU/MAU stickiness"
+                    text="Share of monthly active installations (30d) that returned in the last 24 hours. Higher means stronger daily habit."
+                  />
+                </span>
+                <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
+                  {stickinessPct !== null ? `${stickinessPct.toFixed(1)}%` : "—"}
+                </span>
+              </div>
             </div>
 
             {/* C. Meaningful Activity */}
             <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 flex flex-col justify-between gap-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  Activity
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                  <span>Engagement &amp; Quality</span>
+                  <InfoTooltip
+                    label="About engagement metrics"
+                    text="Counts intentional app usage in the selected range, excluding background keep-alive heartbeats. Error rate = reported error events divided by total meaningful events."
+                  />
                 </span>
-                <StatusBadge tone="neutral">{periodLabel}</StatusBadge>
+                <StatusBadge tone={errorRatePct >= 5 ? "warning" : "neutral"}>
+                  {errorRatePct.toFixed(1)}% err
+                </StatusBadge>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <ActivityRow
-                  label="App sessions started"
+                  label="Sessions started"
                   value={formatCount(kpis?.totalSessions ?? 0)}
                 />
                 <ActivityRow
@@ -329,9 +347,12 @@ export function AnalyticsSection({
                   value={formatCount(kpis?.totalFeatureUses ?? 0)}
                 />
               </div>
-              <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
-                Intentional app usage in {periodLabel.toLowerCase()}, separate from background keep-alive heartbeats.
-              </p>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)]">
+                <span>Avg screens / session</span>
+                <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
+                  {screensPerSession !== null ? screensPerSession.toFixed(1) : "—"}
+                </span>
+              </div>
             </div>
           </div>
         )}
@@ -339,7 +360,12 @@ export function AnalyticsSection({
 
       <SectionCard
         title={`Activity Trend (${periodLabel} • WAT)`}
-        description="Sessions started = new app foreground. Sessions active = sessions overlapping this hour. Screens opened = navigations during those sessions."
+        description={`Sessions started = new app foreground. Sessions active = sessions overlapping this ${bucketUnitLabel}. Screens opened = navigations during those sessions.`}
+        tooltip={
+          range === "24h"
+            ? "Hourly buckets across the last 24 hours, displayed in West Africa Time (WAT)."
+            : "Daily buckets grouped by UTC calendar day (shown at 01:00 WAT). Active installs above use a rolling 24h/4d/7d/30d cutoff so 7d matches WAU and 30d matches MAU."
+        }
       >
         {trend.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)]">
@@ -447,6 +473,7 @@ export function AnalyticsSection({
       <SectionCard
         title="App Version Distribution"
         description={`Latest version reported by each active pseudonymous installation seen during ${periodLabel.toLowerCase()}.`}
+        tooltip="Each installation is counted once under the latest version it reported during the rolling window. Shares are divided across all active installations in this period."
         actions={
           <StatusBadge tone="neutral">
             {formatCount(kpis?.activeInstalls ?? 0)} active {periodLabel.toLowerCase()}
@@ -503,34 +530,157 @@ export function AnalyticsSection({
                 </div>
               );
             })}
+            {otherVersionsCount > 0 && (
+              <div className="space-y-1.5 pt-1 border-t border-[var(--border-subtle)]">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    Other older versions (outside top 8)
+                  </span>
+                  <span className="text-[var(--text-secondary)] shrink-0">
+                    {formatCount(otherVersionsCount)}{" "}
+                    {otherVersionsCount === 1 ? "installation" : "installations"} (
+                    {otherVersionsShare.toFixed(1)}%)
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-secondary)]">
+                  <div
+                    className="h-full rounded-full bg-[var(--text-tertiary)] transition-all"
+                    style={{ width: `${Math.min(100, Math.max(2, otherVersionsShare))}%` }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
       </SectionCard>
 
+      {/* Analytics Collection Control (Emergency Pause / Resume) */}
+      {draftConfig && onChange && (
+        <SectionCard
+          title="Analytics Collection Control"
+          description="Built-in product and reliability analytics are enabled by default. Pause only during storage incidents or maintenance."
+          tooltip="Pausing stops backend ingestion of new analytics batches cleanly without affecting any user-facing app features. Takes effect only after you Publish Changes."
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge tone={controlPresentation.liveBadge.tone}>
+                {controlPresentation.liveBadge.label}
+              </StatusBadge>
+              {controlPresentation.draftBadge && (
+                <StatusBadge tone={controlPresentation.draftBadge.tone}>
+                  {controlPresentation.draftBadge.label}
+                </StatusBadge>
+              )}
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            <ToggleSwitch
+              id="field-analytics.collectionEnabled"
+              checked={draftCollectionEnabled}
+              onChange={(nextEnabled) => {
+                onChange((prev) => ({
+                  ...prev,
+                  analytics: {
+                    collectionEnabled: nextEnabled,
+                    pausedReason: nextEnabled ? "" : prev.analytics?.pausedReason ?? "",
+                  },
+                }));
+              }}
+              label="Collect anonymous product & reliability analytics"
+              description="When paused live, the backend rejects new event writes cleanly without interrupting app features. Changes apply after you publish."
+            />
+
+            {!draftCollectionEnabled && (
+              <FormField
+                label="Operational pause reason (optional)"
+                htmlFor="field-analytics.pausedReason"
+                helperText="Recorded in Control Centre audit history (plain text, up to 240 characters)."
+              >
+                <input
+                  id="field-analytics.pausedReason"
+                  type="text"
+                  maxLength={240}
+                  value={draftPausedReason}
+                  onChange={(e) => {
+                    const pausedReason = e.target.value;
+                    onChange((prev) => ({
+                      ...prev,
+                      analytics: {
+                        collectionEnabled: false,
+                        pausedReason,
+                      },
+                    }));
+                  }}
+                  placeholder="e.g. Investigating analytics storage or scheduled maintenance"
+                  className={inputClassName(false)}
+                />
+              </FormField>
+            )}
+          </div>
+        </SectionCard>
+      )}
+
       <SectionCard
-        title="Advanced Analytics & Diagnostics"
-        description="Background telemetry counts, privacy boundaries, and storage retention status."
+        title="Data Quality & Telemetry Diagnostics"
+        description="Raw signal volume, query accuracy checks, privacy boundaries, and storage retention status."
       >
         <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-4 text-xs">
           <summary className="cursor-pointer select-none font-medium text-[var(--text-primary)]">
-            View raw telemetry volume &amp; retention verification details
+            View data accuracy, raw telemetry volume &amp; retention details
           </summary>
           <div className="mt-4 space-y-4">
-            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium text-[var(--text-primary)]">
-                  Raw telemetry signals ingested ({periodLabel.toLowerCase()})
-                </span>
-                <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
-                  {formatCount(kpis?.totalEvents ?? 0)}
-                </span>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-[var(--text-primary)]">
+                    Meaningful events ({periodLabel.toLowerCase()})
+                  </span>
+                  <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
+                    {formatCount(kpis?.totalEvents ?? 0)}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  Sessions, screen views, feature interactions, errors, and performance timings (excludes heartbeats).
+                </p>
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                Includes background heartbeats, session endings, and version check-in packets alongside
-                screens opened and features used. This count is kept here for diagnostics rather than
-                as a headline activity figure.
-              </p>
+
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-[var(--text-primary)]">
+                    Total raw signals incl. heartbeats
+                  </span>
+                  <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
+                    {formatCount(kpis?.totalRawSignals ?? kpis?.totalEvents ?? 0)}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  All ingested packets including background keep-alive heartbeats, session endings, and version check-ins.
+                </p>
+              </div>
             </div>
+
+            {dq && (
+              <dl className="grid gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5 sm:grid-cols-3 text-[11px]">
+                <div>
+                  <dt className="text-[var(--text-tertiary)]">Cache status</dt>
+                  <dd className="mt-0.5 font-mono-meta font-medium text-[var(--text-primary)]">
+                    {dq.cacheStatus}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[var(--text-tertiary)]">Version coverage</dt>
+                  <dd className="mt-0.5 font-mono-meta font-medium text-[var(--text-primary)]">
+                    {dq.versionCoveragePercent.toFixed(1)}%
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[var(--text-tertiary)]">Sanity-filtered buckets</dt>
+                  <dd className="mt-0.5 font-mono-meta font-medium text-[var(--text-primary)]">
+                    {dq.droppedContradictoryBuckets} dropped · {dq.backfilledSessionBuckets} backfilled
+                  </dd>
+                </div>
+              </dl>
+            )}
 
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -919,7 +1069,8 @@ function TrendChart({
             {formatCount(totalScreens)} screens opened • {formatCount(totalFeatures)} features used
           </p>
           <p className="text-[11px] text-[var(--text-tertiary)]">
-            Sessions started = new app foreground. Sessions active = sessions overlapping this hour. Screens opened = navigations during those sessions.
+            Sessions started = new app foreground. Sessions active = sessions overlapping this{" "}
+            {range === "24h" ? "hour" : "UTC day"}. Screens opened = navigations during those sessions.
           </p>
         </div>
       )}

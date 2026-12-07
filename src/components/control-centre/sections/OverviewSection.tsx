@@ -11,6 +11,7 @@ import {
 } from "@/lib/control-centre/compatibility";
 import {
   AlertBanner,
+  InfoTooltip,
   SectionCard,
   StatusBadge,
 } from "@/components/control-centre/ui/AdminPrimitives";
@@ -30,6 +31,7 @@ interface OverviewSectionProps {
 export function OverviewSection({
   overview,
   published,
+  analyticsData,
   eiData,
   latestAndroidTag,
   latestAndroidVersionCode,
@@ -47,7 +49,9 @@ export function OverviewSection({
     latestAndroidVersionCode >= REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE;
   const maintenanceWindowActive = isNoticeActiveNow(overview.maintenance, nowMs);
   const effectiveMaintenanceActive =
-    overview.maintenance.enabled && maintenanceWindowActive;
+    overview.maintenanceActiveNow !== undefined
+      ? overview.maintenanceActiveNow
+      : overview.maintenance.enabled && maintenanceWindowActive;
   const effectiveMaintenanceMode = effectiveMaintenanceActive
     ? overview.maintenance.mode
     : "none";
@@ -56,9 +60,12 @@ export function OverviewSection({
     overview.maintenance.showBannerInNormalMode &&
     overview.maintenance.message.trim().length > 0 &&
     maintenanceWindowActive;
-  const activeAnnouncementsCount = (published.config.announcements || []).filter(
-    (item) => item.enabled && isNoticeActiveNow(item, nowMs)
-  ).length;
+  const activeAnnouncementsCount =
+    overview.activeAnnouncementCount !== undefined
+      ? overview.activeAnnouncementCount
+      : (published.config.announcements || []).filter(
+          (item) => item.enabled && isNoticeActiveNow(item, nowMs)
+        ).length;
   const pausedFeatureCount = Math.max(
     0,
     overview.totalFeatureCount - overview.enabledFeatureCount
@@ -94,25 +101,143 @@ export function OverviewSection({
     latestAndroidVersionCode
   );
   const intelCfg = published.config.intelligence;
-  const eiGatewayPaused = Boolean(intelCfg?.globalPaused);
-  const eiV3Enabled = intelCfg?.eiV3Enabled !== false && !eiGatewayPaused;
+  const eiGatewayPaused =
+    overview.intelligenceSummary?.globalPaused ?? Boolean(intelCfg?.globalPaused);
+  const eiV3Enabled =
+    (overview.intelligenceSummary?.eiV3Enabled ?? intelCfg?.eiV3Enabled !== false) &&
+    !eiGatewayPaused;
   const v3Stats = eiData?.experienceIntelligenceV3;
   const v3CatalogCount = v3Stats?.catalogCount ?? 0;
   const v3RegPct = v3Stats?.regionalCoverage?.coveragePct;
 
+  const notifPaused =
+    overview.notificationsSummary?.globalPaused ??
+    Boolean(published.config.notifications?.globalPaused);
+
+  const liveSessions = analyticsData?.kpis?.liveActiveSessions;
+  const dau = analyticsData?.kpis?.dau;
+  const errorRatePct =
+    analyticsData?.kpis?.errorRatePercent !== undefined
+      ? analyticsData.kpis.errorRatePercent
+      : analyticsData?.kpis && analyticsData.kpis.totalEvents > 0 && analyticsData.kpis.totalErrorEvents !== undefined
+      ? Math.round((analyticsData.kpis.totalErrorEvents / analyticsData.kpis.totalEvents) * 10000) / 100
+      : null;
+
   return (
     <div className="space-y-6">
+      {overview.draftIsStale && !dirty && (
+        <AlertBanner
+          tone="info"
+          title="Saved server draft is behind the latest published revision"
+          message={`Published revision #${overview.publishedRevision} is newer than the last saved server draft (#${overview.draftBaseRevision}). Any new edits you make start cleanly from live revision #${overview.publishedRevision}.`}
+        />
+      )}
+
+      {/* Live Pulse Strip */}
+      {analyticsData && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => onOpenSection("analytics")}
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+                Live sessions
+              </span>
+              <InfoTooltip
+                label="About live sessions"
+                text={`Active foreground sessions within the last ${analyticsData.liveWindowMinutes ?? 5} minutes.`}
+              />
+            </div>
+            <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tracking-tight">
+              {liveSessions !== undefined ? liveSessions.toLocaleString("en-US") : "—"}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[var(--status-success)]">
+              {analyticsData.liveWindowMinutes ?? 5}m live window →
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSection("analytics")}
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+                24h Active (DAU)
+              </span>
+              <InfoTooltip
+                label="About DAU"
+                text="Unique pseudonymous app installations with qualifying activity in the last 24 hours."
+              />
+            </div>
+            <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tracking-tight">
+              {dau !== undefined ? dau.toLocaleString("en-US") : "—"}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+              WAU {analyticsData.kpis.wau?.toLocaleString("en-US") ?? "—"} · MAU{" "}
+              {analyticsData.kpis.mau?.toLocaleString("en-US") ?? "—"}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSection("analytics")}
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+                Error rate ({analyticsData.range})
+              </span>
+              <InfoTooltip
+                label="About error rate"
+                text="Percentage of meaningful telemetry events that were categorized errors in the selected analytics window."
+              />
+            </div>
+            <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tracking-tight">
+              {errorRatePct !== null ? `${errorRatePct.toFixed(1)}%` : "—"}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+              {(analyticsData.kpis.totalErrorEvents ?? 0).toLocaleString("en-US")} errors reported
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSection("notifications")}
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+                Proactive notices
+              </span>
+              <InfoTooltip
+                label="About proactive notifications"
+                text="Controls Tier-3 smart digests and discovery nudges. User-scheduled reminders always stay active."
+              />
+            </div>
+            <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tracking-tight">
+              {notifPaused ? "Paused" : "Active"}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[var(--accent-primary)]">
+              Manage delivery policy →
+            </p>
+          </button>
+        </div>
+      )}
+
       {/* Operational Status Summary */}
       <SectionCard
         title={operatingHeadline}
-        description="A live summary of app availability, active notices, published release status, and pending updates."
+        description="Live status across app services, active notices, update rules, and cloud intelligence. Click any card to edit."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={operatingTone}>{operatingBadgeLabel}</StatusBadge>
             {dirty ? (
               <StatusBadge tone="warning">Unpublished changes</StatusBadge>
             ) : (
-              <StatusBadge tone="neutral">All changes live</StatusBadge>
+              <StatusBadge tone="neutral">Rev #{overview.publishedRevision} live</StatusBadge>
             )}
           </div>
         }
@@ -144,7 +269,7 @@ export function OverviewSection({
           </div>
         </dl>
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <MetricCard
             label="Online Features"
             value={
@@ -294,6 +419,23 @@ export function OverviewSection({
             }
             actionHint="Manage EI 3.0 & Gateway"
             onClick={() => onOpenSection("intelligence")}
+          />
+          <MetricCard
+            label="Notification Intelligence"
+            value={notifPaused ? "Globally paused" : "Active"}
+            hint={
+              notifPaused
+                ? overview.notificationsSummary?.pausedReason ||
+                  "Proactive nudges paused; user reminders still fire"
+                : "Smart timing, relevance filtering & fatigue caps running"
+            }
+            badge={
+              <StatusBadge tone={notifPaused ? "warning" : "success"}>
+                {notifPaused ? "Paused" : "Active"}
+              </StatusBadge>
+            }
+            actionHint="Manage notifications"
+            onClick={() => onOpenSection("notifications")}
           />
         </div>
       </SectionCard>
