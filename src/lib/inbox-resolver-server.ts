@@ -191,8 +191,13 @@ export async function callUpstreamInboxResolver(
   | { status: 404; detail: string }
 > {
   const baseUrl = getUpstreamMovieBoxBaseUrl();
+  const body = JSON.stringify({ url: targetUrl.toString() });
   const headers = {
-    ...buildUpstreamGuestHeaders(guestSession),
+    ...buildUpstreamGuestHeaders(guestSession, {
+      method: "POST",
+      pathTemplate: `/api/inbox/resolve/${platform}`,
+      body,
+    }),
     "Content-Type": "application/json",
   };
 
@@ -201,7 +206,7 @@ export async function callUpstreamInboxResolver(
     res = await fetch(`${baseUrl}/api/inbox/resolve/${platform}`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ url: targetUrl.toString() }),
+      body,
       cache: "no-store",
       signal: AbortSignal.timeout(12000),
     });

@@ -456,13 +456,21 @@ export function getUpstreamMovieBoxBaseUrl(): string {
   return DEFAULT_MOVIEBOX_API_URL;
 }
 
+interface UpstreamSigningOptions {
+  method: string;
+  pathTemplate: string;
+  query?: string;
+  body?: string | null;
+}
+
 async function fetchUpstreamWithGuestSession(
   pathAndQuery: string,
-  guestSession: VerifiedGuestSession | null
+  guestSession: VerifiedGuestSession | null,
+  signing?: UpstreamSigningOptions
 ): Promise<Record<string, unknown> | null> {
   if (!guestSession) return null;
   const baseUrl = getUpstreamMovieBoxBaseUrl();
-  const headers = buildUpstreamGuestHeaders(guestSession);
+  const headers = buildUpstreamGuestHeaders(guestSession, signing);
 
   let res: Response;
   try {
@@ -511,7 +519,10 @@ async function fetchUpstreamWithGuestSession(
 export async function fetchMoviesHomeFeed(
   guestSession: VerifiedGuestSession | null = null
 ): Promise<MoviesHomeFeed> {
-  const raw = await fetchUpstreamWithGuestSession("/home", guestSession);
+  const raw = await fetchUpstreamWithGuestSession("/home", guestSession, {
+    method: "GET",
+    pathTemplate: "/home",
+  });
   if (raw) {
     const parsed = parseMovieBoxHomePayload(raw);
     if (parsed) return parsed;
@@ -542,7 +553,12 @@ export async function fetchMoviesCatalogue(
       const params = new URLSearchParams({ q });
       const raw = await fetchUpstreamWithGuestSession(
         `/search?${params.toString()}`,
-        guestSession
+        guestSession,
+        {
+          method: "GET",
+          pathTemplate: "/search",
+          query: params.toString(),
+        }
       );
       const list = Array.isArray(raw?.items)
         ? (raw.items as Record<string, unknown>[])
@@ -572,7 +588,12 @@ export async function fetchMoviesCatalogue(
       const endpoint = kind === "movie" ? "/movies" : "/tv-series";
       const raw = await fetchUpstreamWithGuestSession(
         `${endpoint}?${params.toString()}`,
-        guestSession
+        guestSession,
+        {
+          method: "GET",
+          pathTemplate: endpoint,
+          query: params.toString(),
+        }
       );
       const dataObj =
         raw?.data && typeof raw.data === "object"
@@ -609,7 +630,12 @@ export async function fetchMovieSuggestions(
   if (guestSession) {
     const raw = await fetchUpstreamWithGuestSession(
       `/search/suggest?q=${encodeURIComponent(clean)}`,
-      guestSession
+      guestSession,
+      {
+        method: "GET",
+        pathTemplate: "/search/suggest",
+        query: `q=${encodeURIComponent(clean)}`,
+      }
     );
     const itemsRaw = Array.isArray(raw?.items)
       ? (raw.items as Record<string, unknown>[])
@@ -630,7 +656,11 @@ export async function fetchMovieDetails(
 ): Promise<MediaDetails | null> {
   const raw = await fetchUpstreamWithGuestSession(
     `/detail/${encodeURIComponent(id)}`,
-    guestSession
+    guestSession,
+    {
+      method: "GET",
+      pathTemplate: "/detail/{subject_id}",
+    }
   );
   if (raw) {
     const subject =
@@ -697,7 +727,12 @@ export async function resolveMoviePlayback(
     const qs = params.toString() ? `?${params.toString()}` : "";
     const raw = await fetchUpstreamWithGuestSession(
       `/api/stream/${encodeURIComponent(options.id)}${qs}`,
-      guestSession
+      guestSession,
+      {
+        method: "GET",
+        pathTemplate: "/api/stream/{subject_id}",
+        query: qs ? qs.slice(1) : "",
+      }
     );
     if (raw) {
       const parsed = parseMovieBoxStreamPayload(
@@ -709,7 +744,12 @@ export async function resolveMoviePlayback(
       if (parsed) {
         const captionsRaw = await fetchUpstreamWithGuestSession(
           `/api/stream/${encodeURIComponent(options.id)}/captions${qs}`,
-          guestSession
+          guestSession,
+          {
+            method: "GET",
+            pathTemplate: "/api/stream/{subject_id}/captions",
+            query: qs ? qs.slice(1) : "",
+          }
         );
         const captionList = Array.isArray(captionsRaw?.captions)
           ? (captionsRaw.captions as Record<string, unknown>[])
