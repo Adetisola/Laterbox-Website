@@ -10,7 +10,6 @@ import { SiteHeader } from "@/components/SiteHeader";
 import {
   ANDROID_MIN_VERSION_LABEL,
   fetchLatestRelease,
-  getPublicDistributionRepoUrl,
   SIGNING_CERT_SHA256,
 } from "@/lib/releases";
 
@@ -76,7 +75,6 @@ export default async function HomePage() {
   const result = await fetchLatestRelease();
   const latest = result.ok ? result.latest : null;
   const primaryApk = latest?.primaryApk ?? null;
-  const publicRepoUrl = getPublicDistributionRepoUrl();
 
   const downloadArea = (
     <div className="mt-8 flex w-full flex-col items-center lg:items-start">
@@ -91,7 +89,6 @@ export default async function HomePage() {
               ? "No published stable release was found."
               : null
         }
-        fallbackReleasesUrl={`${publicRepoUrl}/releases`}
       />
 
       {latest && primaryApk && (

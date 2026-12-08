@@ -536,7 +536,7 @@ async function fetchGitHubJson<T>(
     throw new ReleaseFetchFailure(
       repo,
       "rate_limited",
-      "Release details are temporarily busy. Please refresh in a moment or visit GitHub Releases directly."
+      "Release details are temporarily busy. Please refresh in a moment."
     );
   }
 
