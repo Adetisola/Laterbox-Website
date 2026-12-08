@@ -303,6 +303,8 @@ test("canonicalizeQuery handles duplicate parameters deterministically", () => {
 test("canonicalizeQuery encodes spaces and special characters", () => {
   assert.equal(canonicalizeQuery("q=hello world"), "q=hello%20world");
   assert.equal(canonicalizeQuery("q=foo+bar"), "q=foo%20bar");
+  assert.equal(canonicalizeQuery("q=a%2Bb"), "q=a%2Bb");
+  assert.equal(canonicalizeQuery("q=a%25b"), "q=a%25b");
   assert.equal(canonicalizeQuery("q=é"), "q=%C3%A9");
 });
 
