@@ -3,7 +3,7 @@
 import React from "react";
 import type { DescribedValidationIssue } from "@/lib/control-centre/error-normalization";
 
-export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "accent";
+export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "accent" | "info";
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   neutral:
@@ -16,6 +16,8 @@ const TONE_CLASSES: Record<BadgeTone, string> = {
     "border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] text-[var(--status-danger)]",
   accent:
     "border-[var(--accent-primary)]/35 bg-[var(--accent-container)] text-[var(--accent-primary)]",
+  info:
+    "border-[var(--status-info)]/35 bg-[var(--status-info-bg)] text-[var(--status-info)]",
 };
 
 export function StatusBadge({

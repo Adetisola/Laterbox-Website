@@ -2,6 +2,7 @@ import type { ValidationErrorItem } from "@/lib/control-centre/types";
 
 export type AdminSectionId =
   | "overview"
+  | "status"
   | "analytics"
   | "intelligence"
   | "notifications"

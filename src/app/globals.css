@@ -20,6 +20,10 @@
   --status-warning-bg: #FEF3C7;
   --status-danger: #B8322A;
   --status-danger-bg: #FDECEC;
+  --status-info: #2563EB;
+  --status-info-bg: #EFF6FF;
+  --status-unknown: #78756E;
+  --status-unknown-bg: #ECEAE3;
   color-scheme: light;
 }
 
@@ -44,6 +48,10 @@
     --status-warning-bg: #2B2110;
     --status-danger: #E55A50;
     --status-danger-bg: #2E1817;
+    --status-info: #60A5FA;
+    --status-info-bg: #172336;
+    --status-unknown: #8A8780;
+    --status-unknown-bg: #262624;
     color-scheme: dark;
   }
 }
@@ -68,6 +76,10 @@
   --status-warning-bg: #2B2110;
   --status-danger: #E55A50;
   --status-danger-bg: #2E1817;
+  --status-info: #60A5FA;
+  --status-info-bg: #172336;
+  --status-unknown: #8A8780;
+  --status-unknown-bg: #262624;
   color-scheme: dark;
 }
 

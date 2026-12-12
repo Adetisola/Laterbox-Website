@@ -267,6 +267,11 @@ export interface AnalyticsKpis {
   liveActiveInstalls?: number;
   activeInstalls: number;
   knownInstalls?: number;
+  lifetimeInstalls?: number | null;
+  lifetimeInstallsExact?: boolean;
+  lifetimeInstallsSource?: "lifetime_counter" | "retention_window_45d" | string;
+  newInstalls24h?: number | null;
+  newInstalls7d?: number | null;
   dau?: number;
   wau?: number;
   mau?: number;
@@ -595,4 +600,112 @@ export interface NotificationsAdminOverview {
   globalPaused: boolean;
   pausedReason: string;
   policy: NotificationIntelligenceControlConfig;
+}
+
+
+export type ServiceStatus =
+  | "operational"
+  | "degraded"
+  | "outage"
+  | "maintenance"
+  | "unknown";
+
+export type PlatformStatus =
+  | "operational"
+  | "degraded"
+  | "partial_outage"
+  | "major_outage"
+  | "maintenance"
+  | "unknown";
+
+export type StatusRange = "24h" | "7d" | "30d";
+
+export interface TimelineSegment {
+  startMs: number;
+  endMs: number;
+  startIso: string;
+  endIso: string;
+  status: ServiceStatus;
+  sampleCount: number;
+  avgLatencyMs: number | null;
+  minSuccessRatePercent: number | null;
+  diagnostic: string;
+  monitoringError: boolean;
+}
+
+export interface ServiceStatusView {
+  id: string;
+  name: string;
+  category: string;
+  criticality: "critical" | "primary" | "secondary";
+  description: string;
+  signalSources: string[];
+  limitations?: string | null;
+  currentStatus: ServiceStatus;
+  lastCheckedAtIso: string | null;
+  latencyMs: number | null;
+  successRatePercent: number | null;
+  sampleCount: number | null;
+  diagnostic: string;
+  failureCategory: string | null;
+  source: string;
+  monitoringError: boolean;
+  dampened?: boolean;
+  uptimePercent: number | null;
+  coveragePercent: number;
+  observedSegments: number;
+  totalSegments: number;
+  timeline: TimelineSegment[];
+}
+
+export interface StatusIncidentRecord {
+  id: string;
+  serviceId: string;
+  serviceName: string;
+  severity: "degraded" | "outage" | "maintenance";
+  status: "ongoing" | "resolved";
+  startedAtIso: string;
+  startedAtMs: number;
+  resolvedAtIso?: string | null;
+  resolvedAtMs?: number | null;
+  durationSeconds?: number | null;
+  summary: string;
+  failureCategory?: string | null;
+}
+
+export interface SystemStatusOverview {
+  range: StatusRange;
+  generatedAt: string;
+  overallStatus: PlatformStatus;
+  maintenanceActive: boolean;
+  maintenanceMode: string;
+  lastCheckedAtIso: string | null;
+  lastCheckedAtMs: number | null;
+  isStale: boolean;
+  monitoringIntervalSeconds: number;
+  retentionDays: number;
+  nextRefreshAllowedAtIso: string;
+  summaryCounts: {
+    operational: number;
+    degraded: number;
+    outage: number;
+    maintenance: number;
+    unknown: number;
+  };
+  totalServices: number;
+  platformUptimePercent: number | null;
+  platformCoveragePercent: number;
+  platformObservedSegments: number;
+  platformTotalSegments: number;
+  platformTimeline: TimelineSegment[];
+  services: ServiceStatusView[];
+  currentCriticalIncident: StatusIncidentRecord | null;
+  incidents: StatusIncidentRecord[];
+  severityRules: string;
+}
+
+export interface StatusRefreshResponse {
+  refreshed: boolean;
+  skippedReason: string | null;
+  overview: SystemStatusOverview;
 }

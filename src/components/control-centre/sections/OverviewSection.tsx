@@ -1,10 +1,22 @@
 "use client";
 
 import React from "react";
-import type { AdminOverview, AnalyticsOverview, EiAdminOverview, PublishedConfigRecord } from "@/lib/control-centre/types";
+import type {
+  AdminOverview,
+  AnalyticsOverview,
+  EiAdminOverview,
+  PublishedConfigRecord,
+  SystemStatusOverview,
+} from "@/lib/control-centre/types";
 import type { AdminSectionId } from "@/lib/control-centre/error-normalization";
 import { formatLocalDateTime } from "@/lib/control-centre/format-datetime";
 import { isNoticeActiveNow } from "@/lib/control-centre/maintenance-state";
+import {
+  formatRelativeAge,
+  formatUptimeSummary,
+  getPlatformStatusMeta,
+  isTimestampStale,
+} from "@/lib/control-centre/system-status";
 import {
   LATEST_PUBLISHED_FALLBACK,
   REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE,
@@ -15,11 +27,19 @@ import {
   SectionCard,
   StatusBadge,
 } from "@/components/control-centre/ui/AdminPrimitives";
+import { StatusTimelineBar } from "@/components/control-centre/ui/StatusTimelineBar";
 
 interface OverviewSectionProps {
   overview: AdminOverview;
   published: PublishedConfigRecord;
   analyticsData?: AnalyticsOverview | null;
+  analyticsLoading?: boolean;
+  analyticsError?: string | null;
+  onRefreshAnalytics?: () => void;
+  statusData?: SystemStatusOverview | null;
+  statusLoading?: boolean;
+  statusError?: string | null;
+  onRefreshStatus?: () => void;
   eiData?: EiAdminOverview | null;
   latestAndroidTag: string;
   latestAndroidVersionCode: number;
@@ -32,6 +52,13 @@ export function OverviewSection({
   overview,
   published,
   analyticsData,
+  analyticsLoading = false,
+  analyticsError = null,
+  onRefreshAnalytics,
+  statusData,
+  statusLoading = false,
+  statusError = null,
+  onRefreshStatus,
   eiData,
   latestAndroidTag,
   latestAndroidVersionCode,
@@ -115,6 +142,11 @@ export function OverviewSection({
     Boolean(published.config.notifications?.globalPaused);
 
   const liveSessions = analyticsData?.kpis?.liveActiveSessions;
+  const lifetimeInstalls = analyticsData?.kpis?.lifetimeInstalls;
+  const lifetimeInstallsExact = Boolean(analyticsData?.kpis?.lifetimeInstallsExact);
+  const knownInstalls45d = analyticsData?.kpis?.knownInstalls;
+  const newInstalls24h = analyticsData?.kpis?.newInstalls24h;
+  const newInstalls7d = analyticsData?.kpis?.newInstalls7d;
   const dau = analyticsData?.kpis?.dau;
   const errorRatePct =
     analyticsData?.kpis?.errorRatePercent !== undefined
@@ -122,6 +154,13 @@ export function OverviewSection({
       : analyticsData?.kpis && analyticsData.kpis.totalEvents > 0 && analyticsData.kpis.totalErrorEvents !== undefined
       ? Math.round((analyticsData.kpis.totalErrorEvents / analyticsData.kpis.totalEvents) * 10000) / 100
       : null;
+
+  const analyticsStale =
+    Boolean(analyticsData?.stale) ||
+    isTimestampStale(analyticsData?.generatedAt, 6 * 60 * 1000, nowMs);
+
+  const platformMeta = getPlatformStatusMeta(statusData?.overallStatus);
+  const statusLastCheckedRel = formatRelativeAge(statusData?.lastCheckedAtIso, nowMs);
 
   return (
     <div className="space-y-6">
@@ -133,99 +172,276 @@ export function OverviewSection({
         />
       )}
 
-      {/* Live Pulse Strip */}
-      {analyticsData && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {/* Top-Level Platform Metrics */}
+      <section aria-label="Platform metrics" className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+              Platform Overview
+            </h2>
+            {analyticsData && (
+              <span className="font-mono-meta text-[11px] text-[var(--text-tertiary)]">
+                · Updated {formatRelativeAge(analyticsData.generatedAt, nowMs)}
+              </span>
+            )}
+            {analyticsData && analyticsStale && (
+              <StatusBadge tone="warning">Stale</StatusBadge>
+            )}
+          </div>
+          {onRefreshAnalytics && (
+            <button
+              type="button"
+              onClick={onRefreshAnalytics}
+              disabled={analyticsLoading}
+              className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              {analyticsLoading ? "Refreshing…" : "Refresh metrics"}
+            </button>
+          )}
+        </div>
+
+        {analyticsError && !analyticsData && (
+          <AlertBanner
+            tone="warning"
+            title="Platform metrics temporarily unavailable"
+            message={analyticsError}
+          />
+        )}
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {/* 1. Total Installations (Lifetime) */}
           <button
             type="button"
             onClick={() => onOpenSection("analytics")}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-1.5">
               <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
-                Live sessions
+                Total installations (lifetime)
               </span>
               <InfoTooltip
-                label="About live sessions"
-                text={`Active foreground sessions within the last ${analyticsData.liveWindowMinutes ?? 5} minutes.`}
+                label="About total installations"
+                text="All-time unique registered Laterbox installations deduplicated by stable installation ID (not active devices). When unavailable, displays 45-day known installs without substituting an all-time estimate."
               />
             </div>
-            <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tracking-tight">
-              {liveSessions !== undefined ? liveSessions.toLocaleString("en-US") : "—"}
+            <p className="mt-1.5 text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta">
+              {analyticsLoading && !analyticsData
+                ? "…"
+                : lifetimeInstallsExact && lifetimeInstalls !== null && lifetimeInstalls !== undefined
+                ? lifetimeInstalls.toLocaleString("en-US")
+                : "—"}
             </p>
-            <p className="mt-0.5 text-[11px] text-[var(--status-success)]">
-              {analyticsData.liveWindowMinutes ?? 5}m live window →
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              {!analyticsData
+                ? "Loading installation registry"
+                : lifetimeInstallsExact
+                ? newInstalls24h !== null && newInstalls24h !== undefined
+                  ? `+${newInstalls24h.toLocaleString("en-US")} (24h) · +${(newInstalls7d ?? 0).toLocaleString("en-US")} (7d)`
+                  : "All-time deduplicated installs"
+                : knownInstalls45d !== undefined
+                ? `Lifetime counter unavailable · ${knownInstalls45d.toLocaleString("en-US")} in 45d window`
+                : "Lifetime counter unavailable"}
             </p>
           </button>
 
+          {/* 2. Currently Active Sessions */}
           <button
             type="button"
             onClick={() => onOpenSection("analytics")}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-1.5">
               <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
-                24h Active (DAU)
+                Currently active sessions
+              </span>
+              <InfoTooltip
+                label="About active sessions"
+                text={`Foreground sessions with a heartbeat in the last ${analyticsData?.liveWindowMinutes ?? 5} minutes. Auto-refreshes every 5 minutes.`}
+              />
+            </div>
+            <div className="mt-1.5 flex items-baseline gap-2">
+              <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta">
+                {analyticsLoading && !analyticsData
+                  ? "…"
+                  : liveSessions !== undefined && !analyticsError
+                  ? liveSessions.toLocaleString("en-US")
+                  : "—"}
+              </p>
+              {analyticsData && !analyticsStale && !analyticsError && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--status-success)]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)]" />
+                  Live
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              {analyticsError
+                ? "Live session data unavailable"
+                : analyticsData
+                ? `${analyticsData.liveWindowMinutes ?? 5}m window · ${formatLocalDateTime(analyticsData.generatedAt)}`
+                : "Auto-refreshes every 5 min"}
+            </p>
+          </button>
+
+          {/* 3. Active Users (DAU / WAU / MAU) */}
+          <button
+            type="button"
+            onClick={() => onOpenSection("analytics")}
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+                Active users (24h DAU)
               </span>
               <InfoTooltip
                 label="About DAU"
                 text="Unique pseudonymous app installations with qualifying activity in the last 24 hours."
               />
             </div>
-            <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tracking-tight">
-              {dau !== undefined ? dau.toLocaleString("en-US") : "—"}
+            <p className="mt-1.5 text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta">
+              {analyticsLoading && !analyticsData
+                ? "…"
+                : dau !== undefined
+                ? dau.toLocaleString("en-US")
+                : "—"}
             </p>
-            <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-              WAU {analyticsData.kpis.wau?.toLocaleString("en-US") ?? "—"} · MAU{" "}
-              {analyticsData.kpis.mau?.toLocaleString("en-US") ?? "—"}
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              WAU {analyticsData?.kpis?.wau?.toLocaleString("en-US") ?? "—"} · MAU{" "}
+              {analyticsData?.kpis?.mau?.toLocaleString("en-US") ?? "—"}
             </p>
           </button>
 
+          {/* 4. Reliability / Error Rate */}
           <button
             type="button"
             onClick={() => onOpenSection("analytics")}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-1.5">
               <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
-                Error rate ({analyticsData.range})
+                Error rate ({analyticsData?.range ?? "4d"})
               </span>
               <InfoTooltip
                 label="About error rate"
-                text="Percentage of meaningful telemetry events that were categorized errors in the selected analytics window."
+                text="Percentage of meaningful client telemetry events categorized as errors in the active analytics window."
               />
             </div>
-            <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tracking-tight">
-              {errorRatePct !== null ? `${errorRatePct.toFixed(1)}%` : "—"}
+            <p className="mt-1.5 text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta">
+              {analyticsLoading && !analyticsData
+                ? "…"
+                : errorRatePct !== null
+                ? `${errorRatePct.toFixed(1)}%`
+                : "—"}
             </p>
-            <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-              {(analyticsData.kpis.totalErrorEvents ?? 0).toLocaleString("en-US")} errors reported
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onOpenSection("notifications")}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3.5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
-          >
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
-                Proactive notices
-              </span>
-              <InfoTooltip
-                label="About proactive notifications"
-                text="Controls Tier-3 smart digests and discovery nudges. User-scheduled reminders always stay active."
-              />
-            </div>
-            <p className="mt-1 text-xl font-semibold text-[var(--text-primary)] tracking-tight">
-              {notifPaused ? "Paused" : "Active"}
-            </p>
-            <p className="mt-0.5 text-[11px] text-[var(--accent-primary)]">
-              Manage delivery policy →
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              {analyticsData
+                ? `${(analyticsData.kpis.totalErrorEvents ?? 0).toLocaleString("en-US")} errors across ${(analyticsData.kpis.totalEvents ?? 0).toLocaleString("en-US")} events`
+                : "Client & API error telemetry"}
             </p>
           </button>
         </div>
-      )}
+      </section>
+
+      {/* Compact System Status Summary Panel */}
+      <SectionCard
+        title="System Status"
+        description={
+          statusData
+            ? `${platformMeta.headline} · Last check ${statusLastCheckedRel}`
+            : "Real-time health across API, catalogue, search, streaming, Firestore, and AI services."
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone={platformMeta.tone}>
+              {statusLoading && !statusData ? "Checking…" : platformMeta.label}
+            </StatusBadge>
+            {statusData?.isStale && (
+              <StatusBadge tone="warning">Stale check</StatusBadge>
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenSection("status")}
+              className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer transition-colors"
+            >
+              View System Status →
+            </button>
+          </div>
+        }
+      >
+        {statusError && !statusData ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3 text-xs text-[var(--text-secondary)]">
+            <span>{statusError}</span>
+            {onRefreshStatus && (
+              <button
+                type="button"
+                onClick={onRefreshStatus}
+                className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        ) : !statusData ? (
+          <div className="text-xs text-[var(--text-tertiary)] py-2">
+            Loading persisted system status history…
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {statusData.currentCriticalIncident && (
+              <AlertBanner
+                tone={statusData.currentCriticalIncident.severity === "outage" ? "danger" : "warning"}
+                title={`Active incident: ${statusData.currentCriticalIncident.serviceName}`}
+                message={statusData.currentCriticalIncident.summary}
+              />
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2">
+                <span className="text-[11px] text-[var(--text-tertiary)]">Operational</span>
+                <p className="mt-0.5 text-base font-semibold font-mono-meta text-[var(--status-success)]">
+                  {statusData.summaryCounts.operational}
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2">
+                <span className="text-[11px] text-[var(--text-tertiary)]">Degraded</span>
+                <p className="mt-0.5 text-base font-semibold font-mono-meta text-[var(--status-warning)]">
+                  {statusData.summaryCounts.degraded}
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2">
+                <span className="text-[11px] text-[var(--text-tertiary)]">Outage</span>
+                <p className="mt-0.5 text-base font-semibold font-mono-meta text-[var(--status-danger)]">
+                  {statusData.summaryCounts.outage}
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2">
+                <span className="text-[11px] text-[var(--text-tertiary)]">Unverified / Unknown</span>
+                <p className="mt-0.5 text-base font-semibold font-mono-meta text-[var(--text-secondary)]">
+                  {statusData.summaryCounts.unknown}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                <span>24-hour platform status history</span>
+                <span className="font-mono-meta text-[10px]">
+                  {formatUptimeSummary(
+                    statusData.platformUptimePercent,
+                    statusData.platformCoveragePercent
+                  )}
+                </span>
+              </div>
+              <StatusTimelineBar
+                segments={statusData.platformTimeline}
+                range="24h"
+                compact
+                label="Compact 24-hour platform status timeline"
+              />
+            </div>
+          </div>
+        )}
+      </SectionCard>
 
       {/* Operational Status Summary */}
       <SectionCard

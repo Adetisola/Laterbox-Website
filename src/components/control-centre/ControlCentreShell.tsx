@@ -30,6 +30,7 @@ import {
   ValidationSummaryBanner,
 } from "@/components/control-centre/ui/AdminPrimitives";
 import { OverviewSection } from "@/components/control-centre/sections/OverviewSection";
+import { SystemStatusSection } from "@/components/control-centre/sections/SystemStatusSection";
 import { AnalyticsSection } from "@/components/control-centre/sections/AnalyticsSection";
 import { ExperienceIntelligenceSection } from "@/components/control-centre/sections/ExperienceIntelligenceSection";
 import { NotificationIntelligenceSection } from "@/components/control-centre/sections/NotificationIntelligenceSection";
@@ -73,8 +74,12 @@ import type {
   ReleaseCatalogueEntry,
   ReleaseCatalogueResponse,
   RevisionRecord,
+  StatusRange,
+  StatusRefreshResponse,
+  SystemStatusOverview,
   ValidationErrorItem,
 } from "@/lib/control-centre/types";
+import { shouldAutoRefreshStatus } from "@/lib/control-centre/system-status";
 
 export interface LatestAndroidReleaseInfo {
   tagName: string;
@@ -103,8 +108,14 @@ const NAV_GROUPS: Array<{
       {
         id: "overview",
         label: "Overview",
-        description: "See whether services are running, active notices, and app updates.",
+        description: "Platform metrics, system status summary, active notices, and app updates.",
         icon: DashboardSquare01Icon,
+      },
+      {
+        id: "status",
+        label: "System Status",
+        description: "Historical health timelines, latency, incidents, and component-level monitoring.",
+        icon: Activity01Icon,
       },
       {
         id: "analytics",
@@ -277,6 +288,13 @@ export function ControlCentreShell({
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
 
+  const [statusRange, setStatusRange] = useState<StatusRange>("24h");
+  const [statusData, setStatusData] = useState<SystemStatusOverview | null>(null);
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [statusRefreshing, setStatusRefreshing] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [statusRefreshNote, setStatusRefreshNote] = useState<string | null>(null);
+
   const [eiData, setEiData] = useState<EiAdminOverview | null>(null);
   const [eiCatalogStatus, setEiCatalogStatus] = useState<import("@/lib/control-centre/types").EiCatalogStatusResponse | null>(null);
   const [eiLoading, setEiLoading] = useState(false);
@@ -301,7 +319,75 @@ export function ControlCentreShell({
 
   const ANALYTICS_POLL_INTERVAL_MS = 300_000;
   const lastAnalyticsFetchAtRef = useRef<number>(0);
+  const lastStatusFetchAtRef = useRef<number>(0);
+  const statusAutoRefreshInFlightRef = useRef<boolean>(false);
   const lastEiFetchAtRef = useRef<number>(0);
+
+  const triggerStatusRefresh = useCallback(
+    async (range: StatusRange, force = false, silent = false) => {
+      if (!principal || statusAutoRefreshInFlightRef.current) return;
+      statusAutoRefreshInFlightRef.current = true;
+      if (!silent) {
+        setStatusRefreshing(true);
+        setStatusRefreshNote(null);
+      }
+      try {
+        const res = await adminFetch<StatusRefreshResponse>(
+          `status/refresh?range=${encodeURIComponent(range)}&force=${force ? "true" : "false"}`,
+          { method: "POST", body: JSON.stringify({}) }
+        );
+        lastStatusFetchAtRef.current = Date.now();
+        if (res.overview) {
+          setStatusData(res.overview);
+        }
+        setStatusError(null);
+        if (!silent && !res.refreshed && res.skippedReason === "cooldown") {
+          setStatusRefreshNote("A check ran recently; showing the latest persisted snapshot.");
+        } else if (!silent && !res.refreshed && res.skippedReason === "locked") {
+          setStatusRefreshNote("Another monitoring check is already in progress.");
+        }
+      } catch (err) {
+        const normalized = normalizeThrownError(err, "Failed refreshing system status.");
+        if (normalized.isAuthError) {
+          setPrincipal(null);
+        } else if (!silent) {
+          setStatusError(normalized.message);
+        }
+      } finally {
+        statusAutoRefreshInFlightRef.current = false;
+        if (!silent) setStatusRefreshing(false);
+      }
+    },
+    [principal]
+  );
+
+  const loadSystemStatus = useCallback(
+    async (range: StatusRange, silent = false, allowAutoRefresh = true) => {
+      if (!principal) return;
+      if (!silent) setStatusLoading(true);
+      try {
+        const res = await adminFetch<SystemStatusOverview>(
+          `status/overview?range=${encodeURIComponent(range)}`
+        );
+        lastStatusFetchAtRef.current = Date.now();
+        setStatusData(res);
+        setStatusError(null);
+        if (allowAutoRefresh && shouldAutoRefreshStatus(res)) {
+          void triggerStatusRefresh(range, false, true);
+        }
+      } catch (err) {
+        const normalized = normalizeThrownError(err, "Failed loading system status.");
+        if (normalized.isAuthError) {
+          setPrincipal(null);
+        } else {
+          setStatusError(normalized.message);
+        }
+      } finally {
+        if (!silent) setStatusLoading(false);
+      }
+    },
+    [principal, triggerStatusRefresh]
+  );
 
   const loadAnalytics = useCallback(
     async (range: AnalyticsRange, silent = false, forceRefresh = false) => {
@@ -543,15 +629,15 @@ export function ControlCentreShell({
     return () => window.clearTimeout(timer);
   }, [loadWorkspace]);
 
-  // Fetch Live Analytics initially (for Version Policy readiness as well) and poll every 300s on Analytics tab
+  // Fetch Live Analytics on Overview, Analytics, and Version Policy; poll every 300s on Overview & Analytics
   useEffect(() => {
     if (!principal) return;
-    if (activeSection !== "analytics" && activeSection !== "version") return;
+    if (activeSection !== "overview" && activeSection !== "analytics" && activeSection !== "version") return;
     const initialTimer = window.setTimeout(() => {
       void loadAnalytics(analyticsRange, false);
     }, 0);
 
-    if (activeSection !== "analytics") {
+    if (activeSection !== "analytics" && activeSection !== "overview") {
       return () => {
         window.clearTimeout(initialTimer);
       };
@@ -579,6 +665,38 @@ export function ControlCentreShell({
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [principal, activeSection, analyticsRange, loadAnalytics]);
+
+  // Fetch & poll System Status on Overview (24h summary) and System Status page (selected range), 300s interval
+  useEffect(() => {
+    if (!principal) return;
+    if (activeSection !== "overview" && activeSection !== "status") return;
+    const effectiveRange: StatusRange = activeSection === "status" ? statusRange : "24h";
+    const initialTimer = window.setTimeout(() => {
+      void loadSystemStatus(effectiveRange, false, true);
+    }, 0);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadSystemStatus(effectiveRange, true, true);
+      }
+    }, ANALYTICS_POLL_INTERVAL_MS);
+
+    const onVisibility = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastStatusFetchAtRef.current >= ANALYTICS_POLL_INTERVAL_MS
+      ) {
+        void loadSystemStatus(effectiveRange, true, true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [principal, activeSection, statusRange, loadSystemStatus]);
 
   // Fetch & poll EI 3.0 & Model Gateway telemetry only when viewing the Intelligence tab (300s interval)
   useEffect(() => {
@@ -1295,12 +1413,35 @@ export function ControlCentreShell({
                   overview={overview}
                   published={published}
                   analyticsData={analyticsData}
+                  analyticsLoading={analyticsLoading}
+                  analyticsError={analyticsError}
+                  onRefreshAnalytics={() => void loadAnalytics(analyticsRange, false, true)}
+                  statusData={statusData}
+                  statusLoading={statusLoading}
+                  statusError={statusError}
+                  onRefreshStatus={() => void loadSystemStatus("24h", false, true)}
                   eiData={eiData}
                   latestAndroidTag={effectiveLatestAndroidRelease.tagName}
                   latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode}
                   dirty={dirty}
                   onOpenSection={requestSectionChange}
                   onOpenPublish={() => void handleOpenPublishModal()}
+                />
+              )}
+
+              {activeSection === "status" && (
+                <SystemStatusSection
+                  data={statusData}
+                  range={statusRange}
+                  loading={statusLoading}
+                  refreshing={statusRefreshing}
+                  error={statusError}
+                  refreshNote={statusRefreshNote}
+                  onRangeChange={(next) => {
+                    setStatusRefreshNote(null);
+                    setStatusRange(next);
+                  }}
+                  onManualRefresh={() => void triggerStatusRefresh(statusRange, true, false)}
                 />
               )}
 
@@ -1437,9 +1578,9 @@ export function ControlCentreShell({
           {(
             [
               { id: "overview", shortLabel: "Overview", icon: DashboardSquare01Icon },
+              { id: "status", shortLabel: "Status", icon: Activity01Icon },
               { id: "analytics", shortLabel: "Analytics", icon: ChartBarLineIcon },
               { id: "features", shortLabel: "Features", icon: ToggleOnIcon },
-              { id: "maintenance", shortLabel: "Notices", icon: Alert01Icon },
             ] as const
           ).map((tab) => {
             const active = activeSection === tab.id;
@@ -1479,11 +1620,11 @@ export function ControlCentreShell({
             );
           })}
           {(() => {
-            const isOtherActive = !["overview", "analytics", "features", "maintenance"].includes(
+            const isOtherActive = !["overview", "status", "analytics", "features"].includes(
               activeSection
             );
             const otherHasDirty = Array.from(dirtySections).some(
-              (s) => !["overview", "analytics", "features", "maintenance"].includes(s)
+              (s) => !["overview", "status", "analytics", "features"].includes(s)
             );
             return (
               <button
