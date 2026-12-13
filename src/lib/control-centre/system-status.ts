@@ -183,7 +183,7 @@ export function shouldAutoRefreshStatus(
 ): boolean {
   if (!overview) return false;
   if (overview.isStale) return true;
-  const intervalMs = Math.max(60_000, (overview.monitoringIntervalSeconds || 300) * 1000);
+  const intervalMs = Math.max(60_000, (overview.monitoringIntervalSeconds || 900) * 1000);
   return isTimestampStale(overview.lastCheckedAtIso, intervalMs, nowMs);
 }
 
