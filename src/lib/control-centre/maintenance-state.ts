@@ -5,11 +5,92 @@ import {
   isoToBrowserDateTimeInput,
 } from "./format-datetime.ts";
 import type {
+  BannerTone,
   MaintenanceConfig,
   MaintenanceMode,
   UiSurface,
   ValidationErrorItem,
-} from "@/lib/control-centre/types";
+} from "./types.ts";
+
+export interface BannerToneOption {
+  id: BannerTone;
+  label: string;
+  semanticLabel: string;
+  description: string;
+  swatchClass: string;
+  previewBgClass: string;
+  selectedCardClass: string;
+  badgeTone: "success" | "info" | "warning" | "danger";
+}
+
+export const BANNER_TONE_OPTIONS: BannerToneOption[] = [
+  {
+    id: "success",
+    label: "Green",
+    semanticLabel: "Positive / Update",
+    description: "Calm positive update or confirmation.",
+    swatchClass: "bg-[#1B5E20]",
+    previewBgClass: "bg-[#1B5E20]",
+    selectedCardClass:
+      "border-emerald-600 bg-emerald-50/60 dark:border-emerald-500/70 dark:bg-emerald-950/25",
+    badgeTone: "success",
+  },
+  {
+    id: "info",
+    label: "Blue",
+    semanticLabel: "Informational",
+    description: "Neutral announcement or helpful tip.",
+    swatchClass: "bg-[#1565C0]",
+    previewBgClass: "bg-[#1565C0]",
+    selectedCardClass:
+      "border-sky-600 bg-sky-50/60 dark:border-sky-500/70 dark:bg-sky-950/25",
+    badgeTone: "info",
+  },
+  {
+    id: "warning",
+    label: "Amber",
+    semanticLabel: "Warning / Advisory",
+    description: "Important heads-up without pausing services.",
+    swatchClass: "bg-[#E65100]",
+    previewBgClass: "bg-[#E65100]",
+    selectedCardClass:
+      "border-amber-600 bg-amber-50/70 dark:border-amber-500/70 dark:bg-amber-950/25",
+    badgeTone: "warning",
+  },
+  {
+    id: "critical",
+    label: "Red",
+    semanticLabel: "Urgent Notice",
+    description: "High-visibility notice while services stay online.",
+    swatchClass: "bg-[#B71C1C]",
+    previewBgClass: "bg-[#B71C1C]",
+    selectedCardClass:
+      "border-rose-600 bg-rose-50/70 dark:border-rose-500/70 dark:bg-rose-950/25",
+    badgeTone: "danger",
+  },
+];
+
+export function resolveBannerTone(raw?: string | null): BannerTone {
+  switch (raw?.trim().toLowerCase()) {
+    case "info":
+      return "info";
+    case "warning":
+      return "warning";
+    case "critical":
+      return "critical";
+    case "success":
+    default:
+      return "success";
+  }
+}
+
+export function getBannerToneOption(raw?: string | null): BannerToneOption {
+  const tone = resolveBannerTone(raw);
+  return (
+    BANNER_TONE_OPTIONS.find((item) => item.id === tone) ??
+    BANNER_TONE_OPTIONS[0]
+  );
+}
 
 export const APP_SURFACE_OPTIONS: Array<{
   id: UiSurface;
@@ -206,7 +287,7 @@ export const MAINTENANCE_MODE_DESCRIPTIONS: Record<
   none: {
     label: "Normal Operation",
     shortLabel: "Normal",
-    stripColorLabel: "Dark Green top strip when enabled",
+    stripColorLabel: "Selectable top strip colour when enabled",
     summary: "All streaming providers, AI Assistant, and online services operate normally.",
     impact: [
       "Top app bar stays clear unless 'Display announcement banner' is turned on.",

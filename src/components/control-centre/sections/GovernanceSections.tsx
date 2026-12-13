@@ -195,11 +195,11 @@ export function AdminSettingsSection({
           </div>
         </dl>
 
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        <div className="mt-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
           <button
             type="button"
             onClick={onRefreshWorkspace}
-            className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 py-2 text-xs font-medium hover:bg-[var(--surface-secondary)] cursor-pointer"
+            className="w-full sm:w-auto min-h-[40px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 py-2 text-xs font-medium hover:bg-[var(--surface-secondary)] cursor-pointer"
           >
             Reload Control Plane State
           </button>
@@ -207,7 +207,7 @@ export function AdminSettingsSection({
             type="button"
             disabled={signingOut}
             onClick={() => onSignOut(false)}
-            className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 py-2 text-xs font-medium hover:bg-[var(--surface-secondary)] cursor-pointer"
+            className="w-full sm:w-auto min-h-[40px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 py-2 text-xs font-medium hover:bg-[var(--surface-secondary)] cursor-pointer"
           >
             Sign Out Browser Session
           </button>
@@ -215,7 +215,7 @@ export function AdminSettingsSection({
             type="button"
             disabled={signingOut}
             onClick={() => onSignOut(true)}
-            className="rounded-lg border border-[var(--status-danger)]/45 bg-[var(--status-danger-bg)] px-4 py-2 text-xs font-medium text-[var(--status-danger)] hover:opacity-90 cursor-pointer"
+            className="w-full sm:w-auto min-h-[40px] rounded-lg border border-[var(--status-danger)]/45 bg-[var(--status-danger-bg)] px-4 py-2 text-xs font-medium text-[var(--status-danger)] hover:opacity-90 cursor-pointer"
           >
             Revoke All Active Sessions Globally
           </button>

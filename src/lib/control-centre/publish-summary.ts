@@ -2,6 +2,8 @@ import { getFeaturePresentation } from "./compatibility.ts";
 import {
   formatNoticeVersionRangeSummary,
   formatSurfaceList,
+  getBannerToneOption,
+  resolveBannerTone,
 } from "./maintenance-state.ts";
 import type {
   CapabilitiesCatalog,
@@ -87,6 +89,11 @@ export function summarizePendingConfigChanges(
   // 2. Maintenance & status strip changes
   const prevMaint = published.maintenance;
   const nextMaint = draft.maintenance;
+  const prevTone = resolveBannerTone(prevMaint.bannerTone);
+  const nextTone = resolveBannerTone(nextMaint.bannerTone);
+  const nextToneOpt = getBannerToneOption(nextTone);
+  const toneChanged = prevTone !== nextTone;
+
   if (
     prevMaint.enabled !== nextMaint.enabled ||
     prevMaint.mode !== nextMaint.mode
@@ -97,7 +104,7 @@ export function summarizePendingConfigChanges(
       effect:
         nextMaint.mode === "none"
           ? nextMaint.showBannerInNormalMode
-            ? "Restores online services and displays a green announcement strip at the top."
+            ? `Restores online services and displays a ${nextToneOpt.label.toLowerCase()} (${nextToneOpt.semanticLabel}) announcement strip at the top.`
             : "Removes the maintenance strip and restores online streaming and AI."
           : nextMaint.mode === "partial"
           ? "Displays an orange maintenance strip and pauses online streaming & AI while keeping local library features active."
@@ -107,14 +114,32 @@ export function summarizePendingConfigChanges(
   } else if (
     Boolean(prevMaint.showBannerInNormalMode) !== Boolean(nextMaint.showBannerInNormalMode) ||
     prevMaint.message !== nextMaint.message ||
-    prevMaint.allowLocalOfflineAccess !== nextMaint.allowLocalOfflineAccess
+    prevMaint.allowLocalOfflineAccess !== nextMaint.allowLocalOfflineAccess ||
+    toneChanged
   ) {
+    const onlyToneChanged =
+      toneChanged &&
+      Boolean(prevMaint.showBannerInNormalMode) === Boolean(nextMaint.showBannerInNormalMode) &&
+      prevMaint.message === nextMaint.message &&
+      prevMaint.allowLocalOfflineAccess === nextMaint.allowLocalOfflineAccess;
+
     items.push({
       category: "Maintenance",
-      title: "Top status strip updated",
-      effect: nextMaint.message.trim()
-        ? `Strip message updated: "${nextMaint.message.trim().slice(0, 60)}${nextMaint.message.trim().length > 60 ? "…" : ""}".`
-        : "Updated top status banner display settings.",
+      title: onlyToneChanged
+        ? `Announcement banner colour → ${nextToneOpt.label} (${nextToneOpt.semanticLabel})`
+        : "Top status strip updated",
+      effect: onlyToneChanged
+        ? "Visual emphasis updated only; service availability and maintenance mode remain unchanged."
+        : [
+            toneChanged
+              ? `Banner colour set to ${nextToneOpt.label} (${nextToneOpt.semanticLabel}).`
+              : null,
+            nextMaint.message.trim()
+              ? `Strip message: "${nextMaint.message.trim().slice(0, 60)}${nextMaint.message.trim().length > 60 ? "…" : ""}".`
+              : "Updated top status banner display settings.",
+          ]
+            .filter(Boolean)
+            .join(" "),
       tone: "neutral",
     });
   }

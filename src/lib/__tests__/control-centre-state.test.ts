@@ -932,6 +932,97 @@ test("getDirtySections identifies only modified Control Centre sections cleanly"
   assert.ok(!dirty.has("maintenance"));
 });
 
+test("maintenance bannerTone is independent of service maintenance mode, defaults safely, and surfaces in publish diff", async () => {
+  const {
+    BANNER_TONE_OPTIONS,
+    applyMaintenanceModeSelection,
+    getBannerToneOption,
+    resolveBannerTone,
+  } = await import("../control-centre/maintenance-state.ts");
+  const { areConfigsEqual, getDirtySections } = await import(
+    "../control-centre/editing-state.ts"
+  );
+
+  // 1. All 4 tones supported; absent/invalid defaults safely to 'success' (Green)
+  assert.deepEqual(
+    BANNER_TONE_OPTIONS.map((o) => o.id),
+    ["success", "info", "warning", "critical"]
+  );
+  assert.equal(resolveBannerTone(undefined), "success");
+  assert.equal(resolveBannerTone(null), "success");
+  assert.equal(resolveBannerTone("invalid"), "success");
+  assert.equal(resolveBannerTone("WARNING"), "warning");
+  assert.equal(getBannerToneOption("critical").label, "Red");
+  assert.equal(getBannerToneOption("info").label, "Blue");
+
+  // 2. Switching maintenance mode preserves the saved bannerTone
+  const baseMaint: import("../control-centre/types.ts").MaintenanceConfig = {
+    enabled: false,
+    mode: "none",
+    title: "",
+    message: "CDN check tonight",
+    allowLocalOfflineAccess: true,
+    showBannerInNormalMode: true,
+    bannerTone: "warning",
+  };
+  const partialMaint = applyMaintenanceModeSelection(baseMaint, "partial");
+  assert.equal(partialMaint.enabled, true);
+  assert.equal(partialMaint.mode, "partial");
+  assert.equal(partialMaint.bannerTone, "warning");
+  const backToNormal = applyMaintenanceModeSelection(partialMaint, "none");
+  assert.equal(backToNormal.enabled, false);
+  assert.equal(backToNormal.mode, "none");
+  assert.equal(backToNormal.bannerTone, "warning");
+
+  // 3. Changing bannerTone alone marks maintenance dirty without enabling maintenance,
+  //    and surfaces explicitly in summarizePendingConfigChanges
+  const published: import("../control-centre/types.ts").ConfigPayload = {
+    schemaVersion: 1,
+    expiresAt: null,
+    general: { minRefreshIntervalSeconds: 900, staleCacheMaxAgeSeconds: 86400 },
+    versionPolicy: {
+      minimumSupportedVersionCode: 62,
+      recommendedVersionCode: 97,
+      enforcementEnabled: false,
+      recommendedTag: "v1.0.97",
+      updateMessage: "",
+    },
+    maintenance: {
+      enabled: false,
+      mode: "none",
+      title: "",
+      message: "All streaming providers online.",
+      allowLocalOfflineAccess: true,
+      showBannerInNormalMode: true,
+    },
+    announcements: [],
+    features: {},
+    ui: { components: [] },
+  };
+
+  // Explicit 'success' equals omitted bannerTone (no phantom diff)
+  const explicitSuccess: import("../control-centre/types.ts").ConfigPayload = {
+    ...published,
+    maintenance: { ...published.maintenance, bannerTone: "success" },
+  };
+  assert.equal(areConfigsEqual(published, explicitSuccess), true);
+
+  // Changing to 'critical' stays in Normal Operation (enabled: false, mode: 'none')
+  const criticalDraft: import("../control-centre/types.ts").ConfigPayload = {
+    ...published,
+    maintenance: { ...published.maintenance, bannerTone: "critical" },
+  };
+  assert.equal(criticalDraft.maintenance.enabled, false);
+  assert.equal(criticalDraft.maintenance.mode, "none");
+  assert.equal(areConfigsEqual(published, criticalDraft), false);
+  assert.ok(getDirtySections(published, criticalDraft).has("maintenance"));
+
+  const diff = summarizePendingConfigChanges(published, criticalDraft);
+  assert.equal(diff.length, 1);
+  assert.ok(diff[0].title.includes("Red"));
+  assert.ok(diff[0].effect.includes("service availability"));
+});
+
 
 
 

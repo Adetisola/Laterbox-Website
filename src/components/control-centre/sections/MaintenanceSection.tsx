@@ -10,6 +10,7 @@ import type {
 } from "@/lib/control-centre/types";
 import {
   APP_SURFACE_OPTIONS,
+  BANNER_TONE_OPTIONS,
   MAINTENANCE_MODE_DESCRIPTIONS,
   applyMaintenanceModeSelection,
   applyNoticeScheduleUpdate,
@@ -17,9 +18,11 @@ import {
   formatNoticeVersionRangeSummary,
   formatScheduleSummary,
   formatSurfaceList,
+  getBannerToneOption,
   isoToLocalDateTimeInput,
   localDateTimeInputToIso,
   type NoticeScheduleFieldsState,
+  resolveBannerTone,
   validateMaintenanceInline,
 } from "@/lib/control-centre/maintenance-state";
 import {
@@ -216,6 +219,8 @@ export function MaintenanceSection({
   }
 
   const activeModeInfo = MAINTENANCE_MODE_DESCRIPTIONS[maintenance.mode];
+  const selectedBannerTone = resolveBannerTone(maintenance.bannerTone);
+  const selectedToneOption = getBannerToneOption(selectedBannerTone);
   const stripVisible =
     maintenance.enabled || Boolean(maintenance.showBannerInNormalMode);
 
@@ -233,9 +238,9 @@ export function MaintenanceSection({
           defaultText: "Online streaming and Assistant are paused; saved items work offline.",
         }
       : {
-          bg: "bg-[#1B5E20]",
-          badgeLabel: "Announcement banner",
-          defaultText: "All Laterbox services are running smoothly.",
+          bg: selectedToneOption.previewBgClass,
+          badgeLabel: `${selectedToneOption.label} — ${selectedToneOption.semanticLabel}`,
+          defaultText: "Your announcement message will appear here.",
         };
 
   return (
@@ -243,206 +248,329 @@ export function MaintenanceSection({
       {/* Global Service Status & Top Strip Banner */}
       <SectionCard
         title="App Status & Top Strip Banner (Global)"
-        description="Applies globally to all supported Android builds (no per-version targeting). Pause online services or display a persistent top status strip across every screen. To target specific Android build ranges, use Screen Notices below."
-        tooltip="Global Top Strip appears at the top of every screen for all users. Use Screen Notices below if you want a dismissible banner only on specific tabs (like Movies or Inbox) or specific app versions."
+        description="Applies globally to all supported Android builds (no per-version targeting). Service availability controls and announcement banner presentation are configured independently. To target specific Android build ranges, use Screen Notices below."
+        tooltip="Service Availability controls whether online services run or pause. Top Strip Announcement controls the persistent top banner message and colour without changing service health."
         actions={
           maintenance.enabled ? (
             <StatusBadge tone={maintenance.mode === "full" ? "danger" : "warning"}>
               {maintenance.mode === "full" ? "Full Maintenance" : "Partial Maintenance"}
             </StatusBadge>
           ) : maintenance.showBannerInNormalMode ? (
-            <StatusBadge tone="success">Green Banner Active</StatusBadge>
+            <StatusBadge tone={selectedToneOption.badgeTone}>
+              {selectedToneOption.label} Banner Active
+            </StatusBadge>
           ) : (
             <StatusBadge tone="success">Normal Operation</StatusBadge>
           )
         }
       >
-        <div className="space-y-5">
-          {/* 3-mode selector */}
-          <div id="field-maintenance.mode" className="space-y-2">
-            <p className="text-xs font-medium text-[var(--text-secondary)]">
-              Service Status Mode
-            </p>
-            <div className="grid gap-3 md:grid-cols-3">
-              {MODE_OPTIONS.map((modeOption) => {
-                const desc = MAINTENANCE_MODE_DESCRIPTIONS[modeOption];
-                const selected = maintenance.mode === modeOption;
-                const swatch =
-                  modeOption === "none"
-                    ? "bg-[#1B5E20]"
-                    : modeOption === "partial"
-                    ? "bg-[#E65100]"
-                    : "bg-[#B71C1C]";
-                const activeBorder =
-                  modeOption === "none"
-                    ? "border-emerald-600 bg-emerald-50/60 dark:border-emerald-500/70 dark:bg-emerald-950/25"
-                    : modeOption === "partial"
-                    ? "border-amber-600 bg-amber-50/70 dark:border-amber-500/70 dark:bg-amber-950/25"
-                    : "border-rose-600 bg-rose-50/70 dark:border-rose-500/70 dark:bg-rose-950/25";
-
-                return (
-                  <button
-                    key={modeOption}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => selectMode(modeOption)}
-                    className={`text-left rounded-xl border p-3.5 transition-all cursor-pointer ${
-                      selected
-                        ? activeBorder
-                        : "border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 hover:border-[var(--border-strong)]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
-                        <span className={`h-2.5 w-2.5 rounded-full ${swatch}`} />
-                        {desc.label}
-                      </span>
-                      <span
-                        className={`h-4 w-4 rounded-full border flex items-center justify-center ${
-                          selected
-                            ? "border-[var(--accent)] bg-[var(--accent)]"
-                            : "border-[var(--border-strong)]"
-                        }`}
-                      >
-                        {selected ? (
-                          <span className="h-1.5 w-1.5 rounded-full bg-white" />
-                        ) : null}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                      {desc.summary}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-            {modeError ? (
-              <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
-                {modeError}
+        <div className="space-y-6">
+          {/* Sub-area 1: Service Availability */}
+          <div className="space-y-4">
+            <div className="space-y-0.5">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+                Service Availability
+              </h4>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Controls whether online streaming, catalogue lookups, and AI Assistant run normally or pause for maintenance.
               </p>
+            </div>
+
+            {/* 3-mode selector */}
+            <div id="field-maintenance.mode" className="space-y-2">
+              <p className="text-xs font-medium text-[var(--text-secondary)]">
+                Service Status Mode
+              </p>
+              <div className="grid gap-3 md:grid-cols-3">
+                {MODE_OPTIONS.map((modeOption) => {
+                  const desc = MAINTENANCE_MODE_DESCRIPTIONS[modeOption];
+                  const selected = maintenance.mode === modeOption;
+                  const swatch =
+                    modeOption === "none"
+                      ? "bg-[#1B5E20]"
+                      : modeOption === "partial"
+                      ? "bg-[#E65100]"
+                      : "bg-[#B71C1C]";
+                  const activeBorder =
+                    modeOption === "none"
+                      ? "border-emerald-600 bg-emerald-50/60 dark:border-emerald-500/70 dark:bg-emerald-950/25"
+                      : modeOption === "partial"
+                      ? "border-amber-600 bg-amber-50/70 dark:border-amber-500/70 dark:bg-amber-950/25"
+                      : "border-rose-600 bg-rose-50/70 dark:border-rose-500/70 dark:bg-rose-950/25";
+
+                  return (
+                    <button
+                      key={modeOption}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => selectMode(modeOption)}
+                      className={`text-left rounded-xl border p-3.5 transition-all cursor-pointer ${
+                        selected
+                          ? activeBorder
+                          : "border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 hover:border-[var(--border-strong)]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${swatch}`} />
+                          {desc.label}
+                        </span>
+                        <span
+                          className={`h-4 w-4 shrink-0 rounded-full border flex items-center justify-center ${
+                            selected
+                              ? "border-[var(--accent)] bg-[var(--accent)]"
+                              : "border-[var(--border-strong)]"
+                          }`}
+                        >
+                          {selected ? (
+                            <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                          ) : null}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        {desc.summary}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+              {modeError ? (
+                <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {modeError}
+                </p>
+              ) : null}
+            </div>
+
+            {/* Local offline setting (only when maintenance is active) */}
+            {maintenance.enabled ? (
+              <label className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 p-3 text-xs text-[var(--text-secondary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={maintenance.allowLocalOfflineAccess}
+                  onChange={(e) =>
+                    onChange((prev) => ({
+                      ...prev,
+                      maintenance: {
+                        ...prev.maintenance,
+                        allowLocalOfflineAccess: e.target.checked,
+                      },
+                    }))
+                  }
+                  className="mt-0.5 rounded border-[var(--border-strong)]"
+                />
+                <span>
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    Keep local library, Reader, and offline downloads usable
+                  </span>{" "}
+                  while remote streaming and AI Assistant are paused.
+                </span>
+              </label>
             ) : null}
+
+            <ul className="space-y-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 px-3.5 py-2.5 text-[11px] text-[var(--text-secondary)]">
+              {activeModeInfo.impact.map((line) => (
+                <li key={line}>• {line}</li>
+              ))}
+            </ul>
           </div>
 
-          {/* Normal Mode Banner Toggle */}
-          {!maintenance.enabled ? (
-            <label className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-3.5 cursor-pointer">
-              <div>
-                <p className="text-xs font-semibold text-[var(--text-primary)]">
-                  Display announcement banner
-                </p>
-                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                  Show a calm dark-green scrolling strip at the top of the app while services remain fully online.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={Boolean(maintenance.showBannerInNormalMode)}
-                onChange={(e) =>
-                  onChange((prev) => ({
-                    ...prev,
-                    maintenance: {
-                      ...prev.maintenance,
-                      showBannerInNormalMode: e.target.checked,
-                    },
-                  }))
-                }
-                className="mt-0.5 h-4 w-4 accent-[#1B5E20] rounded"
-              />
-            </label>
-          ) : null}
+          <hr className="border-[var(--border-subtle)]" />
 
-          {/* Notice message & Live Top Strip Preview */}
-          <div className="space-y-3">
-            <FormField
-              label="Top strip message"
-              htmlFor="field-maintenance.message"
-              required={stripVisible}
-              error={messageError}
-              helperText="Scrolls gently across a compact single-line strip at the very top of every screen in Laterbox."
-            >
-              <textarea
-                id="field-maintenance.message"
-                rows={2}
-                placeholder="e.g. Streaming providers are temporarily undergoing maintenance. Saved links and downloads still work offline."
-                value={maintenance.message}
-                onChange={(e) =>
-                  onChange((prev) => ({
-                    ...prev,
-                    maintenance: { ...prev.maintenance, message: e.target.value },
-                  }))
-                }
-                className={inputClassName(Boolean(messageError))}
-              />
-            </FormField>
-
-            {/* Live Top Strip Preview */}
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-tertiary)]">
-                App Top Strip Preview
+          {/* Sub-area 2: Top Strip Announcement */}
+          <div className="space-y-4">
+            <div className="space-y-0.5">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+                Top Strip Announcement
+              </h4>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Controls the persistent single-line top strip message, visual emphasis, and optional schedule.
               </p>
-              {stripVisible ? (
-                <div
-                  className={`${stripTheme.bg} text-white rounded-lg px-3 py-2 flex items-center gap-2.5 shadow-xs overflow-hidden`}
-                >
-                  <span className="shrink-0 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-[11px] font-bold">
-                    !
-                  </span>
-                  <p className="text-xs font-medium truncate">
-                    {maintenance.message.trim() || stripTheme.defaultText}
+            </div>
+
+            {/* Normal Mode Banner Toggle */}
+            {!maintenance.enabled ? (
+              <label className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-3.5 cursor-pointer">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--text-primary)]">
+                    Display announcement banner
+                  </p>
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                    Show a persistent scrolling strip at the top of the app while all services remain fully online.
                   </p>
                 </div>
-              ) : (
-                <div className="rounded-lg border border-dashed border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-tertiary)]">
-                  Top strip is hidden while running normally.
-                </div>
-              )}
+                <input
+                  type="checkbox"
+                  checked={Boolean(maintenance.showBannerInNormalMode)}
+                  onChange={(e) =>
+                    onChange((prev) => ({
+                      ...prev,
+                      maintenance: {
+                        ...prev.maintenance,
+                        showBannerInNormalMode: e.target.checked,
+                      },
+                    }))
+                  }
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)] rounded"
+                />
+              </label>
+            ) : null}
+
+            {/* Announcement Banner Appearance (shown when normal-mode banner is enabled, or dimmed while maintenance overrides it) */}
+            {(maintenance.showBannerInNormalMode || maintenance.enabled) ? (
+            <div id="field-maintenance.bannerTone" className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-medium text-[var(--text-secondary)]">
+                  Announcement Banner Appearance
+                </p>
+                {maintenance.enabled ? (
+                  <span className="text-[11px] text-[var(--text-tertiary)]">
+                    Overridden by {maintenance.mode === "full" ? "Full" : "Partial"} Maintenance while active
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    {selectedToneOption.label} · {selectedToneOption.semanticLabel}
+                  </span>
+                )}
+              </div>
+
+              <div
+                role="radiogroup"
+                aria-label="Announcement banner colour"
+                className="grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+              >
+                {BANNER_TONE_OPTIONS.map((option) => {
+                  const selected = selectedBannerTone === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      disabled={maintenance.enabled}
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          maintenance: {
+                            ...prev.maintenance,
+                            bannerTone: option.id,
+                          },
+                        }))
+                      }
+                      className={`min-h-[44px] min-w-0 text-left rounded-xl border px-3 py-2.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+                        maintenance.enabled
+                          ? "opacity-55 cursor-not-allowed border-[var(--border-subtle)] bg-[var(--surface-secondary)]/30"
+                          : selected
+                          ? `${option.selectedCardClass} cursor-pointer`
+                          : "border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 hover:border-[var(--border-strong)] cursor-pointer"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] truncate">
+                          <span
+                            className={`h-3 w-3 shrink-0 rounded-full ${option.swatchClass} ring-1 ring-black/15 dark:ring-white/20`}
+                          />
+                          {option.label}
+                        </span>
+                        <span
+                          className={`h-3.5 w-3.5 shrink-0 rounded-full border flex items-center justify-center ${
+                            selected
+                              ? "border-[var(--accent)] bg-[var(--accent)]"
+                              : "border-[var(--border-strong)]"
+                          }`}
+                        >
+                          {selected ? (
+                            <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                          ) : null}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-snug text-[var(--text-secondary)]">
+                        {option.semanticLabel}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                The banner colour controls the announcement&apos;s visual emphasis only. It does not pause services or change platform health.
+              </p>
+
+              {!maintenance.enabled && selectedBannerTone !== "success" ? (
+                <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">
+                  Compatibility note: Clients older than the next Android release (such as v1.0.97) will still show the default green strip until updated.
+                </p>
+              ) : null}
             </div>
+            ) : null}
+
+            {/* Notice message & Live Top Strip Preview */}
+            <div className="space-y-3">
+              <FormField
+                label="Top strip message"
+                htmlFor="field-maintenance.message"
+                required={stripVisible}
+                error={messageError}
+                helperText="Scrolls gently across a compact single-line strip at the very top of every screen in Laterbox."
+              >
+                <textarea
+                  id="field-maintenance.message"
+                  rows={2}
+                  placeholder="e.g. Streaming providers are temporarily undergoing maintenance. Saved links and downloads still work offline."
+                  value={maintenance.message}
+                  onChange={(e) =>
+                    onChange((prev) => ({
+                      ...prev,
+                      maintenance: { ...prev.maintenance, message: e.target.value },
+                    }))
+                  }
+                  className={inputClassName(Boolean(messageError))}
+                />
+              </FormField>
+
+              {/* Live Top Strip Preview */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-tertiary)]">
+                    App Top Strip Preview
+                  </p>
+                  {stripVisible ? (
+                    <span className="text-[11px] text-[var(--text-tertiary)]">
+                      {stripTheme.badgeLabel}
+                    </span>
+                  ) : null}
+                </div>
+                {stripVisible ? (
+                  <div
+                    className={`${stripTheme.bg} text-white rounded-lg px-3 py-2 flex items-center gap-2.5 shadow-xs overflow-hidden`}
+                  >
+                    <span className="shrink-0 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-[11px] font-bold">
+                      !
+                    </span>
+                    <p className="min-w-0 text-xs font-medium truncate">
+                      {maintenance.message.trim() || stripTheme.defaultText}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-tertiary)]">
+                    Top strip is hidden while running normally.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <NoticeScheduleFields
+              idPrefix="field-maintenance"
+              value={maintenance}
+              startsAtError={fieldErrors["maintenance.starts_at"]}
+              endsAtError={fieldErrors["maintenance.ends_at"] || inlineMap["maintenance.ends_at"]}
+              onPatch={(patch) =>
+                onChange((prev) => ({
+                  ...prev,
+                  maintenance: applyNoticeScheduleUpdate(prev.maintenance, patch),
+                }))
+              }
+            />
           </div>
-
-          {/* Local offline setting (only when maintenance is active) */}
-          {maintenance.enabled ? (
-            <label className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 p-3 text-xs text-[var(--text-secondary)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={maintenance.allowLocalOfflineAccess}
-                onChange={(e) =>
-                  onChange((prev) => ({
-                    ...prev,
-                    maintenance: {
-                      ...prev.maintenance,
-                      allowLocalOfflineAccess: e.target.checked,
-                    },
-                  }))
-                }
-                className="mt-0.5 rounded border-[var(--border-strong)]"
-              />
-              <span>
-                <span className="font-semibold text-[var(--text-primary)]">
-                  Keep local library, Reader, and offline downloads usable
-                </span>{" "}
-                while remote streaming and AI Assistant are paused.
-              </span>
-            </label>
-          ) : null}
-
-          <NoticeScheduleFields
-            idPrefix="field-maintenance"
-            value={maintenance}
-            startsAtError={fieldErrors["maintenance.starts_at"]}
-            endsAtError={fieldErrors["maintenance.ends_at"] || inlineMap["maintenance.ends_at"]}
-            onPatch={(patch) =>
-              onChange((prev) => ({
-                ...prev,
-                maintenance: applyNoticeScheduleUpdate(prev.maintenance, patch),
-              }))
-            }
-          />
-
-          <ul className="space-y-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 px-3.5 py-2.5 text-[11px] text-[var(--text-secondary)]">
-            {activeModeInfo.impact.map((line) => (
-              <li key={line}>• {line}</li>
-            ))}
-          </ul>
         </div>
       </SectionCard>
 

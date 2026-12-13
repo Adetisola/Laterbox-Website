@@ -10,6 +10,7 @@ import {
   getPlatformStatusMeta,
   getServiceStatusMeta,
   getStatusRangeLabels,
+  getStatusTimelineMarkers,
   isTimestampStale,
   shouldAutoRefreshStatus,
 } from "../control-centre/system-status.ts";
@@ -43,12 +44,55 @@ test("getServiceStatusMeta maps every service state to its semantic color variab
 
 test("getStatusRangeLabels returns clear start/end labels for 24h, 7d, and 30d", () => {
   assert.deepEqual(getStatusRangeLabels("24h"), {
-    startLabel: "24 hours ago",
+    startLabel: "24h ago",
     endLabel: "Now",
     periodLabel: "Last 24 hours",
   });
-  assert.equal(getStatusRangeLabels("7d").startLabel, "7 days ago");
-  assert.equal(getStatusRangeLabels("30d").startLabel, "30 days ago");
+  assert.equal(getStatusRangeLabels("7d").startLabel, "7d ago");
+  assert.equal(getStatusRangeLabels("30d").startLabel, "30d ago");
+});
+
+test("getStatusTimelineMarkers returns 4 proportionally placed markers for 24h, 7d, and 30d", () => {
+  const m24 = getStatusTimelineMarkers("24h");
+  assert.deepEqual(
+    m24.map((m) => m.label),
+    ["24h ago", "12h ago", "6h ago", "Now"]
+  );
+  assert.deepEqual(
+    m24.map((m) => m.positionPct),
+    [0, 50, 75, 100]
+  );
+
+  const m7 = getStatusTimelineMarkers("7d");
+  assert.deepEqual(
+    m7.map((m) => m.label),
+    ["7d ago", "3d ago", "1d ago", "Now"]
+  );
+  assert.deepEqual(
+    m7.map((m) => m.positionPct),
+    [0, 57.1, 85.7, 100]
+  );
+
+  const m30 = getStatusTimelineMarkers("30d");
+  assert.deepEqual(
+    m30.map((m) => m.label),
+    ["30d ago", "14d ago", "7d ago", "Now"]
+  );
+  assert.deepEqual(
+    m30.map((m) => m.positionPct),
+    [0, 53.3, 76.7, 100]
+  );
+
+  for (const list of [m24, m7, m30]) {
+    assert.equal(list.length, 4);
+    assert.equal(list[0].align, "start");
+    assert.equal(list[1].align, "center");
+    assert.equal(list[2].align, "center");
+    assert.equal(list[3].align, "end");
+    for (let i = 1; i < list.length; i++) {
+      assert.ok(list[i].positionPct > list[i - 1].positionPct);
+    }
+  }
 });
 
 test("formatUptimeSummary never represents missing observations as 100% uptime", () => {

@@ -1,4 +1,5 @@
-import type { ConfigPayload } from "./types.ts";
+import { resolveBannerTone } from "./maintenance-state.ts";
+import type { ConfigPayload, MaintenanceConfig } from "./types.ts";
 
 /**
  * Deterministic deep-equality check for normalized Control Centre configurations.
@@ -22,13 +23,33 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
+function normalizeMaintenanceForDiff(
+  maintenance: MaintenanceConfig | undefined
+): MaintenanceConfig | undefined {
+  if (!maintenance) return maintenance;
+  return {
+    ...maintenance,
+    bannerTone: resolveBannerTone(maintenance.bannerTone),
+  };
+}
+
+function normalizeConfigForDiff(config: ConfigPayload): ConfigPayload {
+  return {
+    ...config,
+    maintenance: normalizeMaintenanceForDiff(config.maintenance) ?? config.maintenance,
+  };
+}
+
 export function areConfigsEqual(
   a: ConfigPayload | null | undefined,
   b: ConfigPayload | null | undefined
 ): boolean {
   if (!a && !b) return true;
   if (!a || !b) return false;
-  return JSON.stringify(canonicalize(a)) === JSON.stringify(canonicalize(b));
+  return (
+    JSON.stringify(canonicalize(normalizeConfigForDiff(a))) ===
+    JSON.stringify(canonicalize(normalizeConfigForDiff(b)))
+  );
 }
 
 export function getDirtySections(
@@ -41,7 +62,13 @@ export function getDirtySections(
     JSON.stringify(canonicalize(x)) === JSON.stringify(canonicalize(y));
 
   if (!eq(published.features, draft.features)) dirty.add("features");
-  if (!eq(published.maintenance, draft.maintenance) || !eq(published.announcements, draft.announcements)) {
+  if (
+    !eq(
+      normalizeMaintenanceForDiff(published.maintenance),
+      normalizeMaintenanceForDiff(draft.maintenance)
+    ) ||
+    !eq(published.announcements, draft.announcements)
+  ) {
     dirty.add("maintenance");
   }
   if (!eq(published.ui, draft.ui)) dirty.add("ui");

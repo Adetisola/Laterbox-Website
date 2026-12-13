@@ -91,18 +91,51 @@ export function getServiceStatusMeta(status: ServiceStatus | undefined): {
   }
 }
 
+export interface StatusTimelineMarker {
+  id: string;
+  label: string;
+  shortLabel: string;
+  positionPct: number;
+  align: "start" | "center" | "end";
+}
+
 export function getStatusRangeLabels(range: StatusRange): {
   startLabel: string;
   endLabel: string;
   periodLabel: string;
 } {
   if (range === "7d") {
-    return { startLabel: "7 days ago", endLabel: "Now", periodLabel: "Last 7 days" };
+    return { startLabel: "7d ago", endLabel: "Now", periodLabel: "Last 7 days" };
   }
   if (range === "30d") {
-    return { startLabel: "30 days ago", endLabel: "Now", periodLabel: "Last 30 days" };
+    return { startLabel: "30d ago", endLabel: "Now", periodLabel: "Last 30 days" };
   }
-  return { startLabel: "24 hours ago", endLabel: "Now", periodLabel: "Last 24 hours" };
+  return { startLabel: "24h ago", endLabel: "Now", periodLabel: "Last 24 hours" };
+}
+
+export function getStatusTimelineMarkers(range: StatusRange): StatusTimelineMarker[] {
+  if (range === "7d") {
+    return [
+      { id: "start", label: "7d ago", shortLabel: "7d", positionPct: 0, align: "start" },
+      { id: "mid-1", label: "3d ago", shortLabel: "3d", positionPct: 57.1, align: "center" },
+      { id: "mid-2", label: "1d ago", shortLabel: "1d", positionPct: 85.7, align: "center" },
+      { id: "end", label: "Now", shortLabel: "Now", positionPct: 100, align: "end" },
+    ];
+  }
+  if (range === "30d") {
+    return [
+      { id: "start", label: "30d ago", shortLabel: "30d", positionPct: 0, align: "start" },
+      { id: "mid-1", label: "14d ago", shortLabel: "14d", positionPct: 53.3, align: "center" },
+      { id: "mid-2", label: "7d ago", shortLabel: "7d", positionPct: 76.7, align: "center" },
+      { id: "end", label: "Now", shortLabel: "Now", positionPct: 100, align: "end" },
+    ];
+  }
+  return [
+    { id: "start", label: "24h ago", shortLabel: "24h", positionPct: 0, align: "start" },
+    { id: "mid-1", label: "12h ago", shortLabel: "12h", positionPct: 50, align: "center" },
+    { id: "mid-2", label: "6h ago", shortLabel: "6h", positionPct: 75, align: "center" },
+    { id: "end", label: "Now", shortLabel: "Now", positionPct: 100, align: "end" },
+  ];
 }
 
 export function formatRelativeAge(

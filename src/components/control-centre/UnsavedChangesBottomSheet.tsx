@@ -39,8 +39,13 @@ export function UnsavedChangesBottomSheet({
       aria-modal="true"
       aria-labelledby="unsaved-changes-title"
       aria-describedby="unsaved-changes-desc"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !publishing) {
+          onContinueEditing();
+        }
+      }}
     >
-      <div className="w-full max-w-md rounded-t-2xl sm:rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-5 sm:p-6 shadow-xl space-y-4">
+      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-xl space-y-4">
         <div className="space-y-1.5">
           <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-[var(--border-strong)] sm:hidden" />
           <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--status-warning)]">

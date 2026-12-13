@@ -1,4 +1,5 @@
 export type MaintenanceMode = "none" | "partial" | "full";
+export type BannerTone = "success" | "info" | "warning" | "critical";
 export type AnnouncementSeverity = "info" | "warning" | "critical";
 export type UiSurface =
   | "inbox"
@@ -66,6 +67,7 @@ export interface MaintenanceConfig {
   message: string;
   allowLocalOfflineAccess: boolean;
   showBannerInNormalMode?: boolean;
+  bannerTone?: BannerTone;
   duration_hours?: number;
   starts_at?: string | null;
   ends_at?: string | null;

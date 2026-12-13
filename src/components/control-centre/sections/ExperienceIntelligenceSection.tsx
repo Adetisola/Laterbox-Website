@@ -421,7 +421,7 @@ export function ExperienceIntelligenceSection({
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             {eiV3Stats?.regionalCoverage && (
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--text-primary)]">
                     Regional Cinema &amp; Original Language Coverage
                   </span>
@@ -429,7 +429,7 @@ export function ExperienceIntelligenceSection({
                     {eiV3Stats.regionalCoverage.coveragePct.toFixed(1)}% covered
                   </StatusBadge>
                 </div>
-                <div className="grid grid-cols-3 gap-3 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                   <div>
                     <p className="text-base font-semibold text-[var(--text-primary)]">
                       {formatNumber(eiV3Stats.regionalCoverage.originalLanguageKnown)}
@@ -453,7 +453,7 @@ export function ExperienceIntelligenceSection({
             )}
             {eiV3Stats?.aggregateQuality && (
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--text-primary)]">
                     Aggregate Recommendation Quality (Non-PII)
                   </span>
@@ -461,7 +461,7 @@ export function ExperienceIntelligenceSection({
                     CTR {formatPercent(eiV3Stats.aggregateQuality.openRate)}
                   </StatusBadge>
                 </div>
-                <div className="grid grid-cols-4 gap-2 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div>
                     <p className="text-base font-semibold text-[var(--text-primary)]">
                       {formatNumber(eiV3Stats.aggregateQuality.impressions)}
@@ -1105,7 +1105,7 @@ export function ExperienceIntelligenceSection({
                               return { ...curr, disabledModels: Array.from(next).sort() };
                             });
                           }}
-                          className={`rounded-md border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                          className={`min-h-[36px] rounded-md border px-3 py-1.5 text-[11px] font-medium cursor-pointer transition-colors ${
                             isDisabled
                               ? "border-[var(--status-success)]/40 bg-[var(--status-success-bg)] text-[var(--status-success)]"
                               : "border-[var(--border-strong)] bg-[var(--surface-secondary)] text-[var(--text-primary)] hover:border-[var(--status-warning)]"

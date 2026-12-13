@@ -876,7 +876,39 @@ export function ControlCentreShell({
     }
   }
 
+  const previousSectionRef = useRef<AdminSectionId>(activeSection);
+  const skipNextSectionScrollResetRef = useRef(false);
+
+  useEffect(() => {
+    if (previousSectionRef.current === activeSection) {
+      return;
+    }
+    previousSectionRef.current = activeSection;
+    if (skipNextSectionScrollResetRef.current) {
+      skipNextSectionScrollResetRef.current = false;
+      return;
+    }
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    if (document.documentElement) {
+      document.documentElement.scrollTop = 0;
+    }
+  }, [activeSection]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileNavOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileNavOpen]);
+
   function handleJumpToIssue(issue: DescribedValidationIssue) {
+    if (issue.section !== activeSection) {
+      skipNextSectionScrollResetRef.current = true;
+    }
     setActiveSection(issue.section);
     setMobileNavOpen(false);
     window.setTimeout(() => {
@@ -1173,12 +1205,33 @@ export function ControlCentreShell({
     activeSection === "ui" ||
     activeSection === "version";
 
-  const sidebarContent = (
+  const renderSidebarContent = (options?: { onClose?: () => void }) => (
     <div className="flex h-full flex-col justify-between">
-      <div className="space-y-6">
-        <div className="px-2 pt-1">
-          <LaterboxBrandMark />
-        </div>
+      <div className="space-y-5">
+        {options?.onClose ? (
+          <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3.5 pl-1 pr-0.5">
+            <div className="min-w-0">
+              <LaterboxBrandMark />
+            </div>
+            <button
+              type="button"
+              aria-label="Close navigation menu"
+              onClick={options.onClose}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer transition-colors"
+            >
+              <HugeiconsIcon
+                icon={Cancel01Icon}
+                size={18}
+                color="currentColor"
+                strokeWidth={1.75}
+              />
+            </button>
+          </div>
+        ) : (
+          <div className="px-2 pt-1">
+            <LaterboxBrandMark />
+          </div>
+        )}
 
         <nav aria-label="Control Centre Sections" className="space-y-5">
           {NAV_GROUPS.map((grp) => (
@@ -1276,35 +1329,19 @@ export function ControlCentreShell({
     <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] flex overflow-x-clip">
       {/* Desktop Sticky Sidebar */}
       <aside className="hidden lg:flex lg:w-68 lg:shrink-0 lg:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-primary)] px-4 py-5 sticky top-0 h-screen overflow-y-auto">
-        {sidebarContent}
+        {renderSidebarContent()}
       </aside>
 
       {/* Mobile Slide-Over Drawer */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true" aria-label="All Control Centre sections">
           <div
-            className="fixed inset-0 bg-black/50"
+            className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-primary)] px-4 py-5 h-full overflow-y-auto shadow-xl">
-            <div className="mb-3 flex justify-end">
-              <button
-                type="button"
-                aria-label="Close navigation menu"
-                onClick={() => setMobileNavOpen(false)}
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-lg border border-[var(--border-subtle)] px-3 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <HugeiconsIcon
-                  icon={Cancel01Icon}
-                  size={18}
-                  color="currentColor"
-                  strokeWidth={1.5}
-                />
-                <span>Close</span>
-              </button>
-            </div>
-            {sidebarContent}
+          <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-primary)] px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] h-full overflow-y-auto shadow-xl">
+            {renderSidebarContent({ onClose: () => setMobileNavOpen(false) })}
           </aside>
         </div>
       )}
@@ -1362,7 +1399,7 @@ export function ControlCentreShell({
 
             {/* Publishing & Discard Actions */}
             {(isConfigSection || dirty) && (
-              <div className="flex items-center gap-2 shrink-0 max-w-full">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
                 {dirty && (
                   <button
                     type="button"

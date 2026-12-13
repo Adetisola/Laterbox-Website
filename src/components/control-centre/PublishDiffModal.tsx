@@ -52,6 +52,18 @@ export function PublishDiffModal({
   );
   const submittingRef = React.useRef(false);
 
+  React.useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !publishing) {
+        setErrorState(null);
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, publishing, onClose]);
+
   if (!open) return null;
 
   const localError =
@@ -95,8 +107,13 @@ export function PublishDiffModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="publish-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !publishing) {
+          handleClose();
+        }
+      }}
     >
-      <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-5 sm:p-6 shadow-xl">
+      <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-xl">
         <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
           <div className="min-w-0">
             <p className="text-[11px] font-mono-meta uppercase tracking-wider text-[var(--accent-primary)]">
@@ -116,7 +133,7 @@ export function PublishDiffModal({
             type="button"
             onClick={handleClose}
             disabled={publishing}
-            className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] cursor-pointer shrink-0"
+            className="min-h-[40px] rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer shrink-0"
           >
             Close
           </button>

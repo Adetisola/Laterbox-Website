@@ -4,7 +4,7 @@ import React from "react";
 import type { ServiceStatus, StatusRange, TimelineSegment } from "@/lib/control-centre/types";
 import {
   getServiceStatusMeta,
-  getStatusRangeLabels,
+  getStatusTimelineMarkers,
 } from "@/lib/control-centre/system-status";
 import { formatLocalDateTime, getBrowserTimeZoneLabel } from "@/lib/control-centre/format-datetime";
 
@@ -58,7 +58,7 @@ export function StatusTimelineBar({
   showLegend = false,
 }: StatusTimelineBarProps) {
   const [activeIdx, setActiveIdx] = React.useState<number | null>(null);
-  const { startLabel, endLabel } = getStatusRangeLabels(range);
+  const markers = React.useMemo(() => getStatusTimelineMarkers(range), [range]);
   const tzLabel = React.useMemo(() => getBrowserTimeZoneLabel(), []);
 
   const selected = activeIdx !== null ? segments[activeIdx] ?? null : null;
@@ -102,19 +102,67 @@ export function StatusTimelineBar({
         })}
       </div>
 
-      {/* Start / End Axis Labels */}
-      <div className="flex items-center justify-between text-[10px] font-mono-meta text-[var(--text-tertiary)]">
-        <span>{startLabel}</span>
-        {!compact && selected && selectedMeta ? (
-          <span className="truncate px-2 text-[var(--text-primary)]">
-            {formatLocalDateTime(selected.startIso)} ({tzLabel}) · {selectedMeta.label}
-          </span>
-        ) : (
-          <span className="hidden sm:inline">
-            {segments.length} intervals · worst observed status
-          </span>
+      {/* Proportional Time Axis with Subtle Tick Marks */}
+      <div className="space-y-1">
+        <div
+          aria-hidden="true"
+          className="relative h-1.5 w-full border-t border-[var(--border-subtle)]/70"
+        >
+          {markers.map((marker) => {
+            const posStyle =
+              marker.align === "start"
+                ? { left: "0%" }
+                : marker.align === "end"
+                ? { right: "0%" }
+                : { left: `${marker.positionPct}%` };
+            return (
+              <span
+                key={marker.id}
+                style={posStyle}
+                className={`absolute top-0 h-1.5 w-px bg-[var(--border-strong)]/80 ${
+                  marker.align === "center" ? "-translate-x-1/2" : ""
+                }`}
+              />
+            );
+          })}
+        </div>
+
+        <div className="relative h-4 w-full text-[10px] font-mono-meta leading-none text-[var(--text-tertiary)] select-none">
+          {markers.map((marker) => {
+            const posStyle =
+              marker.align === "start"
+                ? { left: "0%" }
+                : marker.align === "end"
+                ? { right: "0%" }
+                : { left: `${marker.positionPct}%` };
+            return (
+              <span
+                key={marker.id}
+                style={posStyle}
+                className={`absolute top-0 whitespace-nowrap ${
+                  marker.align === "center" ? "-translate-x-1/2" : ""
+                }`}
+              >
+                <span className="sm:hidden">{marker.shortLabel}</span>
+                <span className="hidden sm:inline">{marker.label}</span>
+              </span>
+            );
+          })}
+        </div>
+
+        {!compact && (
+          <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] font-mono-meta text-[var(--text-tertiary)]">
+            {selected && selectedMeta ? (
+              <span className="truncate text-[var(--text-primary)]">
+                {formatLocalDateTime(selected.startIso)} ({tzLabel}) · {selectedMeta.label}
+              </span>
+            ) : (
+              <span>
+                {segments.length} intervals · worst observed status
+              </span>
+            )}
+          </div>
         )}
-        <span>{endLabel}</span>
       </div>
 
       {/* Interactive Segment Inspector (shown on hover/click/focus in full mode) */}

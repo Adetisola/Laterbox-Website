@@ -144,7 +144,7 @@ export function SystemStatusSection({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onRangeChange(opt.value)}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    className={`min-h-[36px] sm:min-h-[32px] rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                       active
                         ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-xs"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -160,7 +160,7 @@ export function SystemStatusSection({
               type="button"
               onClick={onManualRefresh}
               disabled={refreshing || loading}
-              className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] disabled:opacity-50 cursor-pointer transition-colors"
+              className="min-h-[36px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] disabled:opacity-50 cursor-pointer transition-colors"
             >
               {refreshing ? "Running checks…" : "Run check now"}
             </button>
@@ -214,7 +214,7 @@ export function SystemStatusSection({
                   type="button"
                   onClick={onSendTestAlert}
                   disabled={sendingTestAlert}
-                  className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] disabled:opacity-50 cursor-pointer transition-colors"
+                  className="min-h-[36px] rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-primary)] disabled:opacity-50 cursor-pointer transition-colors"
                 >
                   {sendingTestAlert ? "Sending test…" : "Send test alert"}
                 </button>
