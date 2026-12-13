@@ -107,7 +107,7 @@ export function SystemStatusSection({
       {testAlertResult && (
         <AlertBanner
           tone={testAlertResult.ok ? "success" : "warning"}
-          title={testAlertResult.ok ? "WhatsApp test alert sent" : "WhatsApp test alert"}
+          title={testAlertResult.ok ? "Test alert sent" : "Test alert"}
           message={testAlertResult.message}
         />
       )}
@@ -192,8 +192,10 @@ export function SystemStatusSection({
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge tone={data.alerting?.configured ? "success" : "neutral"}>
                   {data.alerting?.configured
-                    ? "WhatsApp Alerts Active"
-                    : "WhatsApp Alerts Not Configured"}
+                    ? data.alerting.provider === "ntfy"
+                      ? "Push Alerts Active (ntfy)"
+                      : "WhatsApp Alerts Active"
+                    : "Alerts Not Configured"}
                 </StatusBadge>
                 {data.catalogFreshness && (
                   <span className="font-mono-meta text-[11px] text-[var(--text-secondary)]">
@@ -214,7 +216,7 @@ export function SystemStatusSection({
                   disabled={sendingTestAlert}
                   className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] disabled:opacity-50 cursor-pointer transition-colors"
                 >
-                  {sendingTestAlert ? "Sending test…" : "Send test WhatsApp alert"}
+                  {sendingTestAlert ? "Sending test…" : "Send test alert"}
                 </button>
               )}
             </div>
