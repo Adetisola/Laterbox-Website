@@ -353,6 +353,57 @@ export interface AnalyticsVersionBucket {
   sharePercent: number;
 }
 
+export type GeoWindowKey = "live" | "2h" | "12h" | "24h";
+export type GeoMetricView = "activity" | "errors";
+
+export interface GeoErrorCategoryCount {
+  category: string;
+  count: number;
+}
+
+export interface GeoStateSummary {
+  code: string;
+  name: string;
+  activityEvents: number;
+  sessionsStarted: number;
+  screenViews: number;
+  featureUses: number;
+  errorEvents: number;
+  errorRatePercent: number | null;
+  activeSessions: number | null;
+  topErrorCategories?: GeoErrorCategoryCount[];
+}
+
+export interface GeoCoverageSummary {
+  mappedEvents: number;
+  unmappedEvents: number;
+  outsideNigeriaEvents: number;
+  coveragePercent: number | null;
+}
+
+export interface GeoWindowSummary {
+  window: GeoWindowKey;
+  windowStartIso: string;
+  windowEndIso: string;
+  totalActivityEvents: number | null;
+  totalErrorEvents: number;
+  totalActiveSessions: number | null;
+  statesWithActivity: number;
+  statesWithErrors: number;
+  coverage: GeoCoverageSummary;
+  states: GeoStateSummary[];
+}
+
+export interface GeoActivityPayload {
+  generatedAt: string;
+  locationSource: string;
+  liveWindowMinutes: number;
+  supportedStatesCount: number;
+  isStale: boolean;
+  truncated: boolean;
+  windows: Record<GeoWindowKey, GeoWindowSummary>;
+}
+
 export interface AnalyticsOverview {
   range: AnalyticsRange;
   generatedAt: string;
@@ -376,6 +427,7 @@ export interface AnalyticsOverview {
   errorBreakdown?: AnalyticsRankedItem[];
   performanceSummary?: AnalyticsPerformanceItem[];
   versionEnforcementSummary?: VersionEnforcementTelemetry;
+  geoActivity?: GeoActivityPayload | null;
 }
 
 export interface TaskRoutePolicyConfig {

@@ -27,6 +27,7 @@ import {
   SectionCard,
   StatusBadge,
 } from "@/components/control-centre/ui/AdminPrimitives";
+import { NigeriaActivityMap } from "@/components/control-centre/ui/NigeriaActivityMap";
 import { StatusTimelineBar } from "@/components/control-centre/ui/StatusTimelineBar";
 
 interface OverviewSectionProps {
@@ -455,6 +456,16 @@ export function OverviewSection({
           </div>
         )}
       </SectionCard>
+
+      {/* Geographic Activity (Nigeria) */}
+      <NigeriaActivityMap
+        geoActivity={analyticsData?.geoActivity ?? null}
+        loading={analyticsLoading}
+        error={analyticsError}
+        collectionEnabled={analyticsData?.collectionEnabled ?? true}
+        pausedReason={analyticsData?.pausedReason ?? ""}
+        onRefresh={onRefreshAnalytics}
+      />
 
       {/* Operational Status Summary */}
       <SectionCard

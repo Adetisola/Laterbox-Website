@@ -167,7 +167,7 @@ export function AnalyticsSection({
               }`
             : "Built-in, privacy-safe usage and reliability summary from Laterbox installations."
         }
-        tooltip="All metrics use pseudonymous install IDs with a 45-day retention window. Personal content, search queries, URLs, and chat prompts are never collected."
+        tooltip="All metrics use pseudonymous install IDs with a 45-day retention window, plus coarse network-derived Nigerian state aggregates (never raw IP addresses, GPS, or per-user location history). Personal content, search queries, URLs, and chat prompts are never collected."
         actions={
           <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
             <div
