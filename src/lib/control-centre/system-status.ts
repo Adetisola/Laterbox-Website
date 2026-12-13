@@ -153,3 +153,18 @@ export function shouldAutoRefreshStatus(
   const intervalMs = Math.max(60_000, (overview.monitoringIntervalSeconds || 300) * 1000);
   return isTimestampStale(overview.lastCheckedAtIso, intervalMs, nowMs);
 }
+
+
+export type IncidentStatusFilter = "all" | "ongoing" | "resolved";
+
+export function filterIncidents<T extends { status: string; serviceId: string }>(
+  incidents: ReadonlyArray<T>,
+  statusFilter: IncidentStatusFilter,
+  serviceFilter: string
+): T[] {
+  return incidents.filter((inc) => {
+    if (statusFilter !== "all" && inc.status !== statusFilter) return false;
+    if (serviceFilter && serviceFilter !== "all" && inc.serviceId !== serviceFilter) return false;
+    return true;
+  });
+}

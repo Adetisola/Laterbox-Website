@@ -82,3 +82,19 @@ test("staleness and auto-refresh helpers detect stale checks accurately", () => 
   } as SystemStatusOverview;
   assert.equal(shouldAutoRefreshStatus(staleOverview, now), true);
 });
+
+
+test("BFF proxy allowlists status/test-alert and filterIncidents filters cleanly", async () => {
+  const { filterIncidents } = await import("../control-centre/system-status.ts");
+  assert.equal(resolveAllowedAdminProxyPath(["status", "test-alert"]), "status/test-alert");
+  assert.equal(resolveUpstreamAdminPath("status/test-alert"), "/config/v1/admin/status/test-alert");
+
+  const sample = [
+    { id: "1", status: "ongoing", serviceId: "streaming_playback" },
+    { id: "2", status: "resolved", serviceId: "search" },
+    { id: "3", status: "resolved", serviceId: "streaming_playback" },
+  ];
+  assert.equal(filterIncidents(sample, "all", "all").length, 3);
+  assert.equal(filterIncidents(sample, "ongoing", "all").length, 1);
+  assert.equal(filterIncidents(sample, "resolved", "streaming_playback").length, 1);
+});

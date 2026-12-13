@@ -425,12 +425,25 @@ export function OverviewSection({
             <div className="space-y-1">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
                 <span>24-hour platform status history</span>
-                <span className="font-mono-meta text-[10px]">
-                  {formatUptimeSummary(
-                    statusData.platformUptimePercent,
-                    statusData.platformCoveragePercent
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono-meta text-[10px]">
+                  {statusData.catalogFreshness && (
+                    <span>
+                      Catalogue:{" "}
+                      {statusData.catalogFreshness.lastCompletedAtIso
+                        ? `synced ${formatRelativeAge(statusData.catalogFreshness.lastCompletedAtIso, nowMs)}`
+                        : "not yet synced"}
+                      {statusData.catalogFreshness.totalRecords !== null
+                        ? ` (${statusData.catalogFreshness.totalRecords.toLocaleString("en-US")} titles)`
+                        : ""}
+                    </span>
                   )}
-                </span>
+                  <span>
+                    {formatUptimeSummary(
+                      statusData.platformUptimePercent,
+                      statusData.platformCoveragePercent
+                    )}
+                  </span>
+                </div>
               </div>
               <StatusTimelineBar
                 segments={statusData.platformTimeline}

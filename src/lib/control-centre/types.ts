@@ -701,11 +701,30 @@ export interface SystemStatusOverview {
   services: ServiceStatusView[];
   currentCriticalIncident: StatusIncidentRecord | null;
   incidents: StatusIncidentRecord[];
+  alerting?: {
+    configured: boolean;
+    provider: string;
+    triggerRule: string;
+    lastAlertAtIso: string | null;
+    lastAlertStatus: string | null;
+  };
+  catalogFreshness?: {
+    lastCompletedAtIso: string | null;
+    lastStatus: string;
+    totalRecords: number | null;
+  };
   severityRules: string;
 }
 
 export interface StatusRefreshResponse {
   refreshed: boolean;
   skippedReason: string | null;
+  alertsDispatched?: number;
   overview: SystemStatusOverview;
+}
+
+export interface StatusTestAlertResponse {
+  sent: boolean;
+  configured: boolean;
+  message: string;
 }

@@ -76,6 +76,7 @@ import type {
   RevisionRecord,
   StatusRange,
   StatusRefreshResponse,
+  StatusTestAlertResponse,
   SystemStatusOverview,
   ValidationErrorItem,
 } from "@/lib/control-centre/types";
@@ -294,6 +295,8 @@ export function ControlCentreShell({
   const [statusRefreshing, setStatusRefreshing] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [statusRefreshNote, setStatusRefreshNote] = useState<string | null>(null);
+  const [sendingTestAlert, setSendingTestAlert] = useState(false);
+  const [testAlertResult, setTestAlertResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   const [eiData, setEiData] = useState<EiAdminOverview | null>(null);
   const [eiCatalogStatus, setEiCatalogStatus] = useState<import("@/lib/control-centre/types").EiCatalogStatusResponse | null>(null);
@@ -360,6 +363,28 @@ export function ControlCentreShell({
     },
     [principal]
   );
+
+  const handleSendTestWhatsAppAlert = useCallback(async () => {
+    if (!principal || sendingTestAlert) return;
+    setSendingTestAlert(true);
+    setTestAlertResult(null);
+    try {
+      const res = await adminFetch<StatusTestAlertResponse>("status/test-alert", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setTestAlertResult({ ok: Boolean(res.sent), message: res.message });
+    } catch (err) {
+      const normalized = normalizeThrownError(err, "Failed sending test WhatsApp alert.");
+      if (normalized.isAuthError) {
+        setPrincipal(null);
+      } else {
+        setTestAlertResult({ ok: false, message: normalized.message });
+      }
+    } finally {
+      setSendingTestAlert(false);
+    }
+  }, [principal, sendingTestAlert]);
 
   const loadSystemStatus = useCallback(
     async (range: StatusRange, silent = false, allowAutoRefresh = true) => {
@@ -1437,11 +1462,14 @@ export function ControlCentreShell({
                   refreshing={statusRefreshing}
                   error={statusError}
                   refreshNote={statusRefreshNote}
+                  sendingTestAlert={sendingTestAlert}
+                  testAlertResult={testAlertResult}
                   onRangeChange={(next) => {
                     setStatusRefreshNote(null);
                     setStatusRange(next);
                   }}
                   onManualRefresh={() => void triggerStatusRefresh(statusRange, true, false)}
+                  onSendTestAlert={() => void handleSendTestWhatsAppAlert()}
                 />
               )}
 

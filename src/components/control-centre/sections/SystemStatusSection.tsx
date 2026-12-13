@@ -7,11 +7,13 @@ import type {
   SystemStatusOverview,
 } from "@/lib/control-centre/types";
 import {
+  filterIncidents,
   formatRelativeAge,
   formatUptimeSummary,
   getPlatformStatusMeta,
   getServiceStatusMeta,
   getStatusRangeLabels,
+  type IncidentStatusFilter,
 } from "@/lib/control-centre/system-status";
 import { formatLocalDateTime, getBrowserTimeZoneLabel } from "@/lib/control-centre/format-datetime";
 import {
@@ -33,8 +35,11 @@ interface SystemStatusSectionProps {
   refreshing: boolean;
   error: string | null;
   refreshNote: string | null;
+  sendingTestAlert?: boolean;
+  testAlertResult?: { ok: boolean; message: string } | null;
   onRangeChange: (nextRange: StatusRange) => void;
   onManualRefresh: () => void;
+  onSendTestAlert?: () => void;
 }
 
 const RANGE_OPTIONS: Array<{ value: StatusRange; label: string }> = [
@@ -50,14 +55,25 @@ export function SystemStatusSection({
   refreshing,
   error,
   refreshNote,
+  sendingTestAlert = false,
+  testAlertResult = null,
   onRangeChange,
   onManualRefresh,
+  onSendTestAlert,
 }: SystemStatusSectionProps) {
   const [nowMs, setNowMs] = React.useState(() => Date.now());
+  const [incidentStatusFilter, setIncidentStatusFilter] =
+    React.useState<IncidentStatusFilter>("all");
+  const [incidentServiceFilter, setIncidentServiceFilter] = React.useState<string>("all");
   React.useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
+
+  const filteredIncidents = React.useMemo(
+    () => filterIncidents(data?.incidents ?? [], incidentStatusFilter, incidentServiceFilter),
+    [data?.incidents, incidentStatusFilter, incidentServiceFilter]
+  );
 
   const tzLabel = React.useMemo(() => getBrowserTimeZoneLabel(), []);
   const platformMeta = getPlatformStatusMeta(data?.overallStatus);
@@ -86,6 +102,14 @@ export function SystemStatusSection({
 
       {refreshNote && (
         <AlertBanner tone="info" title="Monitoring refresh" message={refreshNote} />
+      )}
+
+      {testAlertResult && (
+        <AlertBanner
+          tone={testAlertResult.ok ? "success" : "warning"}
+          title={testAlertResult.ok ? "WhatsApp test alert sent" : "WhatsApp test alert"}
+          message={testAlertResult.message}
+        />
       )}
 
       {/* Overall Platform Health & Segmented Timeline */}
@@ -162,6 +186,38 @@ export function SystemStatusSection({
                 )})`}
               />
             )}
+
+            {/* Alerting & Catalogue Freshness Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 px-3.5 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge tone={data.alerting?.configured ? "success" : "neutral"}>
+                  {data.alerting?.configured
+                    ? "WhatsApp Alerts Active"
+                    : "WhatsApp Alerts Not Configured"}
+                </StatusBadge>
+                {data.catalogFreshness && (
+                  <span className="font-mono-meta text-[11px] text-[var(--text-secondary)]">
+                    Catalogue:{" "}
+                    {data.catalogFreshness.lastCompletedAtIso
+                      ? `synced ${formatRelativeAge(data.catalogFreshness.lastCompletedAtIso, nowMs)}`
+                      : "no sync recorded"}
+                    {data.catalogFreshness.totalRecords !== null
+                      ? ` · ${data.catalogFreshness.totalRecords.toLocaleString("en-US")} titles`
+                      : ""}
+                  </span>
+                )}
+              </div>
+              {onSendTestAlert && (
+                <button
+                  type="button"
+                  onClick={onSendTestAlert}
+                  disabled={sendingTestAlert}
+                  className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] disabled:opacity-50 cursor-pointer transition-colors"
+                >
+                  {sendingTestAlert ? "Sending test…" : "Send test WhatsApp alert"}
+                </button>
+              )}
+            </div>
 
             {/* Summary Counters */}
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5 text-xs">
@@ -302,14 +358,64 @@ export function SystemStatusSection({
         <SectionCard
           title="Recent Incidents & Degradation Events"
           description={`Tracked across the last ${data.retentionDays} days of monitoring history (timestamps displayed in ${tzLabel}).`}
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Filter incidents by status"
+                className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)] p-0.5"
+              >
+                {(
+                  [
+                    { id: "all", label: "All" },
+                    { id: "ongoing", label: "Ongoing" },
+                    { id: "resolved", label: "Resolved" },
+                  ] as const
+                ).map((opt) => {
+                  const active = incidentStatusFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setIncidentStatusFilter(opt.id)}
+                      className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                        active
+                          ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-xs"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <select
+                aria-label="Filter incidents by service"
+                value={incidentServiceFilter}
+                onChange={(e) => setIncidentServiceFilter(e.target.value)}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
+              >
+                <option value="all">All services</option>
+                {data.services.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          }
         >
-          {data.incidents.length === 0 ? (
+          {filteredIncidents.length === 0 ? (
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 p-4 text-xs text-[var(--text-secondary)]">
-              No service incidents or degradation events have been recorded in the current history window.
+              {data.incidents.length === 0
+                ? "No service incidents or degradation events have been recorded in the current history window."
+                : "No incidents match the selected filters."}
             </div>
           ) : (
             <div className="space-y-2.5">
-              {data.incidents.map((inc) => {
+              {filteredIncidents.map((inc) => {
                 const isOngoing = inc.status === "ongoing";
                 const tone =
                   inc.severity === "outage"
