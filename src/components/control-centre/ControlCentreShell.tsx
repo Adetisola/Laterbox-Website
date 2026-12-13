@@ -332,7 +332,8 @@ export function ControlCentreShell({
     [published, draftConfig]
   );
 
-  const ANALYTICS_POLL_INTERVAL_MS = 300_000;
+  // Align background polling (>10m) with the backend 600s overview cache TTL to prevent cache-miss thrashing.
+  const ANALYTICS_POLL_INTERVAL_MS = 660_000;
   const lastAnalyticsFetchAtRef = useRef<number>(0);
   const lastStatusFetchAtRef = useRef<number>(0);
   const statusAutoRefreshInFlightRef = useRef<boolean>(false);
