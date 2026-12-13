@@ -5,6 +5,7 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
   Activity01Icon,
   AiBrain01Icon,
+  AiSparklesIcon,
   Alert01Icon,
   Cancel01Icon,
   ChartBarLineIcon,
@@ -36,6 +37,7 @@ import { ExperienceIntelligenceSection } from "@/components/control-centre/secti
 import { NotificationIntelligenceSection } from "@/components/control-centre/sections/NotificationIntelligenceSection";
 import { ApplicationConfigSection } from "@/components/control-centre/sections/ApplicationConfigSection";
 import { FeatureManagementSection } from "@/components/control-centre/sections/FeatureManagementSection";
+import { FestiveExperienceSection } from "@/components/control-centre/sections/FestiveExperienceSection";
 import { MaintenanceSection } from "@/components/control-centre/sections/MaintenanceSection";
 import { UiConfigurationSection } from "@/components/control-centre/sections/UiConfigurationSection";
 import { VersionPolicySection } from "@/components/control-centre/sections/VersionPolicySection";
@@ -57,6 +59,10 @@ import {
   REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE,
 } from "@/lib/control-centre/compatibility";
 import { areConfigsEqual, getDirtySections } from "@/lib/control-centre/editing-state";
+import {
+  buildPublishSafeConfigPayload,
+  isFestiveBackendSupported,
+} from "@/lib/control-centre/festive-state";
 import { signOutFirebaseClient } from "@/lib/control-centre/firebase-client";
 import type {
   AdminOverview,
@@ -146,6 +152,12 @@ const NAV_GROUPS: Array<{
         label: "Features & Services",
         description: "Turn online services on or pause them when needed.",
         icon: ToggleOnIcon,
+      },
+      {
+        id: "festive",
+        label: "Festive Experience",
+        description: "Remotely control winter snow, Christmas branding, and New Year celebrations.",
+        icon: AiSparklesIcon,
       },
       {
         id: "maintenance",
@@ -924,14 +936,20 @@ export function ControlCentreShell({
     }, 80);
   }
 
+  const backendSupportsFestive = useMemo(
+    () => isFestiveBackendSupported(catalog, published?.config ?? null),
+    [catalog, published?.config]
+  );
+
   async function handleValidateDraft(silentSuccess = false): Promise<DraftValidationResult | null> {
     if (!draftConfig) return null;
     setValidating(true);
     if (!silentSuccess) setBannerMessage(null);
     try {
+      const safeConfig = buildPublishSafeConfigPayload(draftConfig, backendSupportsFestive);
       const result = await adminFetch<DraftValidationResult>("draft/validate", {
         method: "POST",
-        body: JSON.stringify({ config: draftConfig }),
+        body: JSON.stringify({ config: safeConfig }),
       });
       setValidationResult(result);
       if (!result.valid) {
@@ -1008,13 +1026,14 @@ export function ControlCentreShell({
         });
       }
 
+      const safeConfig = buildPublishSafeConfigPayload(draftConfig, backendSupportsFestive);
       const nextPub = await adminFetch<PublishedConfigRecord>("publish", {
         method: "POST",
         body: JSON.stringify({
           expectedBaseRevision: published.revision,
           summary,
           confirm: true,
-          config: draftConfig,
+          config: safeConfig,
         }),
       });
       setPublishModalOpen(false);
@@ -1573,6 +1592,17 @@ export function ControlCentreShell({
                   latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode}
                   onChange={updateDraft}
                   onOpenSection={requestSectionChange}
+                />
+              )}
+
+              {activeSection === "festive" && draftConfig && (
+                <FestiveExperienceSection
+                  config={draftConfig}
+                  published={published}
+                  dirty={dirtySections.has("festive")}
+                  backendSupportsFestive={backendSupportsFestive}
+                  fieldErrors={fieldErrorMap}
+                  onChange={updateDraft}
                 />
               )}
 

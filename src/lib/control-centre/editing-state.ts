@@ -76,6 +76,7 @@ export function getDirtySections(
   if (!eq(published.analytics, draft.analytics)) dirty.add("analytics");
   if (!eq(published.intelligence, draft.intelligence)) dirty.add("intelligence");
   if (!eq(published.notifications, draft.notifications)) dirty.add("notifications");
+  if (!eq(published.festiveExperience, draft.festiveExperience)) dirty.add("festive");
   if (!eq(published.general, draft.general) || !eq(published.expiresAt, draft.expiresAt)) {
     dirty.add("application");
   }

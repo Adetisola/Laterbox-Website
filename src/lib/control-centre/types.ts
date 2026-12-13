@@ -117,6 +117,66 @@ export interface UiConfiguration {
   components: UiComponentConfig[];
 }
 
+export interface WinterAtmosphereConfig {
+  enabled: boolean;
+  snowEnabled: boolean;
+  snowIntensity: number;
+  frostedHeaderEnabled: boolean;
+  frostedDockEnabled: boolean;
+  startMonthDay: string;
+  endMonthDay: string;
+}
+
+export interface ChristmasModalConfig {
+  enabled: boolean;
+  headline: string;
+  message: string;
+  oncePerEventYear: boolean;
+}
+
+export interface ChristmasCampaignConfig {
+  enabled: boolean;
+  startMonthDay: string;
+  endMonthDay: string;
+  visualEffectsEnabled: boolean;
+  santaHatEnabled: boolean;
+  greetingEnabled: boolean;
+  greetingText: string;
+  greetingStartMonthDay: string;
+  greetingEndMonthDay: string;
+  modal: ChristmasModalConfig;
+}
+
+export interface NewYearCountdownConfig {
+  enabled: boolean;
+  leadDays: number;
+  headerPresentationEnabled: boolean;
+  headerRotationIntervalSeconds: number;
+}
+
+export interface NewYearCelebrationConfig {
+  enabled: boolean;
+  headlineLine1: string;
+  headlineLine2: string;
+  message: string;
+  fireworksEnabled: boolean;
+  fireworksIntensity: number;
+  oncePerEventYear: boolean;
+}
+
+export interface NewYearCampaignConfig {
+  enabled: boolean;
+  countdown: NewYearCountdownConfig;
+  celebration: NewYearCelebrationConfig;
+}
+
+export interface FestiveExperienceConfig {
+  enabled: boolean;
+  winterAtmosphere: WinterAtmosphereConfig;
+  christmas: ChristmasCampaignConfig;
+  newYear: NewYearCampaignConfig;
+}
+
 export interface ConfigPayload {
   schemaVersion: number;
   expiresAt: string | null;
@@ -124,6 +184,7 @@ export interface ConfigPayload {
   versionPolicy: VersionPolicy;
   maintenance: MaintenanceConfig;
   announcements: AnnouncementItem[];
+  festiveExperience?: FestiveExperienceConfig;
   features: Record<string, boolean>;
   ui: UiConfiguration;
   analytics?: AnalyticsControlConfig;
@@ -191,6 +252,10 @@ export interface CapabilitiesCatalog {
   surfaces?: UiSurface[];
   railIds: string[];
   destinations: string[];
+  festiveExperience?: {
+    supported: boolean;
+    campaigns: string[];
+  };
 }
 
 export interface ReleaseCatalogueEntry {

@@ -13,6 +13,7 @@ import type {
 export interface FriendlyChangeItem {
   category:
     | "Features"
+    | "Festive Experience"
     | "Maintenance"
     | "Announcements"
     | "Home Layout"
@@ -321,6 +322,52 @@ export function summarizePendingConfigChanges(
         effect: `Daily proactive cap ${nextN.defaultDailyTier3Cap} · Min spacing ${Math.round(nextN.minTier3SpacingSeconds / 3600)}h · Relevance threshold ${nextN.minRelevanceThreshold.toFixed(2)} · Timing personalisation ${nextN.timingPersonalizationEnabled ? "on" : "off"}.`,
         tone: "neutral",
       });
+    }
+  }
+
+  // 6d. Festive Experience settings
+  if (
+    JSON.stringify(published.festiveExperience ?? null) !==
+    JSON.stringify(draft.festiveExperience ?? null)
+  ) {
+    const prevFe = published.festiveExperience;
+    const nextFe = draft.festiveExperience;
+    if (nextFe) {
+      if (Boolean(prevFe?.enabled) !== Boolean(nextFe.enabled)) {
+        items.push({
+          category: "Festive Experience",
+          title: nextFe.enabled
+            ? "Festive Experience enabled"
+            : "Festive Experience disabled",
+          effect: nextFe.enabled
+            ? `Seasonal campaigns will activate in device-local time (Christmas: ${nextFe.christmas.enabled ? "on" : "off"}, New Year: ${nextFe.newYear.enabled ? "on" : "off"}, snow: ${nextFe.winterAtmosphere.snowIntensity}%).`
+            : "All seasonal visuals, headers, and celebratory overlays are turned off globally.",
+          tone: nextFe.enabled ? "success" : "warning",
+        });
+      } else {
+        const parts: string[] = [];
+        if (JSON.stringify(prevFe?.winterAtmosphere) !== JSON.stringify(nextFe.winterAtmosphere)) {
+          parts.push(
+            `Winter snow ${nextFe.winterAtmosphere.snowEnabled ? `${nextFe.winterAtmosphere.snowIntensity}%` : "off"} (${nextFe.winterAtmosphere.startMonthDay}–${nextFe.winterAtmosphere.endMonthDay})`
+          );
+        }
+        if (JSON.stringify(prevFe?.christmas) !== JSON.stringify(nextFe.christmas)) {
+          parts.push(
+            `Christmas ${nextFe.christmas.enabled ? "enabled" : "disabled"} (hat ${nextFe.christmas.santaHatEnabled ? "on" : "off"}, modal ${nextFe.christmas.modal.enabled ? "on" : "off"})`
+          );
+        }
+        if (JSON.stringify(prevFe?.newYear) !== JSON.stringify(nextFe.newYear)) {
+          parts.push(
+            `New Year ${nextFe.newYear.enabled ? "enabled" : "disabled"} (countdown -${nextFe.newYear.countdown.leadDays}d, fireworks ${nextFe.newYear.celebration.fireworksIntensity}%)`
+          );
+        }
+        items.push({
+          category: "Festive Experience",
+          title: "Festive campaign settings updated",
+          effect: parts.join(" · ") || "Updated seasonal campaign schedules or copy.",
+          tone: "neutral",
+        });
+      }
     }
   }
 

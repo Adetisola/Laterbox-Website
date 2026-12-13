@@ -8,6 +8,7 @@ export type AdminSectionId =
   | "notifications"
   | "application"
   | "features"
+  | "festive"
   | "maintenance"
   | "ui"
   | "version"
@@ -281,6 +282,42 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
       fieldLabel: sub === "pausedReason" ? "Pause Reason" : "Global Collection Status",
       message: msg,
       fixHint: "Keep any pause reason under 240 characters with plain text only.",
+    };
+  }
+
+  if (field.startsWith("festiveExperience")) {
+    const sub = field.replace(/^festiveExperience\.?/, "");
+    const labelMap: Record<string, string> = {
+      "winterAtmosphere.snowIntensity": "Snowfall Intensity",
+      "winterAtmosphere.startMonthDay": "Winter Atmosphere Start Date",
+      "winterAtmosphere.endMonthDay": "Winter Atmosphere End Date",
+      "christmas.startMonthDay": "Christmas Start Date",
+      "christmas.endMonthDay": "Christmas End Date",
+      "christmas.greetingText": "Christmas Header Greeting",
+      "christmas.greetingStartMonthDay": "Greeting Start Date",
+      "christmas.greetingEndMonthDay": "Greeting End Date",
+      "christmas.modal.headline": "Christmas Modal Headline",
+      "christmas.modal.message": "Christmas Modal Message",
+      "newYear.countdown.leadDays": "Countdown Lead Days",
+      "newYear.countdown.headerRotationIntervalSeconds": "Header Rotation Interval",
+      "newYear.celebration.headlineLine1": "New Year Headline Line 1",
+      "newYear.celebration.headlineLine2": "New Year Headline Line 2",
+      "newYear.celebration.message": "New Year Celebration Message",
+      "newYear.celebration.fireworksIntensity": "Fireworks Intensity",
+    };
+    const fieldLabel = labelMap[sub] || "Festive Experience";
+    const fixHint = sub.includes("MonthDay")
+      ? "Enter a valid calendar date in MM-DD format (e.g., 12-18 or 01-01)."
+      : sub.includes("Intensity")
+      ? "Keep intensity between 0 and 100."
+      : "Use plain text without HTML/script tags and keep values within allowed limits.";
+    return {
+      field,
+      section: "festive",
+      sectionLabel: "Festive Experience",
+      fieldLabel,
+      message: msg,
+      fixHint,
     };
   }
 
