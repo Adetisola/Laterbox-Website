@@ -280,6 +280,9 @@ export interface AdminOverview {
   publishedAt: string;
   publishedByEmail: string;
   publishedSummary: string;
+  publishedEtag?: string;
+  publicCacheTtlSec?: number;
+  policyCacheTtlSec?: number;
   draftBaseRevision: number;
   draftIsStale?: boolean;
   draftUpdatedAt: string;

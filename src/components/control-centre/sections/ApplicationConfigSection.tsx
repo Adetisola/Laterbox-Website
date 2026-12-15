@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import type { ConfigPayload, PublishedConfigRecord } from "@/lib/control-centre/types";
+import type { AdminOverview, ConfigPayload, PublishedConfigRecord } from "@/lib/control-centre/types";
 import { formatDateTime } from "@/lib/control-centre/format-datetime";
 import {
   FormField,
@@ -13,6 +13,7 @@ import {
 interface ApplicationConfigSectionProps {
   config: ConfigPayload;
   published?: PublishedConfigRecord | null;
+  overview?: AdminOverview | null;
   fieldErrors: Record<string, string>;
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
 }
@@ -20,6 +21,7 @@ interface ApplicationConfigSectionProps {
 export function ApplicationConfigSection({
   config,
   published,
+  overview,
   fieldErrors,
   onChange,
 }: ApplicationConfigSectionProps) {
@@ -46,8 +48,8 @@ export function ApplicationConfigSection({
           <FormField
             label="Minimum Refresh Interval (seconds)"
             htmlFor="field-general.minRefreshIntervalSeconds"
-            tooltip="Minimum time between automatic foreground remote-config fetches on each Android device. Lower values deliver changes faster but increase API reads."
-            helperText={`Currently ${formatDurationHuman(config.general.minRefreshIntervalSeconds)} (allowed: 60s–24h).`}
+            tooltip="Minimum time between automatic foreground remote-config fetches on each Android device. Pairs with the backend public config cache TTL (~45s) to bound end-to-end propagation."
+            helperText={`Currently ${formatDurationHuman(config.general.minRefreshIntervalSeconds)} (allowed: 60s–24h). Backend public cache TTL: ~${Math.round(overview?.publicCacheTtlSec ?? 45)}s.`}
             error={fieldErrors["general.minRefreshIntervalSeconds"]}
           >
             <input
@@ -139,12 +141,30 @@ export function ApplicationConfigSection({
               <dd className="text-[var(--text-primary)] break-all">#{published.revision}</dd>
             </div>
             <div className="min-w-0">
-              <dt className="text-[10px] uppercase text-[var(--text-tertiary)]">Schema</dt>
-              <dd className="text-[var(--text-primary)] break-all">v{published.schemaVersion}</dd>
+              <dt className="text-[10px] uppercase text-[var(--text-tertiary)]">Published At</dt>
+              <dd className="text-[var(--text-primary)] break-all">{formatDateTime(published.publishedAt)}</dd>
             </div>
             <div className="min-w-0">
               <dt className="text-[10px] uppercase text-[var(--text-tertiary)]">ETag</dt>
               <dd className="text-[var(--text-primary)] break-all">{published.etag}</dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-[10px] uppercase text-[var(--text-tertiary)]">Backend Public Cache TTL</dt>
+              <dd className="text-[var(--text-primary)] break-all">
+                {Math.round(overview?.publicCacheTtlSec ?? 45)}s
+              </dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-[10px] uppercase text-[var(--text-tertiary)]">Backend Policy Cache TTL</dt>
+              <dd className="text-[var(--text-primary)] break-all">
+                {Math.round(overview?.policyCacheTtlSec ?? 30)}s
+              </dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-[10px] uppercase text-[var(--text-tertiary)]">Android Foreground Poll</dt>
+              <dd className="text-[var(--text-primary)] break-all">
+                {formatDurationHuman(config.general.minRefreshIntervalSeconds)}
+              </dd>
             </div>
           </dl>
         )}

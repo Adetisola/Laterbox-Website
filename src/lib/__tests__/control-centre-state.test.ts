@@ -1023,6 +1023,71 @@ test("maintenance bannerTone is independent of service maintenance mode, default
   assert.ok(diff[0].effect.includes("service availability"));
 });
 
+test("buildPublishConfirmationBanner verifies readback revision and explains backend vs Android propagation", async () => {
+  const { buildPublishConfirmationBanner } = await import("../control-centre/publish-summary.ts");
+  const baseRecord: import("../control-centre/types.ts").PublishedConfigRecord = {
+    schemaVersion: 1,
+    revision: 42,
+    publishedAt: "2026-12-15T12:00:00Z",
+    publishedByUid: "admin-1",
+    publishedByEmail: "admin@laterbox.xyz",
+    summary: "Enforce build 98",
+    etag: "\"rev-42\"",
+    rollbackFromRevision: null,
+    config: {
+      schemaVersion: 1,
+      expiresAt: null,
+      general: { minRefreshIntervalSeconds: 60, staleCacheMaxAgeSeconds: 604800 },
+      versionPolicy: {
+        minimumSupportedVersionCode: 90,
+        recommendedVersionCode: 98,
+        enforcementEnabled: true,
+        enforcementMode: "enforce",
+        minimumSupportedTag: "v1.0.90",
+        recommendedTag: "v1.0.98",
+        updateMessage: "Update required",
+      },
+      maintenance: {
+        enabled: false,
+        mode: "none",
+        title: "",
+        message: "",
+        allowLocalOfflineAccess: true,
+        showBannerInNormalMode: false,
+      },
+      announcements: [],
+      features: {},
+      ui: { components: [] },
+    },
+  };
+
+  // Verified readback matching published revision -> success banner with propagation window
+  const verified = buildPublishConfirmationBanner(baseRecord, baseRecord, {
+    publicCacheTtlSec: 45,
+    policyCacheTtlSec: 30,
+  });
+  assert.equal(verified.kind, "success");
+  assert.ok(verified.title.includes("#42"));
+  assert.ok(verified.text.includes("Enforce (min #90, rec #98)"));
+  assert.ok(verified.text.includes("~45s API cache"));
+  assert.ok(verified.text.includes("60s foreground refresh"));
+
+  // Missing readback -> warning banner, never falsely claims confirmed live
+  const missingReadback = buildPublishConfirmationBanner(baseRecord, null, { publicCacheTtlSec: 45 });
+  assert.equal(missingReadback.kind, "warning");
+  assert.ok(missingReadback.title.includes("#42"));
+  assert.ok(missingReadback.text.includes("could not be reached"));
+
+  // Stale readback returning older revision -> warning banner
+  const staleReadback = buildPublishConfirmationBanner(
+    baseRecord,
+    { ...baseRecord, revision: 41 },
+    { publicCacheTtlSec: 45 }
+  );
+  assert.equal(staleReadback.kind, "warning");
+  assert.ok(staleReadback.text.includes("revision #41 instead of #42"));
+});
+
 
 
 

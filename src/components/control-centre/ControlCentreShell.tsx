@@ -59,6 +59,7 @@ import {
   REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE,
 } from "@/lib/control-centre/compatibility";
 import { areConfigsEqual, getDirtySections } from "@/lib/control-centre/editing-state";
+import { buildPublishConfirmationBanner } from "@/lib/control-centre/publish-summary";
 import {
   buildPublishSafeConfigPayload,
   isFestiveBackendSupported,
@@ -1044,24 +1045,40 @@ export function ControlCentreShell({
 
       setPublished(nextPub);
       setDraftConfig(structuredClone(nextPub.config));
-      const [ov, revRes, audRes] = await Promise.all([
+      const [verifiedPub, ov, revRes, audRes] = await Promise.all([
+        adminFetch<PublishedConfigRecord>("published").catch(() => null),
         adminFetch<AdminOverview>("overview").catch(() => null),
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
         adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
         loadAnalytics(analyticsRange, true),
         loadEiOverview(true),
       ]);
+      const confirmedPub =
+        verifiedPub && verifiedPub.revision >= nextPub.revision ? verifiedPub : nextPub;
+      setPublished(confirmedPub);
+      setDraftConfig(structuredClone(confirmedPub.config));
       if (ov) setOverview(ov);
       if (revRes) setRevisions(revRes.revisions || []);
       if (audRes) setAuditEvents(audRes.events || []);
+      if (ov) {
+        try {
+          localStorage.setItem(
+            "laterbox-cc-stale-workspace-v1",
+            JSON.stringify({ savedAt: Date.now(), overview: ov, published: confirmedPub })
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+      }
       if (nextTarget) {
         setActiveSection(nextTarget);
       }
 
+      const confirmation = buildPublishConfirmationBanner(nextPub, verifiedPub, ov);
       setBannerMessage({
-        kind: "success",
-        title: "Changes published",
-        text: "Your updates are now live in Laterbox.",
+        kind: confirmation.kind,
+        title: confirmation.title,
+        text: confirmation.text,
       });
     } catch (err) {
       const normalized = normalizeThrownError(err, "Could not publish your changes.");
@@ -1581,6 +1598,7 @@ export function ControlCentreShell({
                 <ApplicationConfigSection
                   config={draftConfig}
                   published={published}
+                  overview={overview}
                   fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
                 />

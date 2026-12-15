@@ -398,3 +398,54 @@ export function buildAutoChangeSummaryText(items: FriendlyChangeItem[], revision
     .join("; ")
     .slice(0, 240);
 }
+
+export interface PublishConfirmationBanner {
+  kind: "success" | "warning";
+  title: string;
+  text: string;
+}
+
+export function buildPublishConfirmationBanner(
+  published: import("./types").PublishedConfigRecord,
+  verifiedReadback: import("./types").PublishedConfigRecord | null,
+  overview?: Pick<import("./types").AdminOverview, "publicCacheTtlSec" | "policyCacheTtlSec"> | null
+): PublishConfirmationBanner {
+  const effectiveRecord =
+    verifiedReadback && verifiedReadback.revision >= published.revision ? verifiedReadback : published;
+  const readbackConfirmed = Boolean(verifiedReadback && verifiedReadback.revision >= published.revision);
+
+  const vp = effectiveRecord.config.versionPolicy;
+  const rawMode = (vp.enforcementMode || "").trim().toLowerCase();
+  const mode =
+    rawMode === "enforce" || rawMode === "monitor" || rawMode === "disabled"
+      ? rawMode
+      : vp.enforcementEnabled
+        ? "enforce"
+        : "disabled";
+  const versionSummary =
+    mode === "enforce"
+      ? `Version enforcement: Enforce (min #${vp.minimumSupportedVersionCode}, rec #${vp.recommendedVersionCode})`
+      : mode === "monitor"
+        ? `Version enforcement: Monitor (rec #${vp.recommendedVersionCode})`
+        : "Version enforcement: Disabled";
+
+  const apiCacheSec = Math.max(1, Math.round(overview?.publicCacheTtlSec ?? 45));
+  const clientPollSec = Math.max(60, Math.round(effectiveRecord.config.general.minRefreshIntervalSeconds || 60));
+
+  if (!readbackConfirmed) {
+    const observedNote = verifiedReadback
+      ? `Readback returned revision #${verifiedReadback.revision} instead of #${published.revision}.`
+      : "Authoritative readback could not be reached immediately after publish.";
+    return {
+      kind: "warning",
+      title: `Revision #${published.revision} saved — verify live readback`,
+      text: `${observedNote} ${versionSummary}. Refresh the workspace to confirm backend state before testing on Android.`,
+    };
+  }
+
+  return {
+    kind: "success",
+    title: `Revision #${effectiveRecord.revision} published & verified`,
+    text: `Confirmed on backend (${effectiveRecord.publishedAt}). ${versionSummary}. Active Android devices pick up changes within ~${apiCacheSec}s API cache + ${clientPollSec}s foreground refresh (or immediately on manual refresh).`,
+  };
+}
