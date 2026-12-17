@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import type {
   ConfigPayload,
   EiAdminOverview,
@@ -141,9 +141,84 @@ export function ExperienceIntelligenceSection({
     ])
   ).filter(Boolean);
 
+  const [activeTab, setActiveTab] = useState<"operations" | "pipeline" | "routing">("operations");
+
+  const errorKeys = Object.keys(fieldErrors);
+  const operationsErrorCount = errorKeys.filter(
+    (k) => k === "intelligence.pausedReason" || k === "intelligence.globalPaused"
+  ).length;
+  const pipelineErrorCount = errorKeys.filter(
+    (k) =>
+      k.startsWith("intelligence.homepageComposition") ||
+      k.startsWith("intelligence.userUnderstanding") ||
+      k.startsWith("intelligence.catalog") ||
+      k.startsWith("intelligence.streamVerification") ||
+      k.startsWith("intelligence.eiV3") ||
+      k.startsWith("intelligence.semanticRetrieval") ||
+      k.startsWith("intelligence.geminiCatalogEnrichment") ||
+      k.startsWith("intelligence.allowUnknownStreamStatus") ||
+      k.startsWith("intelligence.embedding") ||
+      k.startsWith("intelligence.maxComposeRefreshes") ||
+      k.startsWith("intelligence.metadataFreshness") ||
+      k.startsWith("intelligence.hydration")
+  ).length;
+  const routingErrorCount = errorKeys.filter(
+    (k) =>
+      k.startsWith("intelligence.dailyToken") ||
+      k.startsWith("intelligence.monthlyCost") ||
+      k.startsWith("intelligence.maxRetries") ||
+      k.startsWith("intelligence.circuit") ||
+      k.startsWith("intelligence.projectQuota") ||
+      k.startsWith("intelligence.decision1") ||
+      k.startsWith("intelligence.disabledModels") ||
+      k.startsWith("intelligence.taskRoutes")
+  ).length;
+
   return (
     <div className="space-y-6">
+      {/* Operational Sub-Navigation (Progressive Disclosure) */}
+      <div
+        role="tablist"
+        aria-label="Experience Intelligence sections"
+        className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)] p-1"
+      >
+        {(
+          [
+            { id: "operations", label: "Health & Kill Switch", errors: operationsErrorCount },
+            { id: "pipeline", label: "Catalog & Pipeline", errors: pipelineErrorCount },
+            { id: "routing", label: "Models & Budgets", errors: routingErrorCount },
+          ] as const
+        ).map((tab) => {
+          const selected = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                selected
+                  ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-xs border border-[var(--border-subtle)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <span>{tab.label}</span>
+              {tab.errors > 0 && (
+                <span
+                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--status-danger)] px-1 text-[10px] font-semibold text-white"
+                  aria-label={`${tab.errors} validation error${tab.errors === 1 ? "" : "s"}`}
+                >
+                  {tab.errors}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
       {/* 1. Kill Switch & Operational Policy */}
+      {activeTab === "operations" && (
       <SectionCard
         title="EI 3.0 & Model Gateway Kill Switch"
         description="Control server-side AI routing across Assistant chat, voice transcription, Smart Digests, Unified Catalog Understanding, and Experience Intelligence 3.0. Changes apply after you Publish Changes."
@@ -247,8 +322,10 @@ export function ExperienceIntelligenceSection({
           )}
         </div>
       </SectionCard>
+      )}
 
       {/* 2. Aggregate Telemetry & Privacy Boundary Summary */}
+      {activeTab === "operations" && (
       <SectionCard
         title="Live Gateway & EI Operations"
         description="Aggregate operational health, token/cost budget consumption, cache hit rate, and pseudonymous/scoped storage counts. Individual user profiles, taste history, and API secrets are never exposed here."
@@ -525,8 +602,10 @@ export function ExperienceIntelligenceSection({
           </div>
         )}
       </SectionCard>
+      )}
 
       {/* 2b. Unified Catalog Ingestion & Maintenance */}
+      {activeTab === "pipeline" && (
       <SectionCard
         title="Unified Catalog Sync & Shard Maintenance"
         description="Inspect background MovieBox catalog sweep, hydration, enrichment, embedding, and stream verification status, or trigger an on-demand bounded cycle."
@@ -598,8 +677,10 @@ export function ExperienceIntelligenceSection({
           </div>
         </div>
       </SectionCard>
+      )}
 
       {/* 3. Budgets, Resilience & Cloud Intelligence Confidence */}
+      {activeTab === "routing" && (
       <SectionCard
         title="Budgets, Circuit Breakers & Cloud Intelligence Confidence"
         description="Tune gateway spend/token limits, retry backoff, and minimum confidence thresholds for EI 3.0 recommendation & catalog classification schemas."
@@ -819,8 +900,10 @@ export function ExperienceIntelligenceSection({
           </div>
         </details>
       </SectionCard>
+      )}
 
       {/* 3b. EI 3.0 Engine, Catalog & Regional Pipeline Policies */}
+      {activeTab === "pipeline" && (
       <SectionCard
         title="Experience Intelligence 3.0 Pipeline Policies"
         description="Configure cloud EI 3.0 composition, semantic vector retrieval, background catalog enrichment, and stream availability checks."
@@ -1035,8 +1118,10 @@ export function ExperienceIntelligenceSection({
           </div>
         </div>
       </SectionCard>
+      )}
 
       {/* 4. Model Registry, Usage & Disable Switches */}
+      {activeTab === "routing" && (
       <SectionCard
         title="Model Pool & Disable Controls"
         description="Inspect per-model traffic and toggle individual models out of routing without code changes. Routing automatically shifts to configured fallback models."
@@ -1122,8 +1207,10 @@ export function ExperienceIntelligenceSection({
           </div>
         )}
       </SectionCard>
+      )}
 
       {/* 5. Task Routing Table */}
+      {activeTab === "routing" && (
       <SectionCard
         title="Task Routing & Fallbacks"
         description="Current effective routing per intelligence task, including primary models, fallback chains, concurrency caps, and task execution counts."
@@ -1172,6 +1259,7 @@ export function ExperienceIntelligenceSection({
           </div>
         )}
       </SectionCard>
+      )}
     </div>
   );
 }

@@ -22,6 +22,11 @@ import {
 } from "@hugeicons/core-free-icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ControlCentreAuthGate } from "@/components/control-centre/ControlCentreAuthGate";
+import {
+  CommandPaletteModal,
+  type CommandPaletteActionItem,
+  type CommandPaletteNavItem,
+} from "@/components/control-centre/CommandPaletteModal";
 import { PublishDiffModal } from "@/components/control-centre/PublishDiffModal";
 import { UnsavedChangesBottomSheet } from "@/components/control-centre/UnsavedChangesBottomSheet";
 import { LaterboxBrandMark } from "@/components/control-centre/ui/LaterboxBrandMark";
@@ -262,6 +267,7 @@ export function ControlCentreShell({
 
   const [activeSection, setActiveSection] = useState<AdminSectionId>("overview");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
 
   const [bannerMessage, setBannerMessage] = useState<{
@@ -889,6 +895,83 @@ export function ControlCentreShell({
     }
   }
 
+  useEffect(() => {
+    if (!principal) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.isComposing || e.altKey || e.shiftKey) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        // Never open behind an active publish/unsaved-changes/mobile overlay
+        if (publishModalOpen || pendingLeaveTarget !== null || mobileNavOpen) {
+          return;
+        }
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileNavOpen, pendingLeaveTarget, principal, publishModalOpen]);
+
+  const handleCloseCommandPalette = useCallback(() => {
+    setCommandPaletteOpen(false);
+  }, []);
+
+  const commandPaletteItems = useMemo<CommandPaletteNavItem[]>(
+    () =>
+      NAV_GROUPS.flatMap((g) =>
+        g.items.map((item) => ({
+          id: item.id,
+          group: g.group,
+          label: item.label,
+          description: item.description,
+          icon: item.icon,
+          active: activeSection === item.id,
+          dirty: dirtySections.has(item.id),
+          hasError: describedValidationIssues.some((i) => i.section === item.id),
+        }))
+      ),
+    [activeSection, describedValidationIssues, dirtySections]
+  );
+
+  const commandPaletteActions: CommandPaletteActionItem[] = commandPaletteOpen
+    ? [
+        ...(dirty &&
+        draftConfig &&
+        validationErrors.length === 0 &&
+        !publishing &&
+        !validating &&
+        !loadingWorkspace
+          ? [
+              {
+                id: "publish-changes",
+                label: `Review & Publish (${dirtySections.size})`,
+                description: "Inspect draft diff and publish live changes to Laterbox.",
+                tone: "accent" as const,
+                onRun: () => void handleOpenPublishModal(),
+              },
+            ]
+          : []),
+        ...(dirty && !publishing && !validating
+          ? [
+              {
+                id: "discard-draft",
+                label: "Discard Local Draft",
+                description: "Revert all unpublished changes back to the live revision.",
+                tone: "danger" as const,
+                onRun: () => handleDiscardLocalChanges(),
+              },
+            ]
+          : []),
+        {
+          id: "refresh-workspace",
+          label: "Reload Live Workspace",
+          description: "Fetch the latest published revision, analytics, and status.",
+          tone: "neutral" as const,
+          onRun: () => void loadWorkspace(true),
+        },
+      ]
+    : [];
+
   const previousSectionRef = useRef<AdminSectionId>(activeSection);
   const skipNextSectionScrollResetRef = useRef(false);
 
@@ -1417,42 +1500,56 @@ export function ControlCentreShell({
               </div>
             </div>
 
-            {/* Publishing & Discard Actions */}
-            {(isConfigSection || dirty) && (
-              <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
-                {dirty && (
+            {/* Quick Jump & Publishing Actions */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
+              <button
+                type="button"
+                onClick={() => setCommandPaletteOpen(true)}
+                aria-label="Open quick jump command palette"
+                title="Quick jump (⌘K / Ctrl+K)"
+                className="hidden sm:inline-flex items-center gap-2 min-h-[40px] sm:min-h-[42px] rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/65 hover:border-[var(--border-strong)] hover:bg-[var(--surface-secondary)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+              >
+                <span>Quick jump</span>
+                <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--surface-primary)] px-1.5 py-0.5 font-mono-meta text-[10px] text-[var(--text-tertiary)]">
+                  ⌘K
+                </kbd>
+              </button>
+              {(isConfigSection || dirty) && (
+                <>
+                  {dirty && (
+                    <button
+                      type="button"
+                      onClick={handleDiscardLocalChanges}
+                      disabled={publishing || validating}
+                      className="min-h-[40px] sm:min-h-[42px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer"
+                    >
+                      Discard
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={handleDiscardLocalChanges}
-                    disabled={publishing || validating}
-                    className="min-h-[40px] sm:min-h-[42px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-secondary)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer"
+                    onClick={() => void handleOpenPublishModal()}
+                    disabled={
+                      !draftConfig ||
+                      !dirty ||
+                      validating ||
+                      publishing ||
+                      loadingWorkspace ||
+                      validationErrors.length > 0
+                    }
+                    className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-[42px] rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-1.5 text-xs font-medium text-[var(--accent-on)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
                   >
-                    Discard
+                    {validating
+                      ? "Checking changes…"
+                      : publishing
+                      ? "Publishing…"
+                      : dirty && dirtySections.size > 0
+                      ? `Review & Publish (${dirtySections.size})`
+                      : "Publish Changes"}
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handleOpenPublishModal()}
-                  disabled={
-                    !draftConfig ||
-                    !dirty ||
-                    validating ||
-                    publishing ||
-                    loadingWorkspace ||
-                    validationErrors.length > 0
-                  }
-                  className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-[42px] rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-4 py-1.5 text-xs font-medium text-[var(--accent-on)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {validating
-                    ? "Checking changes…"
-                    : publishing
-                    ? "Publishing…"
-                    : dirty && dirtySections.size > 0
-                    ? `Review & Publish (${dirtySections.size})`
-                    : "Publish Changes"}
-                </button>
-              </div>
-            )}
+                </>
+              )}
+            </div>
           </div>
         </header>
 
@@ -1752,6 +1849,14 @@ export function ControlCentreShell({
           })()}
         </div>
       </nav>
+
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        items={commandPaletteItems}
+        actions={commandPaletteActions}
+        onClose={handleCloseCommandPalette}
+        onSelectSection={requestSectionChange}
+      />
 
       <PublishDiffModal
         open={publishModalOpen}

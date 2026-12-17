@@ -457,17 +457,7 @@ export function OverviewSection({
         )}
       </SectionCard>
 
-      {/* Geographic Activity (Nigeria) */}
-      <NigeriaActivityMap
-        geoActivity={analyticsData?.geoActivity ?? null}
-        loading={analyticsLoading}
-        error={analyticsError}
-        collectionEnabled={analyticsData?.collectionEnabled ?? true}
-        pausedReason={analyticsData?.pausedReason ?? ""}
-        onRefresh={onRefreshAnalytics}
-      />
-
-      {/* Operational Status Summary */}
+      {/* Operational Status Summary — promoted above geographic map for 5-second operational triage */}
       <SectionCard
         title={operatingHeadline}
         description="Live status across app services, active notices, update rules, and cloud intelligence. Click any card to edit."
@@ -679,6 +669,16 @@ export function OverviewSection({
           />
         </div>
       </SectionCard>
+
+      {/* Geographic Activity (Nigeria) */}
+      <NigeriaActivityMap
+        geoActivity={analyticsData?.geoActivity ?? null}
+        loading={analyticsLoading}
+        error={analyticsError}
+        collectionEnabled={analyticsData?.collectionEnabled ?? true}
+        pausedReason={analyticsData?.pausedReason ?? ""}
+        onRefresh={onRefreshAnalytics}
+      />
 
       {!isClientCompatible && (
         <AlertBanner
