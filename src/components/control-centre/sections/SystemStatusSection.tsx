@@ -15,7 +15,7 @@ import {
   getStatusRangeLabels,
   type IncidentStatusFilter,
 } from "@/lib/control-centre/system-status";
-import { formatLocalDateTime, getBrowserTimeZoneLabel } from "@/lib/control-centre/format-datetime";
+import { formatLocalDateTime } from "@/lib/control-centre/format-datetime";
 import {
   AlertBanner,
   InfoTooltip,
@@ -23,6 +23,7 @@ import {
   StatusBadge,
   formatDurationHuman,
 } from "@/components/control-centre/ui/AdminPrimitives";
+import { LaterboxSelect } from "@/components/control-centre/ui/LaterboxPickers";
 import {
   StatusTimelineBar,
   StatusTimelineLegend,
@@ -75,7 +76,6 @@ export function SystemStatusSection({
     [data?.incidents, incidentStatusFilter, incidentServiceFilter]
   );
 
-  const tzLabel = React.useMemo(() => getBrowserTimeZoneLabel(), []);
   const platformMeta = getPlatformStatusMeta(data?.overallStatus);
   const { periodLabel } = getStatusRangeLabels(range);
 
@@ -118,7 +118,7 @@ export function SystemStatusSection({
         description={
           data
             ? `${periodLabel} · Last check ${formatRelativeAge(data.lastCheckedAtIso, nowMs)}${
-                data.lastCheckedAtIso ? ` (${formatLocalDateTime(data.lastCheckedAtIso)} ${tzLabel})` : ""
+                data.lastCheckedAtIso ? ` (${formatLocalDateTime(data.lastCheckedAtIso)})` : ""
               } · Auto-refreshes every 5 min`
             : "Historical health and real-time diagnostics across Laterbox services."
         }
@@ -359,7 +359,7 @@ export function SystemStatusSection({
       {data && (
         <SectionCard
           title="Recent Incidents & Degradation Events"
-          description={`Tracked across the last ${data.retentionDays} days of monitoring history (timestamps displayed in ${tzLabel}).`}
+          description={`Tracked across the last ${data.retentionDays} days of monitoring history (timestamps displayed in WAT).`}
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <div
@@ -393,19 +393,21 @@ export function SystemStatusSection({
                 })}
               </div>
 
-              <select
-                aria-label="Filter incidents by service"
-                value={incidentServiceFilter}
-                onChange={(e) => setIncidentServiceFilter(e.target.value)}
-                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] text-[var(--text-primary)]"
-              >
-                <option value="all">All services</option>
-                {data.services.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+              <div className="w-44">
+                <LaterboxSelect
+                  compact
+                  ariaLabel="Filter incidents by service"
+                  value={incidentServiceFilter}
+                  options={[
+                    { value: "all", label: "All services" },
+                    ...data.services.map((s) => ({
+                      value: s.id,
+                      label: s.name,
+                    })),
+                  ]}
+                  onChange={setIncidentServiceFilter}
+                />
+              </div>
             </div>
           }
         >

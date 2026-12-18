@@ -1,7 +1,6 @@
 import {
   browserDateTimeInputToIso,
   formatLocalDateTime,
-  getBrowserTimeZoneLabel,
   isoToBrowserDateTimeInput,
 } from "./format-datetime.ts";
 import type {
@@ -217,13 +216,12 @@ export function isNoticeActiveNow(
 }
 
 export function formatScheduleSummary(schedule: NoticeScheduleFieldsState): string {
-  const tzLabel = getBrowserTimeZoneLabel();
   const startText = schedule.starts_at
-    ? `Starts ${formatLocalDateTime(schedule.starts_at)} (${tzLabel})`
+    ? `Starts ${formatLocalDateTime(schedule.starts_at)}`
     : "Starts immediately";
   const endSource = schedule.ends_at || schedule.expires_at;
   if (endSource) {
-    return `${startText} • Ends ${formatLocalDateTime(endSource)} (${tzLabel})`;
+    return `${startText} • Ends ${formatLocalDateTime(endSource)}`;
   }
   if ((schedule.duration_hours ?? 0) > 0) {
     return `${startText} • Lasts ${schedule.duration_hours}h`;

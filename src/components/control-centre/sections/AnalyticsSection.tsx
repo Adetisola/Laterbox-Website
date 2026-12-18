@@ -8,11 +8,22 @@ import type {
   AnalyticsTrendPoint,
   ConfigPayload,
 } from "@/lib/control-centre/types";
-import { formatDateTime, formatTime } from "@/lib/control-centre/format-datetime";
+import {
+  formatAnalyticsBucketLabel,
+  formatAnalyticsBucketShortLabel,
+  formatDateTime,
+} from "@/lib/control-centre/format-datetime";
+import { LaterboxSelect } from "@/components/control-centre/ui/LaterboxPickers";
 
-function formatLagosBucketLabel(timestampIso: string | undefined, fallback: string, range: AnalyticsRange): string {
+function formatBucketLabel(timestampIso: string | undefined, fallback: string, range: AnalyticsRange): string {
   if (!timestampIso) return fallback;
-  const formatted = range === "24h" ? formatTime(timestampIso) : formatDateTime(timestampIso);
+  const formatted = formatAnalyticsBucketLabel(timestampIso, range);
+  return formatted === "—" ? fallback : formatted;
+}
+
+function formatBucketAxisLabel(timestampIso: string | undefined, fallback: string, range: AnalyticsRange): string {
+  if (!timestampIso) return fallback;
+  const formatted = formatAnalyticsBucketShortLabel(timestampIso, range);
   return formatted === "—" ? fallback : formatted;
 }
 import { resolveAnalyticsControlPresentation } from "@/lib/control-centre/analytics-status";
@@ -162,7 +173,7 @@ export function AnalyticsSection({
         title="App Activity & Usage"
         description={
           data
-            ? `${periodLabel} • Auto-refreshes every 5 min • Updated ${formatDateTime(data.generatedAt)} WAT${
+            ? `${periodLabel} • Auto-refreshes every 5 min • Updated ${formatDateTime(data.generatedAt)}${
                 dq?.cacheStatus === "hit" ? " (cached)" : ""
               }`
             : "Built-in, privacy-safe usage and reliability summary from Laterbox installations."
@@ -363,8 +374,8 @@ export function AnalyticsSection({
         description={`Sessions started = new app foreground. Sessions active = sessions overlapping this ${bucketUnitLabel}. Screens opened = navigations during those sessions.`}
         tooltip={
           range === "24h"
-            ? "Hourly buckets across the last 24 hours, displayed in West Africa Time (WAT)."
-            : "Daily buckets grouped by UTC calendar day (shown at 01:00 WAT). Active installs above use a rolling 24h/4d/7d/30d cutoff so 7d matches WAU and 30d matches MAU."
+            ? "Hourly buckets across the last 24 hours, displayed in West Africa Time (WAT) with Today / Yesterday labels."
+            : "Full-day calendar buckets across the selected range. Active installs above use a rolling 24h/4d/7d/30d cutoff so 7d matches WAU and 30d matches MAU."
         }
       >
         {trend.length === 0 ? (
@@ -990,7 +1001,7 @@ function TrendChart({
                   onClick={() => setSelectedIndex(idx)}
                 >
                   <title>
-                    {`${formatLagosBucketLabel(point.timestampIso, point.bucketLabel, range)} WAT: ${point.sessionsStarted} sessions started, ${activeCount} sessions active, ${point.screenViews} screens opened, ${point.featureUses} features used`}
+                    {`${formatBucketLabel(point.timestampIso, point.bucketLabel, range)}${range === "24h" ? " WAT" : ""}: ${point.sessionsStarted} sessions started, ${activeCount} sessions active, ${point.screenViews} screens opened, ${point.featureUses} features used`}
                   </title>
                 </rect>
                 {showLabel && (
@@ -1004,7 +1015,7 @@ function TrendChart({
                         : "fill-[var(--text-tertiary)]"
                     }`}
                   >
-                    {formatLagosBucketLabel(point.timestampIso, point.bucketLabel, range)}
+                    {formatBucketAxisLabel(point.timestampIso, point.bucketLabel, range)}
                   </text>
                 )}
               </g>
@@ -1018,23 +1029,23 @@ function TrendChart({
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-[var(--text-primary)]">
-              Selected time bucket (WAT): {formatLagosBucketLabel(selectedPoint.timestampIso, selectedPoint.bucketLabel, range)}
+              Selected {range === "24h" ? "time bucket (WAT)" : "day"}: {formatBucketLabel(selectedPoint.timestampIso, selectedPoint.bucketLabel, range)}
             </span>
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
-              <span>Inspect WAT bucket:</span>
-              <select
-                aria-label="Inspect chart time bucket (WAT)"
-                value={safeIdx}
-                onChange={(e) => setSelectedIndex(Number(e.target.value))}
-                className="min-h-[44px] sm:min-h-0 rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 py-2 sm:py-0.5 text-xs text-[var(--text-primary)]"
-              >
-                {points.map((pt, idx) => (
-                  <option key={pt.timestampIso} value={idx}>
-                    {formatLagosBucketLabel(pt.timestampIso, pt.bucketLabel, range)} WAT
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+              <span>Inspect {range === "24h" ? "hour" : "day"}:</span>
+              <div className="w-52">
+                <LaterboxSelect
+                  compact
+                  ariaLabel="Inspect chart time bucket"
+                  value={String(safeIdx)}
+                  options={points.map((pt, idx) => ({
+                    value: String(idx),
+                    label: `${formatBucketLabel(pt.timestampIso, pt.bucketLabel, range)}${range === "24h" ? " WAT" : ""}`,
+                  }))}
+                  onChange={(val) => setSelectedIndex(Number(val))}
+                />
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">

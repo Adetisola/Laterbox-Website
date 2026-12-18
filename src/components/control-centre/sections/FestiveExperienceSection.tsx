@@ -16,6 +16,21 @@ import {
   StatusBadge,
   inputClassName,
 } from "@/components/control-centre/ui/AdminPrimitives";
+import {
+  LaterboxMonthDayPicker,
+  LaterboxSelect,
+} from "@/components/control-centre/ui/LaterboxPickers";
+import { formatDateTime } from "@/lib/control-centre/format-datetime";
+
+const LEAD_DAYS_OPTIONS = [1, 2, 3, 5, 7, 10, 14, 21, 30].map((d) => ({
+  value: String(d),
+  label: `${d} ${d === 1 ? "day" : "days"}${d === 7 ? " (Default)" : ""}`,
+}));
+
+const HEADER_ROTATION_OPTIONS = [4, 5, 6, 8, 10, 12, 15, 20, 30].map((s) => ({
+  value: String(s),
+  label: `${s} seconds${s === 8 ? " (Default)" : ""}`,
+}));
 
 interface FestiveExperienceSectionProps {
   config: ConfigPayload;
@@ -120,12 +135,7 @@ export function FestiveExperienceSection({
     previewKind !== null ? "Preview-only" : scheduleStatus.stateLabel;
 
   const publishedDateFormatted = published?.publishedAt
-    ? new Date(published.publishedAt).toLocaleString("en-US", {
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
+    ? formatDateTime(published.publishedAt)
     : "Not yet published";
 
   return (
@@ -264,21 +274,20 @@ export function FestiveExperienceSection({
                   htmlFor="field-festiveExperience.christmas.startMonthDay"
                   className="block text-xs font-medium text-[var(--text-primary)] mb-1"
                 >
-                  Campaign Start (MM-DD, local)
+                  Campaign Start
                 </label>
-                <input
+                <LaterboxMonthDayPicker
                   id="field-festiveExperience.christmas.startMonthDay"
-                  type="text"
+                  ariaLabel="Campaign Start date"
                   value={fe.christmas.startMonthDay}
                   disabled={!backendSupportsFestive}
-                  onChange={(e) =>
+                  hasError={Boolean(fieldErrors["festiveExperience.christmas.startMonthDay"])}
+                  onChange={(nextVal) =>
                     updateFestive((prev) => ({
                       ...prev,
-                      christmas: { ...prev.christmas, startMonthDay: e.target.value },
+                      christmas: { ...prev.christmas, startMonthDay: nextVal },
                     }))
                   }
-                  placeholder="12-18"
-                  className={inputClassName()}
                 />
                 {fieldErrors["festiveExperience.christmas.startMonthDay"] && (
                   <p className="mt-1 text-xs text-[var(--status-danger)]">
@@ -291,21 +300,20 @@ export function FestiveExperienceSection({
                   htmlFor="field-festiveExperience.christmas.endMonthDay"
                   className="block text-xs font-medium text-[var(--text-primary)] mb-1"
                 >
-                  Campaign End (MM-DD, local inclusive)
+                  Campaign End (inclusive)
                 </label>
-                <input
+                <LaterboxMonthDayPicker
                   id="field-festiveExperience.christmas.endMonthDay"
-                  type="text"
+                  ariaLabel="Campaign End date"
                   value={fe.christmas.endMonthDay}
                   disabled={!backendSupportsFestive}
-                  onChange={(e) =>
+                  hasError={Boolean(fieldErrors["festiveExperience.christmas.endMonthDay"])}
+                  onChange={(nextVal) =>
                     updateFestive((prev) => ({
                       ...prev,
-                      christmas: { ...prev.christmas, endMonthDay: e.target.value },
+                      christmas: { ...prev.christmas, endMonthDay: nextVal },
                     }))
                   }
-                  placeholder="12-26"
-                  className={inputClassName()}
                 />
                 {fieldErrors["festiveExperience.christmas.endMonthDay"] && (
                   <p className="mt-1 text-xs text-[var(--status-danger)]">
@@ -340,21 +348,20 @@ export function FestiveExperienceSection({
                   htmlFor="field-festiveExperience.winterAtmosphere.startMonthDay"
                   className="block text-xs font-medium text-[var(--text-primary)] mb-1"
                 >
-                  Winter Start (MM-DD)
+                  Winter Start
                 </label>
-                <input
+                <LaterboxMonthDayPicker
                   id="field-festiveExperience.winterAtmosphere.startMonthDay"
-                  type="text"
+                  ariaLabel="Winter Start date"
                   value={fe.winterAtmosphere.startMonthDay}
                   disabled={!backendSupportsFestive}
-                  onChange={(e) =>
+                  hasError={Boolean(fieldErrors["festiveExperience.winterAtmosphere.startMonthDay"])}
+                  onChange={(nextVal) =>
                     updateFestive((prev) => ({
                       ...prev,
-                      winterAtmosphere: { ...prev.winterAtmosphere, startMonthDay: e.target.value },
+                      winterAtmosphere: { ...prev.winterAtmosphere, startMonthDay: nextVal },
                     }))
                   }
-                  placeholder="12-18"
-                  className={inputClassName()}
                 />
                 {fieldErrors["festiveExperience.winterAtmosphere.startMonthDay"] && (
                   <p className="mt-1 text-xs text-[var(--status-danger)]">
@@ -367,21 +374,20 @@ export function FestiveExperienceSection({
                   htmlFor="field-festiveExperience.winterAtmosphere.endMonthDay"
                   className="block text-xs font-medium text-[var(--text-primary)] mb-1"
                 >
-                  Winter End (MM-DD, inclusive)
+                  Winter End (inclusive)
                 </label>
-                <input
+                <LaterboxMonthDayPicker
                   id="field-festiveExperience.winterAtmosphere.endMonthDay"
-                  type="text"
+                  ariaLabel="Winter End date"
                   value={fe.winterAtmosphere.endMonthDay}
                   disabled={!backendSupportsFestive}
-                  onChange={(e) =>
+                  hasError={Boolean(fieldErrors["festiveExperience.winterAtmosphere.endMonthDay"])}
+                  onChange={(nextVal) =>
                     updateFestive((prev) => ({
                       ...prev,
-                      winterAtmosphere: { ...prev.winterAtmosphere, endMonthDay: e.target.value },
+                      winterAtmosphere: { ...prev.winterAtmosphere, endMonthDay: nextVal },
                     }))
                   }
-                  placeholder="01-01"
-                  className={inputClassName()}
                 />
                 {fieldErrors["festiveExperience.winterAtmosphere.endMonthDay"] && (
                   <p className="mt-1 text-xs text-[var(--status-danger)]">
@@ -533,20 +539,19 @@ export function FestiveExperienceSection({
                   htmlFor="field-festiveExperience.christmas.greetingStartMonthDay"
                   className="block text-xs font-medium text-[var(--text-primary)] mb-1"
                 >
-                  Greeting Start (MM-DD)
+                  Greeting Start
                 </label>
-                <input
+                <LaterboxMonthDayPicker
                   id="field-festiveExperience.christmas.greetingStartMonthDay"
-                  type="text"
+                  ariaLabel="Greeting Start date"
                   value={fe.christmas.greetingStartMonthDay}
                   disabled={!backendSupportsFestive}
-                  onChange={(e) =>
+                  onChange={(nextVal) =>
                     updateFestive((prev) => ({
                       ...prev,
-                      christmas: { ...prev.christmas, greetingStartMonthDay: e.target.value },
+                      christmas: { ...prev.christmas, greetingStartMonthDay: nextVal },
                     }))
                   }
-                  className={inputClassName()}
                 />
               </div>
               <div>
@@ -554,20 +559,19 @@ export function FestiveExperienceSection({
                   htmlFor="field-festiveExperience.christmas.greetingEndMonthDay"
                   className="block text-xs font-medium text-[var(--text-primary)] mb-1"
                 >
-                  Greeting End (MM-DD)
+                  Greeting End
                 </label>
-                <input
+                <LaterboxMonthDayPicker
                   id="field-festiveExperience.christmas.greetingEndMonthDay"
-                  type="text"
+                  ariaLabel="Greeting End date"
                   value={fe.christmas.greetingEndMonthDay}
                   disabled={!backendSupportsFestive}
-                  onChange={(e) =>
+                  onChange={(nextVal) =>
                     updateFestive((prev) => ({
                       ...prev,
-                      christmas: { ...prev.christmas, greetingEndMonthDay: e.target.value },
+                      christmas: { ...prev.christmas, greetingEndMonthDay: nextVal },
                     }))
                   }
-                  className={inputClassName()}
                 />
               </div>
             </div>
@@ -762,28 +766,36 @@ export function FestiveExperienceSection({
                   htmlFor="field-festiveExperience.newYear.countdown.leadDays"
                   className="block text-xs font-medium text-[var(--text-primary)] mb-1"
                 >
-                  Countdown Lead Time (days, default 7)
+                  Countdown Lead Time
                 </label>
-                <input
+                <LaterboxSelect
                   id="field-festiveExperience.newYear.countdown.leadDays"
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={fe.newYear.countdown.leadDays}
+                  ariaLabel="Countdown Lead Time"
+                  value={String(fe.newYear.countdown.leadDays)}
                   disabled={!backendSupportsFestive}
-                  onChange={(e) =>
+                  options={
+                    LEAD_DAYS_OPTIONS.some((o) => o.value === String(fe.newYear.countdown.leadDays))
+                      ? LEAD_DAYS_OPTIONS
+                      : [
+                          ...LEAD_DAYS_OPTIONS,
+                          {
+                            value: String(fe.newYear.countdown.leadDays),
+                            label: `${fe.newYear.countdown.leadDays} days`,
+                          },
+                        ].sort((a, b) => Number(a.value) - Number(b.value))
+                  }
+                  onChange={(val) =>
                     updateFestive((prev) => ({
                       ...prev,
                       newYear: {
                         ...prev.newYear,
                         countdown: {
                           ...prev.newYear.countdown,
-                          leadDays: Math.max(1, Math.min(30, Number(e.target.value) || 7)),
+                          leadDays: Number(val) || 7,
                         },
                       },
                     }))
                   }
-                  className={inputClassName()}
                 />
               </div>
               <div>
@@ -791,31 +803,38 @@ export function FestiveExperienceSection({
                   htmlFor="field-festiveExperience.newYear.countdown.headerRotationIntervalSeconds"
                   className="block text-xs font-medium text-[var(--text-primary)] mb-1"
                 >
-                  Header Rotation Interval (seconds, default 8)
+                  Header Rotation Interval
                 </label>
-                <input
+                <LaterboxSelect
                   id="field-festiveExperience.newYear.countdown.headerRotationIntervalSeconds"
-                  type="number"
-                  min={4}
-                  max={30}
-                  value={fe.newYear.countdown.headerRotationIntervalSeconds}
+                  ariaLabel="Header Rotation Interval"
+                  value={String(fe.newYear.countdown.headerRotationIntervalSeconds)}
                   disabled={!backendSupportsFestive}
-                  onChange={(e) =>
+                  options={
+                    HEADER_ROTATION_OPTIONS.some(
+                      (o) => o.value === String(fe.newYear.countdown.headerRotationIntervalSeconds)
+                    )
+                      ? HEADER_ROTATION_OPTIONS
+                      : [
+                          ...HEADER_ROTATION_OPTIONS,
+                          {
+                            value: String(fe.newYear.countdown.headerRotationIntervalSeconds),
+                            label: `${fe.newYear.countdown.headerRotationIntervalSeconds} seconds`,
+                          },
+                        ].sort((a, b) => Number(a.value) - Number(b.value))
+                  }
+                  onChange={(val) =>
                     updateFestive((prev) => ({
                       ...prev,
                       newYear: {
                         ...prev.newYear,
                         countdown: {
                           ...prev.newYear.countdown,
-                          headerRotationIntervalSeconds: Math.max(
-                            4,
-                            Math.min(30, Number(e.target.value) || 8)
-                          ),
+                          headerRotationIntervalSeconds: Number(val) || 8,
                         },
                       },
                     }))
                   }
-                  className={inputClassName()}
                 />
               </div>
             </div>

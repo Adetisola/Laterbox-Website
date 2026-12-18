@@ -6,7 +6,7 @@ import {
   getServiceStatusMeta,
   getStatusTimelineMarkers,
 } from "@/lib/control-centre/system-status";
-import { formatLocalDateTime, getBrowserTimeZoneLabel } from "@/lib/control-centre/format-datetime";
+import { formatLocalDateTime } from "@/lib/control-centre/format-datetime";
 
 interface StatusTimelineBarProps {
   segments: TimelineSegment[];
@@ -59,7 +59,6 @@ export function StatusTimelineBar({
 }: StatusTimelineBarProps) {
   const [activeIdx, setActiveIdx] = React.useState<number | null>(null);
   const markers = React.useMemo(() => getStatusTimelineMarkers(range), [range]);
-  const tzLabel = React.useMemo(() => getBrowserTimeZoneLabel(), []);
 
   const selected = activeIdx !== null ? segments[activeIdx] ?? null : null;
   const selectedMeta = selected ? getServiceStatusMeta(selected.status) : null;
@@ -154,7 +153,7 @@ export function StatusTimelineBar({
           <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] font-mono-meta text-[var(--text-tertiary)]">
             {selected && selectedMeta ? (
               <span className="truncate text-[var(--text-primary)]">
-                {formatLocalDateTime(selected.startIso)} ({tzLabel}) · {selectedMeta.label}
+                {formatLocalDateTime(selected.startIso)} · {selectedMeta.label}
               </span>
             ) : (
               <span>
@@ -177,7 +176,7 @@ export function StatusTimelineBar({
               {selected.monitoringError ? " (Monitoring probe error)" : ""}
             </span>
             <span className="font-mono-meta text-[10px] text-[var(--text-secondary)]">
-              {formatLocalDateTime(selected.startIso)} – {formatLocalDateTime(selected.endIso)} ({tzLabel})
+              {formatLocalDateTime(selected.startIso)} – {formatLocalDateTime(selected.endIso)}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[var(--text-secondary)]">

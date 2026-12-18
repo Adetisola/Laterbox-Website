@@ -14,6 +14,7 @@ import {
   StatusBadge,
   inputClassName,
 } from "@/components/control-centre/ui/AdminPrimitives";
+import { LaterboxSelect } from "@/components/control-centre/ui/LaterboxPickers";
 
 import {
   applyMonitorRecommendationToggle,
@@ -360,11 +361,29 @@ export function VersionPolicySection({
                   }
                   error={minErr}
                 >
-                  <select
+                  <LaterboxSelect
                     id="field-versionPolicy.minimumSupportedVersionCode"
+                    ariaLabel="Minimum supported release"
                     value={selectedMinValue}
-                    onChange={(e) => {
-                      const chosenCode = Number(e.target.value) || 0;
+                    placeholder="Select published production release…"
+                    hasError={Boolean(minErr)}
+                    options={[
+                      ...(selectedMinValue !== "" &&
+                      !findReleaseByVersionCode(productionReleases, Number(selectedMinValue))
+                        ? [
+                            {
+                              value: selectedMinValue,
+                              label: `${vp.minimumSupportedTag || `Build ${selectedMinValue}`} (Unavailable)`,
+                            },
+                          ]
+                        : []),
+                      ...productionReleases.map((rel) => ({
+                        value: String(rel.versionCode),
+                        label: formatReleaseOptionLabel(rel),
+                      })),
+                    ]}
+                    onChange={(val) => {
+                      const chosenCode = Number(val) || 0;
                       const rel = findReleaseByVersionCode(productionReleases, chosenCode);
                       onChange((prev) => ({
                         ...prev,
@@ -375,23 +394,7 @@ export function VersionPolicySection({
                         },
                       }));
                     }}
-                    className={inputClassName(Boolean(minErr))}
-                  >
-                    <option value="" disabled>
-                      Select published production release…
-                    </option>
-                    {selectedMinValue !== "" &&
-                    !findReleaseByVersionCode(productionReleases, Number(selectedMinValue)) ? (
-                      <option value={selectedMinValue}>
-                        {vp.minimumSupportedTag || `Build ${selectedMinValue}`} (Unavailable)
-                      </option>
-                    ) : null}
-                    {productionReleases.map((rel) => (
-                      <option key={rel.tagName} value={String(rel.versionCode)}>
-                        {formatReleaseOptionLabel(rel)}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </FormField>
 
                 {recommendationEnabled && (
@@ -405,11 +408,29 @@ export function VersionPolicySection({
                     }
                     error={recErr}
                   >
-                    <select
+                    <LaterboxSelect
                       id="field-versionPolicy.recommendedVersionCode"
+                      ariaLabel="Recommended release"
                       value={selectedRecValue}
-                      onChange={(e) => {
-                        const chosenCode = Number(e.target.value) || 0;
+                      placeholder="Select published production release…"
+                      hasError={Boolean(recErr)}
+                      options={[
+                        ...(selectedRecValue !== "" &&
+                        !findReleaseByVersionCode(productionReleases, Number(selectedRecValue))
+                          ? [
+                              {
+                                value: selectedRecValue,
+                                label: `${vp.recommendedTag || `Build ${selectedRecValue}`} (Unavailable)`,
+                              },
+                            ]
+                          : []),
+                        ...productionReleases.map((rel) => ({
+                          value: String(rel.versionCode),
+                          label: formatReleaseOptionLabel(rel),
+                        })),
+                      ]}
+                      onChange={(val) => {
+                        const chosenCode = Number(val) || 0;
                         const rel = findReleaseByVersionCode(productionReleases, chosenCode);
                         onChange((prev) => ({
                           ...prev,
@@ -420,23 +441,7 @@ export function VersionPolicySection({
                           },
                         }));
                       }}
-                      className={inputClassName(Boolean(recErr))}
-                    >
-                      <option value="" disabled>
-                        Select published production release…
-                      </option>
-                      {selectedRecValue !== "" &&
-                      !findReleaseByVersionCode(productionReleases, Number(selectedRecValue)) ? (
-                        <option value={selectedRecValue}>
-                          {vp.recommendedTag || `Build ${selectedRecValue}`} (Unavailable)
-                        </option>
-                      ) : null}
-                      {productionReleases.map((rel) => (
-                        <option key={rel.tagName} value={String(rel.versionCode)}>
-                          {formatReleaseOptionLabel(rel)}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </FormField>
                 )}
               </div>

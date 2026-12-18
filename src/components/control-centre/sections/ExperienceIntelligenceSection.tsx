@@ -17,6 +17,33 @@ import {
   formatDurationHuman,
   inputClassName,
 } from "@/components/control-centre/ui/AdminPrimitives";
+import { LaterboxSelect } from "@/components/control-centre/ui/LaterboxPickers";
+
+const EI_FAILURE_THRESHOLD_OPTIONS = [2, 3, 4, 5, 6, 8, 10, 15, 20].map((n) => ({
+  value: String(n),
+  label: `${n} consecutive failures${n === 4 ? " (Default)" : ""}`,
+}));
+
+const EI_COOLDOWN_SEC_OPTIONS = [5, 10, 15, 20, 30, 45, 60, 120, 180, 300, 600].map((s) => ({
+  value: String(s),
+  label: s >= 60 ? `${s / 60} ${s === 60 ? "minute" : "minutes"} (${s}s)` : `${s} seconds`,
+}));
+
+const EI_QUOTA_COOLDOWN_OPTIONS = [5, 10, 15, 20, 30, 45, 60, 120, 180, 300].map((s) => ({
+  value: String(s),
+  label: s >= 60 ? `${s / 60} ${s === 60 ? "minute" : "minutes"} (${s}s)` : `${s} seconds`,
+}));
+
+const EI_TTL_SEC_OPTIONS = [
+  { value: "60", label: "1 minute (60s)" },
+  { value: "300", label: "5 minutes (300s)" },
+  { value: "900", label: "15 minutes (900s)" },
+  { value: "1800", label: "30 minutes (Default)" },
+  { value: "3600", label: "1 hour (3600s)" },
+  { value: "7200", label: "2 hours (7200s)" },
+  { value: "21600", label: "6 hours (21600s)" },
+  { value: "86400", label: "24 hours (86400s)" },
+];
 
 interface ExperienceIntelligenceSectionProps {
   data: EiAdminOverview | null;
@@ -775,68 +802,98 @@ export function ExperienceIntelligenceSection({
               error={fieldErrors["intelligence.circuitFailureThreshold"]}
               helperText="Consecutive upstream failures before opening circuit (2–20)."
             >
-              <input
+              <LaterboxSelect
                 id="field-intelligence.circuitFailureThreshold"
-                type="number"
-                min={2}
-                max={20}
-                value={draftIntel.circuitFailureThreshold}
-                onChange={(e) => {
-                  const v = Number.parseInt(e.target.value, 10);
+                ariaLabel="Circuit Failure Threshold"
+                value={String(draftIntel.circuitFailureThreshold)}
+                hasError={Boolean(fieldErrors["intelligence.circuitFailureThreshold"])}
+                options={
+                  EI_FAILURE_THRESHOLD_OPTIONS.some(
+                    (o) => o.value === String(draftIntel.circuitFailureThreshold)
+                  )
+                    ? EI_FAILURE_THRESHOLD_OPTIONS
+                    : [
+                        ...EI_FAILURE_THRESHOLD_OPTIONS,
+                        {
+                          value: String(draftIntel.circuitFailureThreshold),
+                          label: `${draftIntel.circuitFailureThreshold} consecutive failures`,
+                        },
+                      ].sort((a, b) => Number(a.value) - Number(b.value))
+                }
+                onChange={(val) =>
                   updateIntel((curr) => ({
                     ...curr,
-                    circuitFailureThreshold: Number.isFinite(v) ? Math.min(20, Math.max(2, v)) : 4,
-                  }));
-                }}
-                className={`${inputClassName(Boolean(fieldErrors["intelligence.circuitFailureThreshold"]))} font-mono-meta`}
+                    circuitFailureThreshold: Number(val) || 4,
+                  }))
+                }
               />
             </FormField>
 
             <FormField
-              label="Circuit Cooldown (seconds)"
+              label="Circuit Cooldown"
               htmlFor="field-intelligence.circuitCooldownSec"
               tooltip="How long an open model circuit stays bypassed before allowing a probe request."
               error={fieldErrors["intelligence.circuitCooldownSec"]}
               helperText={`Currently ${formatDurationHuman(draftIntel.circuitCooldownSec)} (5–600s).`}
             >
-              <input
+              <LaterboxSelect
                 id="field-intelligence.circuitCooldownSec"
-                type="number"
-                min={5}
-                max={600}
-                value={draftIntel.circuitCooldownSec}
-                onChange={(e) => {
-                  const v = Number.parseFloat(e.target.value);
+                ariaLabel="Circuit Cooldown"
+                value={String(draftIntel.circuitCooldownSec)}
+                hasError={Boolean(fieldErrors["intelligence.circuitCooldownSec"])}
+                options={
+                  EI_COOLDOWN_SEC_OPTIONS.some(
+                    (o) => o.value === String(draftIntel.circuitCooldownSec)
+                  )
+                    ? EI_COOLDOWN_SEC_OPTIONS
+                    : [
+                        ...EI_COOLDOWN_SEC_OPTIONS,
+                        {
+                          value: String(draftIntel.circuitCooldownSec),
+                          label: `${formatDurationHuman(draftIntel.circuitCooldownSec)} (${draftIntel.circuitCooldownSec}s)`,
+                        },
+                      ].sort((a, b) => Number(a.value) - Number(b.value))
+                }
+                onChange={(val) =>
                   updateIntel((curr) => ({
                     ...curr,
-                    circuitCooldownSec: Number.isFinite(v) ? Math.min(600, Math.max(5, v)) : 45,
-                  }));
-                }}
-                className={`${inputClassName(Boolean(fieldErrors["intelligence.circuitCooldownSec"]))} font-mono-meta`}
+                    circuitCooldownSec: Number(val) || 45,
+                  }))
+                }
               />
             </FormField>
 
             <FormField
-              label="Project Quota Cooldown (seconds)"
+              label="Project Quota Cooldown"
               htmlFor="field-intelligence.projectQuotaCooldownSec"
               tooltip="Project-wide pause after upstream quota exhaustion (HTTP 429) to avoid hammering rate limits."
               error={fieldErrors["intelligence.projectQuotaCooldownSec"]}
               helperText={`Currently ${formatDurationHuman(draftIntel.projectQuotaCooldownSec)} (5–300s).`}
             >
-              <input
+              <LaterboxSelect
                 id="field-intelligence.projectQuotaCooldownSec"
-                type="number"
-                min={5}
-                max={300}
-                value={draftIntel.projectQuotaCooldownSec}
-                onChange={(e) => {
-                  const v = Number.parseFloat(e.target.value);
+                ariaLabel="Project Quota Cooldown"
+                value={String(draftIntel.projectQuotaCooldownSec)}
+                hasError={Boolean(fieldErrors["intelligence.projectQuotaCooldownSec"])}
+                options={
+                  EI_QUOTA_COOLDOWN_OPTIONS.some(
+                    (o) => o.value === String(draftIntel.projectQuotaCooldownSec)
+                  )
+                    ? EI_QUOTA_COOLDOWN_OPTIONS
+                    : [
+                        ...EI_QUOTA_COOLDOWN_OPTIONS,
+                        {
+                          value: String(draftIntel.projectQuotaCooldownSec),
+                          label: `${formatDurationHuman(draftIntel.projectQuotaCooldownSec)} (${draftIntel.projectQuotaCooldownSec}s)`,
+                        },
+                      ].sort((a, b) => Number(a.value) - Number(b.value))
+                }
+                onChange={(val) =>
                   updateIntel((curr) => ({
                     ...curr,
-                    projectQuotaCooldownSec: Number.isFinite(v) ? Math.min(300, Math.max(5, v)) : 20,
-                  }));
-                }}
-                className={`${inputClassName(Boolean(fieldErrors["intelligence.projectQuotaCooldownSec"]))} font-mono-meta`}
+                    projectQuotaCooldownSec: Number(val) || 20,
+                  }))
+                }
               />
             </FormField>
 
@@ -979,45 +1036,64 @@ export function ExperienceIntelligenceSection({
               helperText={`Currently ${formatDurationHuman(draftIntel.homepageCompositionTtlSec ?? 1800)}.`}
               error={fieldErrors["intelligence.homepageCompositionTtlSec"]}
             >
-              <input
+              <LaterboxSelect
                 id="field-intelligence.homepageCompositionTtlSec"
-                type="number"
-                min={60}
-                max={604800}
-                value={draftIntel.homepageCompositionTtlSec ?? 1800}
-                onChange={(e) => {
-                  const v = Number.parseInt(e.target.value, 10);
+                ariaLabel="Homepage Composition TTL"
+                value={String(draftIntel.homepageCompositionTtlSec ?? 1800)}
+                hasError={Boolean(fieldErrors["intelligence.homepageCompositionTtlSec"])}
+                options={
+                  EI_TTL_SEC_OPTIONS.some(
+                    (o) => o.value === String(draftIntel.homepageCompositionTtlSec ?? 1800)
+                  )
+                    ? EI_TTL_SEC_OPTIONS
+                    : [
+                        ...EI_TTL_SEC_OPTIONS,
+                        {
+                          value: String(draftIntel.homepageCompositionTtlSec ?? 1800),
+                          label: `${formatDurationHuman(draftIntel.homepageCompositionTtlSec ?? 1800)} (${draftIntel.homepageCompositionTtlSec ?? 1800}s)`,
+                        },
+                      ].sort((a, b) => Number(a.value) - Number(b.value))
+                }
+                onChange={(val) =>
                   updateIntel((curr) => ({
                     ...curr,
-                    homepageCompositionTtlSec: Number.isFinite(v) ? Math.max(60, v) : 1800,
-                  }));
-                }}
-                className={`${inputClassName(Boolean(fieldErrors["intelligence.homepageCompositionTtlSec"]))} font-mono-meta`}
+                    homepageCompositionTtlSec: Number(val) || 1800,
+                  }))
+                }
               />
             </FormField>
             <FormField
-              label="Understanding Refresh Interval (s)"
+              label="Understanding Refresh Interval"
               htmlFor="field-intelligence.userUnderstandingRefreshIntervalSec"
               tooltip="Minimum interval between cloud taste-profile refreshes for a single user."
               helperText={`Currently ${formatDurationHuman(draftIntel.userUnderstandingRefreshIntervalSec ?? 1800)}.`}
               error={fieldErrors["intelligence.userUnderstandingRefreshIntervalSec"]}
             >
-              <input
+              <LaterboxSelect
                 id="field-intelligence.userUnderstandingRefreshIntervalSec"
-                type="number"
-                min={60}
-                max={604800}
-                value={draftIntel.userUnderstandingRefreshIntervalSec ?? 1800}
-                onChange={(e) => {
-                  const v = Number.parseInt(e.target.value, 10);
+                ariaLabel="Understanding Refresh Interval"
+                value={String(draftIntel.userUnderstandingRefreshIntervalSec ?? 1800)}
+                hasError={Boolean(fieldErrors["intelligence.userUnderstandingRefreshIntervalSec"])}
+                options={
+                  EI_TTL_SEC_OPTIONS.some(
+                    (o) =>
+                      o.value === String(draftIntel.userUnderstandingRefreshIntervalSec ?? 1800)
+                  )
+                    ? EI_TTL_SEC_OPTIONS
+                    : [
+                        ...EI_TTL_SEC_OPTIONS,
+                        {
+                          value: String(draftIntel.userUnderstandingRefreshIntervalSec ?? 1800),
+                          label: `${formatDurationHuman(draftIntel.userUnderstandingRefreshIntervalSec ?? 1800)} (${draftIntel.userUnderstandingRefreshIntervalSec ?? 1800}s)`,
+                        },
+                      ].sort((a, b) => Number(a.value) - Number(b.value))
+                }
+                onChange={(val) =>
                   updateIntel((curr) => ({
                     ...curr,
-                    userUnderstandingRefreshIntervalSec: Number.isFinite(v) ? Math.max(60, v) : 1800,
-                  }));
-                }}
-                className={`${inputClassName(
-                  Boolean(fieldErrors["intelligence.userUnderstandingRefreshIntervalSec"])
-                )} font-mono-meta`}
+                    userUnderstandingRefreshIntervalSec: Number(val) || 1800,
+                  }))
+                }
               />
             </FormField>
             <FormField

@@ -15,6 +15,7 @@ import {
   StatusBadge,
   inputClassName,
 } from "@/components/control-centre/ui/AdminPrimitives";
+import { LaterboxSelect } from "@/components/control-centre/ui/LaterboxPickers";
 
 interface UiConfigurationSectionProps {
   config: ConfigPayload;
@@ -343,21 +344,22 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
           <div className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 p-3.5">
             <div className="w-full sm:w-56">
               <FormField label="Slide rotation speed">
-                <select
-                  value={hero.autoAdvanceMs}
-                  onChange={(e) =>
+                <LaterboxSelect
+                  ariaLabel="Slide rotation speed"
+                  value={String(hero.autoAdvanceMs)}
+                  options={[
+                    { value: "4000", label: "Every 4 seconds" },
+                    { value: "6000", label: "Every 6 seconds (Default)" },
+                    { value: "8000", label: "Every 8 seconds" },
+                    { value: "10000", label: "Every 10 seconds" },
+                    { value: "15000", label: "Every 15 seconds" },
+                  ]}
+                  onChange={(val) =>
                     updateHeroComponent({
-                      autoAdvanceMs: Number(e.target.value) || 6000,
+                      autoAdvanceMs: Number(val) || 6000,
                     })
                   }
-                  className={inputClassName(false)}
-                >
-                  <option value={4000}>Every 4 seconds</option>
-                  <option value={6000}>Every 6 seconds (Default)</option>
-                  <option value={8000}>Every 8 seconds</option>
-                  <option value={10000}>Every 10 seconds</option>
-                  <option value={15000}>Every 15 seconds</option>
-                </select>
+                />
               </FormField>
             </div>
             <div className="flex items-center gap-2">
@@ -670,7 +672,8 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                             error={slideDestErr}
                           >
                             <div className="grid gap-2 sm:grid-cols-2">
-                              <select
+                              <LaterboxSelect
+                                ariaLabel="Slide button destination"
                                 value={
                                   DESTINATION_LABELS.some(
                                     (d) => d.value === slide.actionDestination
@@ -680,8 +683,15 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                                     ? "__custom__"
                                     : ""
                                 }
-                                onChange={(e) => {
-                                  const val = e.target.value;
+                                options={[
+                                  { value: "", label: "No destination button" },
+                                  ...DESTINATION_LABELS.map((d) => ({
+                                    value: d.value,
+                                    label: d.label,
+                                  })),
+                                  { value: "__custom__", label: "External web link (https://)" },
+                                ]}
+                                onChange={(val) => {
                                   if (val === "__custom__") return;
                                   updateSlides((list) =>
                                     list.map((item) =>
@@ -691,16 +701,7 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                                     )
                                   );
                                 }}
-                                className={inputClassName(false)}
-                              >
-                                <option value="">No destination button</option>
-                                {DESTINATION_LABELS.map((d) => (
-                                  <option key={d.value} value={d.value}>
-                                    {d.label}
-                                  </option>
-                                ))}
-                                <option value="__custom__">External web link (https://)</option>
-                              </select>
+                              />
                               <input
                                 type="text"
                                 placeholder="Or paste https:// link"
@@ -811,7 +812,8 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                   error={featuredDestErr}
                 >
                   <div className="grid gap-2 sm:grid-cols-2">
-                    <select
+                    <LaterboxSelect
+                      ariaLabel="Featured card destination"
                       value={
                         DESTINATION_LABELS.some(
                           (d) => d.value === featured.actionDestination
@@ -819,19 +821,18 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                           ? featured.actionDestination
                           : "__custom__"
                       }
-                      onChange={(e) => {
-                        if (e.target.value === "__custom__") return;
-                        updateFeaturedCard({ actionDestination: e.target.value });
+                      options={[
+                        ...DESTINATION_LABELS.map((d) => ({
+                          value: d.value,
+                          label: d.label,
+                        })),
+                        { value: "__custom__", label: "External web link (https://)" },
+                      ]}
+                      onChange={(val) => {
+                        if (val === "__custom__") return;
+                        updateFeaturedCard({ actionDestination: val });
                       }}
-                      className={inputClassName(false)}
-                    >
-                      {DESTINATION_LABELS.map((d) => (
-                        <option key={d.value} value={d.value}>
-                          {d.label}
-                        </option>
-                      ))}
-                      <option value="__custom__">External web link (https://)</option>
-                    </select>
+                    />
                     <input
                       type="text"
                       placeholder="Screen name or https:// URL"

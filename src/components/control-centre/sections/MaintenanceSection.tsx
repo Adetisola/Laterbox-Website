@@ -1,6 +1,10 @@
 "use client";
 
 import React from "react";
+import {
+  LaterboxDateTimePicker,
+  LaterboxSelect,
+} from "@/components/control-centre/ui/LaterboxPickers";
 import type {
   AnnouncementItem,
   ConfigPayload,
@@ -19,8 +23,6 @@ import {
   formatScheduleSummary,
   formatSurfaceList,
   getBannerToneOption,
-  isoToLocalDateTimeInput,
-  localDateTimeInputToIso,
   type NoticeScheduleFieldsState,
   resolveBannerTone,
   validateMaintenanceInline,
@@ -66,19 +68,6 @@ function NoticeScheduleFields({
   const hasSchedule = Boolean(
     value.starts_at || value.ends_at || (value.duration_hours ?? 0) > 0
   );
-  const tzLabel = React.useMemo(() => {
-    try {
-      const tzName = new Intl.DateTimeFormat(undefined, {
-        timeZoneName: "short",
-      })
-        .formatToParts(new Date())
-        .find((p) => p.type === "timeZoneName")
-        ?.value?.trim();
-      return tzName || "Local";
-    } catch {
-      return "Local";
-    }
-  }, []);
 
   return (
     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)]/70 p-3.5 space-y-3">
@@ -110,36 +99,34 @@ function NoticeScheduleFields({
 
       <div className="grid gap-3 sm:grid-cols-3">
         <FormField
-          label={`Starts at (${tzLabel})`}
+          label="Starts at (WAT)"
           htmlFor={`${idPrefix}.starts_at`}
-          helperText="Your browser's local time — defaults to immediately"
+          helperText="West Africa Time — defaults to immediately"
           error={startsAtError}
         >
-          <input
+          <LaterboxDateTimePicker
             id={`${idPrefix}.starts_at`}
-            type="datetime-local"
-            value={isoToLocalDateTimeInput(value.starts_at)}
-            onChange={(e) =>
-              onPatch({ starts_at: localDateTimeInputToIso(e.target.value) })
-            }
-            className={inputClassName(Boolean(startsAtError))}
+            ariaLabel="Starts at (WAT)"
+            valueIso={value.starts_at}
+            placeholder="Immediately"
+            hasError={Boolean(startsAtError)}
+            onChangeIso={(nextIso) => onPatch({ starts_at: nextIso })}
           />
         </FormField>
 
         <FormField
-          label={`Ends at (${tzLabel})`}
+          label="Ends at (WAT)"
           htmlFor={`${idPrefix}.ends_at`}
-          helperText="Your browser's local time — defaults to no expiry"
+          helperText="West Africa Time — defaults to no expiry"
           error={endsAtError}
         >
-          <input
+          <LaterboxDateTimePicker
             id={`${idPrefix}.ends_at`}
-            type="datetime-local"
-            value={isoToLocalDateTimeInput(value.ends_at)}
-            onChange={(e) =>
-              onPatch({ ends_at: localDateTimeInputToIso(e.target.value) })
-            }
-            className={inputClassName(Boolean(endsAtError))}
+            ariaLabel="Ends at (WAT)"
+            valueIso={value.ends_at}
+            placeholder="No expiry"
+            hasError={Boolean(endsAtError)}
+            onChangeIso={(nextIso) => onPatch({ ends_at: nextIso })}
           />
         </FormField>
 
@@ -739,19 +726,20 @@ export function MaintenanceSection({
                     </FormField>
 
                     <FormField label="Importance">
-                      <select
+                      <LaterboxSelect
+                        ariaLabel="Announcement importance"
                         value={ann.severity}
-                        onChange={(e) =>
+                        options={[
+                          { value: "info", label: "Info (Calm)" },
+                          { value: "warning", label: "Warning (Amber)" },
+                          { value: "critical", label: "Important (Red)" },
+                        ]}
+                        onChange={(val) =>
                           updateThis({
-                            severity: e.target.value as AnnouncementItem["severity"],
+                            severity: val as AnnouncementItem["severity"],
                           })
                         }
-                        className={inputClassName(false)}
-                      >
-                        <option value="info">Info (Calm)</option>
-                        <option value="warning">Warning (Amber)</option>
-                        <option value="critical">Important (Red)</option>
-                      </select>
+                      />
                     </FormField>
                   </div>
 
