@@ -359,43 +359,63 @@ export function DailyInstallsChart({
         </div>
       </div>
 
-      {/* Summary KPI Strip */}
-      <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5 min-w-0">
-          <p className="text-[10px] sm:text-[11px] font-medium text-[var(--text-tertiary)] truncate">
-            {range === "all" ? "Tracked total" : `Total (${range.toUpperCase()})`}
-          </p>
-          <p className="mt-0.5 text-lg sm:text-xl font-semibold font-mono-meta text-[var(--text-primary)] tracking-tight">
-            {loading && !data ? "…" : (data?.totalInRange ?? 0).toLocaleString("en-US")}
-          </p>
+      {/* Error State (when no cached data exists, skip fake zero KPIs & empty chart frame) */}
+      {error && !data ? (
+        <div className="flex flex-col items-start gap-3 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] px-4 py-4 text-xs text-[var(--status-danger)]">
+          <div className="space-y-1">
+            <p className="font-semibold">Unable to load daily installations</p>
+            <p className="text-[var(--text-secondary)]">{error}</p>
+          </div>
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading}
+              className="min-h-[34px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-secondary)] disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              {loading ? "Retrying…" : "Retry"}
+            </button>
+          )}
         </div>
-        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5 min-w-0">
-          <p className="text-[10px] sm:text-[11px] font-medium text-[var(--text-tertiary)] truncate">
-            Avg / day
-          </p>
-          <p className="mt-0.5 text-lg sm:text-xl font-semibold font-mono-meta text-[var(--text-primary)] tracking-tight">
-            {loading && !data ? "…" : (data?.averagePerDay ?? 0).toLocaleString("en-US")}
-          </p>
-        </div>
-        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5 min-w-0">
-          <p className="text-[10px] sm:text-[11px] font-medium text-[var(--text-tertiary)] truncate">
-            Peak day
-          </p>
-          <p className="mt-0.5 text-xs sm:text-sm font-semibold font-mono-meta text-[var(--text-primary)] truncate leading-7">
-            {loading && !data ? "…" : peakLabel}
-          </p>
-        </div>
-      </div>
+      ) : (
+        <>
+          {/* Summary KPI Strip */}
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5 min-w-0">
+              <p className="text-[10px] sm:text-[11px] font-medium text-[var(--text-tertiary)] truncate">
+                {range === "all" ? "Tracked total" : `Total (${range.toUpperCase()})`}
+              </p>
+              <p className="mt-0.5 text-lg sm:text-xl font-semibold font-mono-meta text-[var(--text-primary)] tracking-tight">
+                {loading && !data ? "…" : (data?.totalInRange ?? 0).toLocaleString("en-US")}
+              </p>
+            </div>
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5 min-w-0">
+              <p className="text-[10px] sm:text-[11px] font-medium text-[var(--text-tertiary)] truncate">
+                Avg / day
+              </p>
+              <p className="mt-0.5 text-lg sm:text-xl font-semibold font-mono-meta text-[var(--text-primary)] tracking-tight">
+                {loading && !data ? "…" : (data?.averagePerDay ?? 0).toLocaleString("en-US")}
+              </p>
+            </div>
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5 min-w-0">
+              <p className="text-[10px] sm:text-[11px] font-medium text-[var(--text-tertiary)] truncate">
+                Peak day
+              </p>
+              <p className="mt-0.5 text-xs sm:text-sm font-semibold font-mono-meta text-[var(--text-primary)] truncate leading-7">
+                {loading && !data ? "…" : peakLabel}
+              </p>
+            </div>
+          </div>
 
-      {/* Error State */}
-      {error && (
-        <div className="rounded-lg border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--status-danger)]">
-          {error}
-        </div>
-      )}
+          {/* Non-blocking error banner when stale data is already on screen */}
+          {error && (
+            <div className="rounded-lg border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--status-danger)]">
+              {error}
+            </div>
+          )}
 
-      {/* Window Navigation Bar + Hover/Tap Readout */}
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3 sm:p-4 space-y-3">
+          {/* Window Navigation Bar + Hover/Tap Readout */}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-3 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 min-h-[30px]">
           <div className="min-w-0">
             <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
@@ -637,6 +657,8 @@ export function DailyInstallsChart({
           </span>
         </p>
       )}
+        </>
+      )}
     </div>
   );
 }
@@ -706,8 +728,8 @@ function DailyInstallsModalInner({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full max-w-2xl rounded-t-2xl sm:rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
+      <div className="relative z-10 w-full max-w-2xl rounded-t-2xl sm:rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-4 sm:px-5 py-3.5 sm:py-4">
           <div className="min-w-0">
             <h2
               id="daily-installs-modal-title"
@@ -730,7 +752,7 @@ function DailyInstallsModalInner({
           </button>
         </div>
 
-        <div className="overflow-y-auto px-5 py-4 flex-1">
+        <div className="min-h-0 overflow-y-auto px-4 sm:px-5 py-4 flex-1">
           <DailyInstallsChart
             data={data}
             range={range}
