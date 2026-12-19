@@ -873,3 +873,85 @@ export interface StatusTestAlertResponse {
   configured: boolean;
   message: string;
 }
+
+export type TrafficRange = "1h" | "24h" | "7d" | "30d";
+export type TrafficEnvironment = "production" | "staging";
+
+export interface TrafficSummary {
+  totalRequests: number;
+  requestsLastMinute: number;
+  avgRequestsPerMinute5m: number;
+  successfulRequests: number;
+  successRatePercent: number;
+  clientErrorRequests: number;
+  serverErrorRequests: number;
+  errorRequests: number;
+  errorRatePercent: number;
+  excludedInternalRequests: number;
+}
+
+export interface TrafficStatusBreakdown {
+  "2xx": number;
+  "3xx": number;
+  "4xx": number;
+  "5xx": number;
+}
+
+export interface TrafficServiceStats {
+  serviceId: string;
+  label: string;
+  description: string;
+  requests: number;
+  sharePercent: number;
+  successCount: number;
+  errorCount: number;
+  clientErrorCount: number;
+  serverErrorCount: number;
+  errorRatePercent: number;
+  avgLatencyMs: number | null;
+  p95LatencyMs: number | null;
+  p95IsApproximate?: boolean;
+}
+
+export interface TrafficExcludedCategory {
+  categoryId: string;
+  label: string;
+  requests: number;
+}
+
+export interface TrafficTrendPoint {
+  timestampIso: string;
+  total: number;
+  errorCount: number;
+  byService: Record<string, number>;
+}
+
+export interface TrafficOverview {
+  generatedAt: string;
+  lastUpdatedAt: string;
+  environment: TrafficEnvironment;
+  localEnvironment: TrafficEnvironment;
+  range: TrafficRange;
+  bucketSeconds: number;
+  windowStartAt: string;
+  windowEndAt: string;
+  trackingStartedAt: string | null;
+  hasPreTrackingGap: boolean;
+  isStale: boolean;
+  dataAvailable: boolean;
+  storageMode: "firestore_hybrid" | "firestore_remote" | "sqlite_local" | "remote_unavailable" | string;
+  retentionDays: number;
+  summary: TrafficSummary;
+  statusBreakdown: TrafficStatusBreakdown;
+  services: TrafficServiceStats[];
+  excludedBreakdown: TrafficExcludedCategory[];
+  trend: TrafficTrendPoint[];
+  coverageNote: string;
+  downloadsNote: string;
+  diagnostics?: {
+    pendingCloudCount?: number;
+    droppedMemoryOverflow?: number;
+    lastCloudError?: string | null;
+    lastLocalError?: string | null;
+  };
+}

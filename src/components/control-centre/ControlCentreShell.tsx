@@ -17,6 +17,7 @@ import {
   Notification01Icon,
   Settings01Icon,
   Shield01Icon,
+  SignalFull02Icon,
   ToggleOnIcon,
   Wrench01Icon,
 } from "@hugeicons/core-free-icons";
@@ -37,6 +38,7 @@ import {
 } from "@/components/control-centre/ui/AdminPrimitives";
 import { OverviewSection } from "@/components/control-centre/sections/OverviewSection";
 import { SystemStatusSection } from "@/components/control-centre/sections/SystemStatusSection";
+import { TrafficSection } from "@/components/control-centre/sections/TrafficSection";
 import { AnalyticsSection } from "@/components/control-centre/sections/AnalyticsSection";
 import { ExperienceIntelligenceSection } from "@/components/control-centre/sections/ExperienceIntelligenceSection";
 import { NotificationIntelligenceSection } from "@/components/control-centre/sections/NotificationIntelligenceSection";
@@ -89,9 +91,16 @@ import type {
   StatusRefreshResponse,
   StatusTestAlertResponse,
   SystemStatusOverview,
+  TrafficEnvironment,
+  TrafficOverview,
+  TrafficRange,
   ValidationErrorItem,
 } from "@/lib/control-centre/types";
 import { shouldAutoRefreshStatus } from "@/lib/control-centre/system-status";
+import {
+  TRAFFIC_POLL_INTERVAL_MS,
+  buildTrafficOverviewPath,
+} from "@/lib/control-centre/traffic";
 
 export interface LatestAndroidReleaseInfo {
   tagName: string;
@@ -128,6 +137,12 @@ const NAV_GROUPS: Array<{
         label: "System Status",
         description: "Historical health timelines, latency, incidents, and component-level monitoring.",
         icon: Activity01Icon,
+      },
+      {
+        id: "traffic",
+        label: "Traffic",
+        description: "Live request activity across Laterbox backend services.",
+        icon: SignalFull02Icon,
       },
       {
         id: "analytics",
@@ -321,6 +336,16 @@ export function ControlCentreShell({
   const [sendingTestAlert, setSendingTestAlert] = useState(false);
   const [testAlertResult, setTestAlertResult] = useState<{ ok: boolean; message: string } | null>(null);
 
+  const [trafficRange, setTrafficRange] = useState<TrafficRange>("24h");
+  const [trafficEnv, setTrafficEnv] = useState<TrafficEnvironment>("production");
+  const [trafficData, setTrafficData] = useState<TrafficOverview | null>(null);
+  const [trafficLoading, setTrafficLoading] = useState(false);
+  const [trafficError, setTrafficError] = useState<string | null>(null);
+  const lastTrafficFetchAtRef = useRef<number>(0);
+  const trafficInFlightRef = useRef<boolean>(false);
+  const trafficReqSeqRef = useRef<number>(0);
+  const trafficAbortRef = useRef<AbortController | null>(null);
+
   const [eiData, setEiData] = useState<EiAdminOverview | null>(null);
   const [eiCatalogStatus, setEiCatalogStatus] = useState<import("@/lib/control-centre/types").EiCatalogStatusResponse | null>(null);
   const [eiLoading, setEiLoading] = useState(false);
@@ -488,6 +513,52 @@ export function ControlCentreShell({
         }
       } finally {
         if (!silent) setInstallsLoading(false);
+      }
+    },
+    [principal]
+  );
+
+  const loadTraffic = useCallback(
+    async (
+      range: TrafficRange,
+      environment: TrafficEnvironment,
+      opts: { silent?: boolean; force?: boolean } = {}
+    ) => {
+      if (!principal) return;
+      const { silent = false, force = false } = opts;
+      // Avoid overlapping poll ticks; explicit filter/manual refresh aborts the stale request instead.
+      if (silent && trafficInFlightRef.current) return;
+      if (force && trafficAbortRef.current) {
+        trafficAbortRef.current.abort();
+      }
+      const seq = ++trafficReqSeqRef.current;
+      const controller = new AbortController();
+      trafficAbortRef.current = controller;
+      trafficInFlightRef.current = true;
+      if (!silent) setTrafficLoading(true);
+      try {
+        const res = await adminFetch<TrafficOverview>(
+          buildTrafficOverviewPath(range, environment),
+          { signal: controller.signal }
+        );
+        if (seq !== trafficReqSeqRef.current) return;
+        lastTrafficFetchAtRef.current = Date.now();
+        setTrafficData(res);
+        setTrafficError(null);
+      } catch (err) {
+        if (seq !== trafficReqSeqRef.current) return;
+        if (err instanceof Error && err.name === "AbortError") return;
+        const normalized = normalizeThrownError(err, "Failed loading backend traffic overview.");
+        if (normalized.isAuthError) {
+          setPrincipal(null);
+        } else {
+          setTrafficError(normalized.message);
+        }
+      } finally {
+        if (seq === trafficReqSeqRef.current) {
+          trafficInFlightRef.current = false;
+          if (!silent) setTrafficLoading(false);
+        }
       }
     },
     [principal]
@@ -763,6 +834,38 @@ export function ControlCentreShell({
       window.clearInterval(intervalId);
     };
   }, [principal, activeSection, installsRange, loadAnalyticsInstalls]);
+
+  // Fetch & poll Backend Traffic ONLY while viewing the Traffic tab & document is visible (15s interval)
+  useEffect(() => {
+    if (!principal || activeSection !== "traffic") return;
+    const initialTimer = window.setTimeout(() => {
+      void loadTraffic(trafficRange, trafficEnv, { silent: false, force: true });
+    }, 0);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadTraffic(trafficRange, trafficEnv, { silent: true });
+      }
+    }, TRAFFIC_POLL_INTERVAL_MS);
+
+    const onVisibility = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastTrafficFetchAtRef.current >= TRAFFIC_POLL_INTERVAL_MS
+      ) {
+        void loadTraffic(trafficRange, trafficEnv, { silent: true });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+      trafficAbortRef.current?.abort();
+      trafficInFlightRef.current = false;
+    };
+  }, [principal, activeSection, trafficRange, trafficEnv, loadTraffic]);
 
   // Fetch & poll System Status on Overview (24h summary) and System Status page (selected range), 300s interval
   useEffect(() => {
@@ -1684,6 +1787,29 @@ export function ControlCentreShell({
                   }}
                   onManualRefresh={() => void triggerStatusRefresh(statusRange, true, false)}
                   onSendTestAlert={() => void handleSendTestWhatsAppAlert()}
+                />
+              )}
+
+              {activeSection === "traffic" && (
+                <TrafficSection
+                  data={trafficData}
+                  range={trafficRange}
+                  environment={trafficEnv}
+                  loading={trafficLoading}
+                  error={trafficError}
+                  onRangeChange={(next) => {
+                    setTrafficData(null);
+                    setTrafficError(null);
+                    setTrafficRange(next);
+                  }}
+                  onEnvironmentChange={(next) => {
+                    setTrafficData(null);
+                    setTrafficError(null);
+                    setTrafficEnv(next);
+                  }}
+                  onRefresh={() =>
+                    void loadTraffic(trafficRange, trafficEnv, { silent: false, force: true })
+                  }
                 />
               )}
 
