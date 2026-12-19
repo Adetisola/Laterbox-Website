@@ -307,6 +307,11 @@ export function ControlCentreShell({
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
 
+  const [installsRange, setInstallsRange] = useState<import("@/lib/control-centre/types").AnalyticsInstallsRange>("30d");
+  const [installsData, setInstallsData] = useState<import("@/lib/control-centre/types").AnalyticsInstallsHistory | null>(null);
+  const [installsLoading, setInstallsLoading] = useState(false);
+  const [installsError, setInstallsError] = useState<string | null>(null);
+
   const [statusRange, setStatusRange] = useState<StatusRange>("24h");
   const [statusData, setStatusData] = useState<SystemStatusOverview | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
@@ -454,6 +459,35 @@ export function ControlCentreShell({
         }
       } finally {
         if (!silent) setAnalyticsLoading(false);
+      }
+    },
+    [principal]
+  );
+
+  const loadAnalyticsInstalls = useCallback(
+    async (
+      range: import("@/lib/control-centre/types").AnalyticsInstallsRange,
+      silent = false,
+      forceRefresh = false
+    ) => {
+      if (!principal) return;
+      if (!silent) setInstallsLoading(true);
+      try {
+        const refreshParam = forceRefresh ? "&refresh=1" : "";
+        const res = await adminFetch<import("@/lib/control-centre/types").AnalyticsInstallsHistory>(
+          `analytics/installs?range=${encodeURIComponent(range)}${refreshParam}`
+        );
+        setInstallsData(res);
+        setInstallsError(null);
+      } catch (err) {
+        const normalized = normalizeThrownError(err, "Failed loading daily installation history.");
+        if (normalized.isAuthError) {
+          setPrincipal(null);
+        } else {
+          setInstallsError(normalized.message);
+        }
+      } finally {
+        if (!silent) setInstallsLoading(false);
       }
     },
     [principal]
@@ -709,6 +743,26 @@ export function ControlCentreShell({
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [principal, activeSection, analyticsRange, loadAnalytics]);
+
+  // Fetch daily installation history on Overview & Analytics (aligned to same 660s poll interval)
+  useEffect(() => {
+    if (!principal) return;
+    if (activeSection !== "overview" && activeSection !== "analytics") return;
+    const initialTimer = window.setTimeout(() => {
+      void loadAnalyticsInstalls(installsRange, false);
+    }, 0);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadAnalyticsInstalls(installsRange, true);
+      }
+    }, ANALYTICS_POLL_INTERVAL_MS);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [principal, activeSection, installsRange, loadAnalyticsInstalls]);
 
   // Fetch & poll System Status on Overview (24h summary) and System Status page (selected range), 300s interval
   useEffect(() => {
@@ -1595,6 +1649,12 @@ export function ControlCentreShell({
                   analyticsLoading={analyticsLoading}
                   analyticsError={analyticsError}
                   onRefreshAnalytics={() => void loadAnalytics(analyticsRange, false, true)}
+                  installsData={installsData}
+                  installsRange={installsRange}
+                  installsLoading={installsLoading}
+                  installsError={installsError}
+                  onInstallsRangeChange={(next) => setInstallsRange(next)}
+                  onRefreshInstalls={() => void loadAnalyticsInstalls(installsRange, false, true)}
                   statusData={statusData}
                   statusLoading={statusLoading}
                   statusError={statusError}
@@ -1635,6 +1695,12 @@ export function ControlCentreShell({
                   error={analyticsError}
                   onRangeChange={(next) => setAnalyticsRange(next)}
                   onRefresh={() => void loadAnalytics(analyticsRange, false, true)}
+                  installsData={installsData}
+                  installsRange={installsRange}
+                  installsLoading={installsLoading}
+                  installsError={installsError}
+                  onInstallsRangeChange={(next) => setInstallsRange(next)}
+                  onRefreshInstalls={() => void loadAnalyticsInstalls(installsRange, false, true)}
                   draftConfig={draftConfig}
                   publishedConfig={published?.config ?? null}
                   onChange={updateDraft}

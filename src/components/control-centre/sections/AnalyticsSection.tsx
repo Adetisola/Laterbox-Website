@@ -2,12 +2,15 @@
 
 import React from "react";
 import type {
+  AnalyticsInstallsHistory,
+  AnalyticsInstallsRange,
   AnalyticsOverview,
   AnalyticsRange,
   AnalyticsRankedItem,
   AnalyticsTrendPoint,
   ConfigPayload,
 } from "@/lib/control-centre/types";
+import { DailyInstallsChart } from "@/components/control-centre/ui/DailyInstallsChart";
 import {
   formatAnalyticsBucketLabel,
   formatAnalyticsBucketShortLabel,
@@ -44,6 +47,12 @@ interface AnalyticsSectionProps {
   error: string | null;
   onRangeChange: (nextRange: AnalyticsRange) => void;
   onRefresh: () => void;
+  installsData?: AnalyticsInstallsHistory | null;
+  installsRange?: AnalyticsInstallsRange;
+  installsLoading?: boolean;
+  installsError?: string | null;
+  onInstallsRangeChange?: (next: AnalyticsInstallsRange) => void;
+  onRefreshInstalls?: () => void;
   draftConfig?: ConfigPayload | null;
   publishedConfig?: ConfigPayload | null;
   onChange?: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
@@ -67,6 +76,12 @@ export function AnalyticsSection({
   error,
   onRangeChange,
   onRefresh,
+  installsData = null,
+  installsRange = "30d",
+  installsLoading = false,
+  installsError = null,
+  onInstallsRangeChange,
+  onRefreshInstalls,
   draftConfig,
   publishedConfig,
   onChange,
@@ -367,6 +382,21 @@ export function AnalyticsSection({
             </div>
           </div>
         )}
+      </SectionCard>
+
+      <SectionCard
+        title="Daily Installations"
+        description="New unique Laterbox installations per day. Swipe or step through 7-day windows across 7D, 30D, 90D, and all tracked history."
+        tooltip="Each bar counts brand-new installation IDs recorded on that UTC calendar day. Y-axis automatically scales to the highest bar in the visible 7-day window."
+      >
+        <DailyInstallsChart
+          data={installsData}
+          range={installsRange}
+          loading={installsLoading}
+          error={installsError}
+          onRangeChange={(next) => onInstallsRangeChange?.(next)}
+          onRefresh={onRefreshInstalls}
+        />
       </SectionCard>
 
       <SectionCard

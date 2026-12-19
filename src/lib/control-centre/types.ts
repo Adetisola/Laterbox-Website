@@ -328,6 +328,32 @@ export interface AdminPrincipal {
 }
 
 export type AnalyticsRange = "24h" | "4d" | "7d" | "30d";
+export type AnalyticsInstallsRange = "7d" | "30d" | "90d" | "all";
+
+export interface AnalyticsInstallPoint {
+  day: string;
+  timestampIso: string;
+  count: number;
+}
+
+export interface AnalyticsInstallsHistory {
+  range: AnalyticsInstallsRange;
+  generatedAt: string;
+  startDay: string;
+  endDay: string;
+  daysCount: number;
+  totalInRange: number;
+  averagePerDay: number;
+  peakDay: string | null;
+  peakCount: number;
+  earliestTrackedDay: string | null;
+  trackedTotal: number;
+  lifetimeInstalls: number | null;
+  lifetimeInstallsExact: boolean;
+  hasHistoricalGap: boolean;
+  coverageNote: string;
+  points: AnalyticsInstallPoint[];
+}
 
 export interface AnalyticsKpis {
   liveActiveSessions: number;

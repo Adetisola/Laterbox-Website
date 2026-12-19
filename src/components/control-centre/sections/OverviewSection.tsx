@@ -3,6 +3,8 @@
 import React from "react";
 import type {
   AdminOverview,
+  AnalyticsInstallsHistory,
+  AnalyticsInstallsRange,
   AnalyticsOverview,
   EiAdminOverview,
   PublishedConfigRecord,
@@ -29,6 +31,10 @@ import {
 } from "@/components/control-centre/ui/AdminPrimitives";
 import { NigeriaActivityMap } from "@/components/control-centre/ui/NigeriaActivityMap";
 import { StatusTimelineBar } from "@/components/control-centre/ui/StatusTimelineBar";
+import {
+  DailyInstallsModal,
+  MiniDailyInstallsSparkline,
+} from "@/components/control-centre/ui/DailyInstallsChart";
 
 interface OverviewSectionProps {
   overview: AdminOverview;
@@ -37,6 +43,12 @@ interface OverviewSectionProps {
   analyticsLoading?: boolean;
   analyticsError?: string | null;
   onRefreshAnalytics?: () => void;
+  installsData?: AnalyticsInstallsHistory | null;
+  installsRange?: AnalyticsInstallsRange;
+  installsLoading?: boolean;
+  installsError?: string | null;
+  onInstallsRangeChange?: (next: AnalyticsInstallsRange) => void;
+  onRefreshInstalls?: () => void;
   statusData?: SystemStatusOverview | null;
   statusLoading?: boolean;
   statusError?: string | null;
@@ -56,6 +68,12 @@ export function OverviewSection({
   analyticsLoading = false,
   analyticsError = null,
   onRefreshAnalytics,
+  installsData = null,
+  installsRange = "30d",
+  installsLoading = false,
+  installsError = null,
+  onInstallsRangeChange,
+  onRefreshInstalls,
   statusData,
   statusLoading = false,
   statusError = null,
@@ -67,6 +85,7 @@ export function OverviewSection({
   onOpenSection,
   onOpenPublish,
 }: OverviewSectionProps) {
+  const [installsModalOpen, setInstallsModalOpen] = React.useState(false);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   React.useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 15_000);
@@ -211,39 +230,61 @@ export function OverviewSection({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {/* 1. Total Installations (Lifetime) */}
-          <button
-            type="button"
+          <div
             onClick={() => onOpenSection("analytics")}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer flex flex-col justify-between"
           >
             <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenSection("analytics");
+                }}
+                className="text-left text-[11px] font-medium text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
+              >
                 Total installations (lifetime)
-              </span>
+              </button>
               <InfoTooltip
                 label="About total installations"
                 text="All-time unique registered Laterbox installations deduplicated by stable installation ID (not active devices). When unavailable, displays 45-day known installs without substituting an all-time estimate."
               />
             </div>
-            <p className="mt-1.5 text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta">
-              {analyticsLoading && !analyticsData
-                ? "…"
-                : lifetimeInstallsExact && lifetimeInstalls !== null && lifetimeInstalls !== undefined
-                ? lifetimeInstalls.toLocaleString("en-US")
-                : "—"}
-            </p>
-            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-              {!analyticsData
-                ? "Loading installation registry"
-                : lifetimeInstallsExact
-                ? newInstalls24h !== null && newInstalls24h !== undefined
-                  ? `+${newInstalls24h.toLocaleString("en-US")} (24h) · +${(newInstalls7d ?? 0).toLocaleString("en-US")} (7d)`
-                  : "All-time deduplicated installs"
-                : knownInstalls45d !== undefined
-                ? `Lifetime counter unavailable · ${knownInstalls45d.toLocaleString("en-US")} in 45d window`
-                : "Lifetime counter unavailable"}
-            </p>
-          </button>
+            <div className="mt-1.5 flex items-end justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenSection("analytics");
+                }}
+                className="min-w-0 flex-1 text-left rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
+              >
+                <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta leading-none">
+                  {analyticsLoading && !analyticsData
+                    ? "…"
+                    : lifetimeInstallsExact && lifetimeInstalls !== null && lifetimeInstalls !== undefined
+                    ? lifetimeInstalls.toLocaleString("en-US")
+                    : "—"}
+                </p>
+                <p className="mt-1.5 text-[11px] text-[var(--text-secondary)] truncate">
+                  {!analyticsData
+                    ? "Loading installation registry"
+                    : lifetimeInstallsExact
+                    ? newInstalls24h !== null && newInstalls24h !== undefined
+                      ? `+${newInstalls24h.toLocaleString("en-US")} (24h) · +${(newInstalls7d ?? 0).toLocaleString("en-US")} (7d)`
+                      : "All-time deduplicated installs"
+                    : knownInstalls45d !== undefined
+                    ? `Lifetime counter unavailable · ${knownInstalls45d.toLocaleString("en-US")} in 45d window`
+                    : "Lifetime counter unavailable"}
+                </p>
+              </button>
+              <MiniDailyInstallsSparkline
+                points={installsData?.points}
+                loading={installsLoading}
+                onExpand={() => setInstallsModalOpen(true)}
+              />
+            </div>
+          </div>
 
           {/* 2. Currently Active Sessions */}
           <button
@@ -759,6 +800,18 @@ export function OverviewSection({
           </div>
         )}
       </SectionCard>
+
+      <DailyInstallsModal
+        open={installsModalOpen}
+        onClose={() => setInstallsModalOpen(false)}
+        onOpenAnalytics={() => onOpenSection("analytics")}
+        data={installsData}
+        range={installsRange}
+        loading={installsLoading}
+        error={installsError}
+        onRangeChange={(next) => onInstallsRangeChange?.(next)}
+        onRefresh={onRefreshInstalls}
+      />
     </div>
   );
 }
