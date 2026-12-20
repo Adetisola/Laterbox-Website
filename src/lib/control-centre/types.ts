@@ -272,6 +272,7 @@ export interface ReleaseCatalogueResponse {
   repo: string;
   releases: ReleaseCatalogueEntry[];
   latest: ReleaseCatalogueEntry | null;
+  latestUnresolvedTag?: string | null;
 }
 
 export interface AdminOverview {
@@ -288,6 +289,7 @@ export interface AdminOverview {
   pendingDiff: string[];
   maintenance: MaintenanceConfig;
   maintenanceActiveNow?: boolean;
+  normalStripActiveNow?: boolean;
   versionPolicy: VersionPolicy;
   analytics?: AnalyticsControlConfig;
   activeAnnouncementCount?: number;
@@ -297,11 +299,15 @@ export interface AdminOverview {
     pausedReason: string;
     eiV3Enabled: boolean;
     disabledModelCount: number;
+    dailyTokenBudget?: number;
+    monthlyCostBudgetUsd?: number;
   };
   notificationsSummary?: {
     globalPaused: boolean;
     pausedReason: string;
     moviesTvNotificationsEnabled: boolean;
+    defaultDailyTier3Cap?: number;
+    minTier3SpacingSeconds?: number;
   };
   enabledFeatureCount: number;
   totalFeatureCount: number;
@@ -376,7 +382,7 @@ export interface AnalyticsKpis {
   totalErrorEvents?: number;
   stickinessPercent?: number | null;
   screensPerSession?: number | null;
-  errorRatePercent?: number;
+  errorRatePercent?: number | null;
   peakSessionsActive?: number;
 }
 
@@ -400,6 +406,9 @@ export interface AnalyticsDataQuality {
   backfilledSessionBuckets: number;
   versionCoveragePercent: number;
   missingVersionInstalls: number;
+  versionDistributionTruncated?: boolean;
+  otherVersionsCount?: number;
+  otherVersionsSharePercent?: number;
 }
 
 export interface AnalyticsTrendPoint {
@@ -608,6 +617,9 @@ export interface EiGatewayOverview {
   openCircuits: Record<string, number>;
   errorCounts: Record<string, number>;
   taskCounts: Record<string, number>;
+  taskCostsUsd?: Record<string, number>;
+  telemetryScope?: string;
+  costIsEstimated?: boolean;
   models: Record<string, EiGatewayModelStats>;
   taskRoutes: Record<string, TaskRoutePolicyConfig>;
   decision1Thresholds: {
@@ -640,12 +652,38 @@ export interface EiV3AggregateQuality {
   opens: number;
   dismissals: number;
   completions: number;
-  openRate: number;
-  completionRate: number;
+  openRate: number | null;
+  completionRate: number | null;
+}
+
+export interface EiV3CatalogStats {
+  shardCount?: number;
+  totalRecords?: number;
+  hydratedRecords?: number;
+  enrichedRecords?: number;
+  embeddedRecords?: number;
+  playableVerifiedRecords?: number;
+  unavailableRecords?: number;
+  unknownStreamRecords?: number;
+}
+
+export interface EiV3CatalogSyncState {
+  status?: string;
+  lastSuccessfulSyncAtMs?: number;
+  lastAttemptAtMs?: number;
+  lastError?: string | null;
+  enrichedCompletedCount?: number;
+  embeddedCount?: number;
 }
 
 export interface EiV3OperationalStats {
-  storageBackend: string;
+  storageBackend?: string;
+  statsScope?: string;
+  telemetryScope?: string;
+  catalog?: EiV3CatalogStats;
+  catalogSync?: EiV3CatalogSyncState;
+  activeCachedUsers?: number;
+  activeCachedSnapshots?: number;
   profileCount?: number;
   catalogCount?: number;
   catalogEmbeddedCount?: number;
@@ -659,23 +697,32 @@ export interface EiV3OperationalStats {
 
 export interface EiCatalogStatusResponse {
   status: {
+    status?: string;
     lastStatus?: string;
     lastStartedAtMs?: number;
+    lastAttemptAtMs?: number;
     lastCompletedAtMs?: number;
+    lastSuccessfulSyncAtMs?: number;
     nextPageCursor?: number;
     totalIndexed?: number;
     totalEmbedded?: number;
     totalEnriched?: number;
+    enrichedCompletedCount?: number;
+    embeddedCount?: number;
     totalStreamVerified?: number;
     lastError?: string | null;
   };
   indexStats: {
     totalRecords?: number;
+    hydratedRecords?: number;
     embeddedRecords?: number;
     enrichedRecords?: number;
     streamVerifiedRecords?: number;
     streamAvailableRecords?: number;
     streamUnavailableRecords?: number;
+    playableVerifiedRecords?: number;
+    unavailableRecords?: number;
+    unknownStreamRecords?: number;
   };
 }
 
@@ -721,6 +768,11 @@ export interface NotificationOutcomeStats {
 
 export interface NotificationsAdminOverview {
   range: NotificationsRange;
+  windowSemantics?: string;
+  windowStartIso?: string;
+  windowEndIso?: string;
+  stale?: boolean;
+  quotaDegraded?: boolean;
   generatedAt: string;
   totals: {
     evaluated: number;
@@ -729,6 +781,8 @@ export interface NotificationsAdminOverview {
     opened: number;
     dismissed: number;
     actioned: number;
+    negativeActions?: number;
+    unengaged?: number;
     suppressed: number;
     openRate: number;
     dismissalRate: number;
@@ -738,9 +792,9 @@ export interface NotificationsAdminOverview {
   };
   byDomain: Array<NotificationOutcomeStats & { domain: string; label: string; actioned: number; dismissalRate: number }>;
   byCategory: Array<NotificationOutcomeStats & { category: string; domain: string; actioned: number; dismissalRate: number }>;
-  byTier: Array<NotificationOutcomeStats & { tier: number }>;
+  byTier: Array<NotificationOutcomeStats & { tier: number; actioned?: number }>;
   suppressionBreakdown: Array<{ reason: string; count: number }>;
-  hourlyPerformance: Array<{ hour: number; posted: number; opened: number; dismissed: number; openRate: number }>;
+  hourlyPerformance: Array<{ hour: number; posted: number; opened: number; actioned?: number; dismissed: number; suppressed?: number; openRate: number }>;
   trend: Array<{ date: string; posted: number; opened: number; dismissed: number; actioned: number; suppressed: number }>;
   globalPaused: boolean;
   pausedReason: string;
@@ -928,7 +982,7 @@ export interface TrafficTrendPoint {
 
 export interface TrafficOverview {
   generatedAt: string;
-  lastUpdatedAt: string;
+  lastUpdatedAt: string | null;
   environment: TrafficEnvironment;
   localEnvironment: TrafficEnvironment;
   range: TrafficRange;

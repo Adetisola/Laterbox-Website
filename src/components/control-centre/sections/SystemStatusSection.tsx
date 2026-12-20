@@ -71,24 +71,25 @@ export function SystemStatusSection({
     return () => window.clearInterval(id);
   }, []);
 
+  const matchingData = data?.range === range ? data : null;
   const filteredIncidents = React.useMemo(
-    () => filterIncidents(data?.incidents ?? [], incidentStatusFilter, incidentServiceFilter),
-    [data?.incidents, incidentStatusFilter, incidentServiceFilter]
+    () => filterIncidents(matchingData?.incidents ?? [], incidentStatusFilter, incidentServiceFilter),
+    [matchingData?.incidents, incidentStatusFilter, incidentServiceFilter]
   );
 
-  const platformMeta = getPlatformStatusMeta(data?.overallStatus);
+  const platformMeta = getPlatformStatusMeta(matchingData?.overallStatus);
   const { periodLabel } = getStatusRangeLabels(range);
 
   // Group services by category preserving backend order
   const groupedServices = React.useMemo(() => {
     const map = new Map<string, ServiceStatusView[]>();
-    for (const svc of data?.services ?? []) {
+    for (const svc of matchingData?.services ?? []) {
       const list = map.get(svc.category) ?? [];
       list.push(svc);
       map.set(svc.category, list);
     }
     return Array.from(map.entries());
-  }, [data]);
+  }, [matchingData]);
 
   return (
     <div className="space-y-6 min-w-0">
@@ -116,20 +117,20 @@ export function SystemStatusSection({
       <SectionCard
         title={platformMeta.headline}
         description={
-          data
-            ? `${periodLabel} · Last check ${formatRelativeAge(data.lastCheckedAtIso, nowMs)}${
-                data.lastCheckedAtIso ? ` (${formatLocalDateTime(data.lastCheckedAtIso)})` : ""
+          matchingData
+            ? `${periodLabel} · Last check ${formatRelativeAge(matchingData.lastCheckedAtIso, nowMs)}${
+                matchingData.lastCheckedAtIso ? ` (${formatLocalDateTime(matchingData.lastCheckedAtIso)})` : ""
               } · Auto-refreshes every 5 min`
             : "Historical health and real-time diagnostics across Laterbox services."
         }
         tooltip={
-          data?.severityRules ||
+          matchingData?.severityRules ||
           "Overall status is computed from individual service health and severity rules, not solely from /health."
         }
         actions={
           <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
             <StatusBadge tone={platformMeta.tone}>{platformMeta.label}</StatusBadge>
-            {data?.isStale && <StatusBadge tone="warning">Stale</StatusBadge>}
+            {matchingData?.isStale && <StatusBadge tone="warning">Stale</StatusBadge>}
 
             <div
               role="group"
@@ -167,22 +168,22 @@ export function SystemStatusSection({
           </div>
         }
       >
-        {loading && !data ? (
+        {loading && !matchingData ? (
           <div className="py-8 text-center text-xs text-[var(--text-secondary)]">
             Loading persisted service health history…
           </div>
-        ) : !data ? (
+        ) : !matchingData ? (
           <div className="py-8 text-center text-xs text-[var(--text-tertiary)]">
-            No status history available yet. Click &ldquo;Run check now&rdquo; to collect an initial baseline.
+            No status history available for {periodLabel.toLowerCase()} yet. Click &ldquo;Run check now&rdquo; to collect an initial baseline.
           </div>
         ) : (
           <div className="space-y-5">
-            {data.currentCriticalIncident && (
+            {matchingData.currentCriticalIncident && (
               <AlertBanner
-                tone={data.currentCriticalIncident.severity === "outage" ? "danger" : "warning"}
-                title={`Ongoing ${data.currentCriticalIncident.severity}: ${data.currentCriticalIncident.serviceName}`}
-                message={`${data.currentCriticalIncident.summary} (Started ${formatLocalDateTime(
-                  data.currentCriticalIncident.startedAtIso
+                tone={matchingData.currentCriticalIncident.severity === "outage" ? "danger" : "warning"}
+                title={`Ongoing ${matchingData.currentCriticalIncident.severity}: ${matchingData.currentCriticalIncident.serviceName}`}
+                message={`${matchingData.currentCriticalIncident.summary} (Started ${formatLocalDateTime(
+                  matchingData.currentCriticalIncident.startedAtIso
                 )})`}
               />
             )}
@@ -190,21 +191,21 @@ export function SystemStatusSection({
             {/* Alerting & Catalogue Freshness Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 px-3.5 py-2.5 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                <StatusBadge tone={data.alerting?.configured ? "success" : "neutral"}>
-                  {data.alerting?.configured
-                    ? data.alerting.provider === "ntfy"
+                <StatusBadge tone={matchingData.alerting?.configured ? "success" : "neutral"}>
+                  {matchingData.alerting?.configured
+                    ? matchingData.alerting.provider === "ntfy"
                       ? "Push Alerts Active (ntfy)"
                       : "WhatsApp Alerts Active"
                     : "Alerts Not Configured"}
                 </StatusBadge>
-                {data.catalogFreshness && (
+                {matchingData.catalogFreshness && (
                   <span className="font-mono-meta text-[11px] text-[var(--text-secondary)]">
                     Catalogue:{" "}
-                    {data.catalogFreshness.lastCompletedAtIso
-                      ? `synced ${formatRelativeAge(data.catalogFreshness.lastCompletedAtIso, nowMs)}`
+                    {matchingData.catalogFreshness.lastCompletedAtIso
+                      ? `synced ${formatRelativeAge(matchingData.catalogFreshness.lastCompletedAtIso, nowMs)}`
                       : "no sync recorded"}
-                    {data.catalogFreshness.totalRecords !== null
-                      ? ` · ${data.catalogFreshness.totalRecords.toLocaleString("en-US")} titles`
+                    {matchingData.catalogFreshness.totalRecords !== null
+                      ? ` · ${matchingData.catalogFreshness.totalRecords.toLocaleString("en-US")} titles`
                       : ""}
                   </span>
                 )}
@@ -226,31 +227,31 @@ export function SystemStatusSection({
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5">
                 <span className="text-[11px] text-[var(--text-tertiary)]">Operational</span>
                 <p className="mt-0.5 text-lg font-semibold font-mono-meta text-[var(--status-success)]">
-                  {data.summaryCounts.operational}
+                  {matchingData.summaryCounts.operational}
                 </p>
               </div>
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5">
                 <span className="text-[11px] text-[var(--text-tertiary)]">Degraded</span>
                 <p className="mt-0.5 text-lg font-semibold font-mono-meta text-[var(--status-warning)]">
-                  {data.summaryCounts.degraded}
+                  {matchingData.summaryCounts.degraded}
                 </p>
               </div>
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5">
                 <span className="text-[11px] text-[var(--text-tertiary)]">Outage</span>
                 <p className="mt-0.5 text-lg font-semibold font-mono-meta text-[var(--status-danger)]">
-                  {data.summaryCounts.outage}
+                  {matchingData.summaryCounts.outage}
                 </p>
               </div>
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5">
                 <span className="text-[11px] text-[var(--text-tertiary)]">Maintenance</span>
                 <p className="mt-0.5 text-lg font-semibold font-mono-meta text-[var(--status-info)]">
-                  {data.summaryCounts.maintenance}
+                  {matchingData.summaryCounts.maintenance}
                 </p>
               </div>
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5 col-span-2 sm:col-span-1">
                 <span className="text-[11px] text-[var(--text-tertiary)]">Unknown</span>
                 <p className="mt-0.5 text-lg font-semibold font-mono-meta text-[var(--text-secondary)]">
-                  {data.summaryCounts.unknown}
+                  {matchingData.summaryCounts.unknown}
                 </p>
               </div>
             </div>
@@ -268,12 +269,12 @@ export function SystemStatusSection({
                   />
                 </div>
                 <span className="font-mono-meta text-[11px] text-[var(--text-secondary)]">
-                  {formatUptimeSummary(data.platformUptimePercent, data.platformCoveragePercent)}
+                  {formatUptimeSummary(matchingData.platformUptimePercent, matchingData.platformCoveragePercent)}
                 </span>
               </div>
 
               <StatusTimelineBar
-                segments={data.platformTimeline}
+                segments={matchingData.platformTimeline}
                 range={range}
                 label="Overall Laterbox platform status timeline"
                 showLegend
@@ -284,7 +285,7 @@ export function SystemStatusSection({
       </SectionCard>
 
       {/* Per-Service Monitoring Breakdown */}
-      {data && groupedServices.length > 0 && (
+      {matchingData && groupedServices.length > 0 && (
         <div className="space-y-5">
           {groupedServices.map(([category, services]) => (
             <SectionCard
@@ -335,6 +336,9 @@ export function SystemStatusSection({
                           {svc.successRatePercent !== null && (
                             <span>{svc.successRatePercent.toFixed(1)}% ok</span>
                           )}
+                          {svc.sampleCount !== null && svc.sampleCount !== undefined && (
+                            <span>n={svc.sampleCount.toLocaleString("en-US")}</span>
+                          )}
                           <span>
                             {formatUptimeSummary(svc.uptimePercent, svc.coveragePercent)}
                           </span>
@@ -356,10 +360,10 @@ export function SystemStatusSection({
       )}
 
       {/* Recent Incidents & Degradation Events */}
-      {data && (
+      {matchingData && (
         <SectionCard
           title="Recent Incidents & Degradation Events"
-          description={`Tracked across the last ${data.retentionDays} days of monitoring history (timestamps displayed in WAT).`}
+          description={`Tracked across the last ${matchingData.retentionDays} days of monitoring history (timestamps displayed in WAT).`}
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <div
@@ -400,7 +404,7 @@ export function SystemStatusSection({
                   value={incidentServiceFilter}
                   options={[
                     { value: "all", label: "All services" },
-                    ...data.services.map((s) => ({
+                    ...matchingData.services.map((s) => ({
                       value: s.id,
                       label: s.name,
                     })),
@@ -413,7 +417,7 @@ export function SystemStatusSection({
         >
           {filteredIncidents.length === 0 ? (
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 p-4 text-xs text-[var(--text-secondary)]">
-              {data.incidents.length === 0
+              {matchingData.incidents.length === 0
                 ? "No service incidents or degradation events have been recorded in the current history window."
                 : "No incidents match the selected filters."}
             </div>

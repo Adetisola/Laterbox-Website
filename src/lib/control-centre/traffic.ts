@@ -6,7 +6,7 @@ import type {
 import {
   formatDateTime,
   formatTime,
-  formatUtcCalendarShortDate,
+  formatWatShortDate,
 } from "./format-datetime.ts";
 
 export const TRAFFIC_POLL_INTERVAL_MS = 15_000;
@@ -52,12 +52,16 @@ export function getTrafficServiceColor(serviceId: string): string {
 
 export function buildTrafficOverviewPath(
   range: TrafficRange,
-  environment: TrafficEnvironment
+  environment: TrafficEnvironment,
+  forceRefresh: boolean = false
 ): string {
   const params = new URLSearchParams({
     range,
     environment,
   });
+  if (forceRefresh) {
+    params.set("refresh", "1");
+  }
   return `traffic/overview?${params.toString()}`;
 }
 
@@ -80,7 +84,7 @@ export function formatTrafficBucketTooltipLabel(
   if (range === "1h" || range === "24h") {
     return formatDateTime(timestampIso, true);
   }
-  const datePart = formatUtcCalendarShortDate(timestampIso);
+  const datePart = formatWatShortDate(timestampIso);
   const timePart = formatTime(timestampIso);
   return `${datePart} · ${timePart} WAT`;
 }
@@ -92,7 +96,7 @@ export function formatTrafficAxisTick(
   if (range === "1h" || range === "24h") {
     return formatTime(timestampIso);
   }
-  return formatUtcCalendarShortDate(timestampIso);
+  return formatWatShortDate(timestampIso);
 }
 
 export function getTrafficFreshnessMeta(data: TrafficOverview | null | undefined): {

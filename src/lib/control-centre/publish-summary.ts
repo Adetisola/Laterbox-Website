@@ -48,6 +48,18 @@ function describeMaintenanceModeLabel(mode: ConfigPayload["maintenance"]["mode"]
   }
 }
 
+function formatDurationSecondsShort(seconds: number): string {
+  const safe = Math.max(0, Math.round(seconds));
+  if (safe < 60) return `${safe}s`;
+  if (safe < 3600) {
+    const mins = Math.round(safe / 60);
+    return `${mins}m`;
+  }
+  const hrs = Math.floor(safe / 3600);
+  const remMins = Math.round((safe % 3600) / 60);
+  return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+}
+
 export function summarizePendingConfigChanges(
   published: ConfigPayload | null | undefined,
   draft: ConfigPayload | null | undefined,
@@ -95,6 +107,12 @@ export function summarizePendingConfigChanges(
   const nextToneOpt = getBannerToneOption(nextTone);
   const toneChanged = prevTone !== nextTone;
 
+  const scheduleOrMetaChanged =
+    (prevMaint.title || "") !== (nextMaint.title || "") ||
+    (prevMaint.starts_at || null) !== (nextMaint.starts_at || null) ||
+    (prevMaint.ends_at || null) !== (nextMaint.ends_at || null) ||
+    (prevMaint.expires_at || null) !== (nextMaint.expires_at || null) ||
+    (Number(prevMaint.duration_hours) || 0) !== (Number(nextMaint.duration_hours) || 0);
   if (
     prevMaint.enabled !== nextMaint.enabled ||
     prevMaint.mode !== nextMaint.mode
@@ -116,13 +134,15 @@ export function summarizePendingConfigChanges(
     Boolean(prevMaint.showBannerInNormalMode) !== Boolean(nextMaint.showBannerInNormalMode) ||
     prevMaint.message !== nextMaint.message ||
     prevMaint.allowLocalOfflineAccess !== nextMaint.allowLocalOfflineAccess ||
-    toneChanged
+    toneChanged ||
+    scheduleOrMetaChanged
   ) {
     const onlyToneChanged =
       toneChanged &&
       Boolean(prevMaint.showBannerInNormalMode) === Boolean(nextMaint.showBannerInNormalMode) &&
       prevMaint.message === nextMaint.message &&
-      prevMaint.allowLocalOfflineAccess === nextMaint.allowLocalOfflineAccess;
+      prevMaint.allowLocalOfflineAccess === nextMaint.allowLocalOfflineAccess &&
+      !scheduleOrMetaChanged;
 
     items.push({
       category: "Maintenance",
@@ -135,9 +155,20 @@ export function summarizePendingConfigChanges(
             toneChanged
               ? `Banner colour set to ${nextToneOpt.label} (${nextToneOpt.semanticLabel}).`
               : null,
+            (prevMaint.title || "") !== (nextMaint.title || "")
+              ? `Title set to "${(nextMaint.title || "").trim() || "(cleared)"}".`
+              : null,
+            (prevMaint.starts_at || null) !== (nextMaint.starts_at || null) ||
+            (prevMaint.ends_at || null) !== (nextMaint.ends_at || null) ||
+            (prevMaint.expires_at || null) !== (nextMaint.expires_at || null) ||
+            (Number(prevMaint.duration_hours) || 0) !== (Number(nextMaint.duration_hours) || 0)
+              ? "Schedule window or expiry updated."
+              : null,
             nextMaint.message.trim()
               ? `Strip message: "${nextMaint.message.trim().slice(0, 60)}${nextMaint.message.trim().length > 60 ? "…" : ""}".`
-              : "Updated top status banner display settings.",
+              : !scheduleOrMetaChanged
+              ? "Updated top status banner display settings."
+              : null,
           ]
             .filter(Boolean)
             .join(" "),
@@ -306,22 +337,37 @@ export function summarizePendingConfigChanges(
   if (JSON.stringify(published.notifications ?? null) !== JSON.stringify(draft.notifications ?? null)) {
     const prevN = published.notifications;
     const nextN = draft.notifications;
-    if (nextN && Boolean(prevN?.globalPaused) !== Boolean(nextN.globalPaused)) {
-      items.push({
-        category: "Notifications",
-        title: nextN.globalPaused ? "Pausing proactive notifications" : "Resuming proactive notifications",
-        effect: nextN.globalPaused
-          ? `Proactive (Tier-3) notifications stop${nextN.pausedReason ? ` (${nextN.pausedReason})` : ""}; user-scheduled reminders and essential alerts are unaffected.`
-          : "Proactive notifications resume under the configured relevance, timing, and fatigue limits.",
-        tone: nextN.globalPaused ? "warning" : "success",
-      });
-    } else if (nextN) {
-      items.push({
-        category: "Notifications",
-        title: "Notification Intelligence policy updated",
-        effect: `Daily proactive cap ${nextN.defaultDailyTier3Cap} · Min spacing ${Math.round(nextN.minTier3SpacingSeconds / 3600)}h · Relevance threshold ${nextN.minRelevanceThreshold.toFixed(2)} · Timing personalisation ${nextN.timingPersonalizationEnabled ? "on" : "off"}.`,
-        tone: "neutral",
-      });
+    if (nextN) {
+      const pauseChanged = Boolean(prevN?.globalPaused) !== Boolean(nextN.globalPaused);
+      if (pauseChanged) {
+        items.push({
+          category: "Notifications",
+          title: nextN.globalPaused ? "Pausing proactive notifications" : "Resuming proactive notifications",
+          effect: nextN.globalPaused
+            ? `Proactive (Tier-3) notifications stop${nextN.pausedReason ? ` (${nextN.pausedReason})` : ""}; user-scheduled reminders and essential alerts are unaffected.`
+            : "Proactive notifications resume under the configured relevance, timing, and fatigue limits.",
+          tone: nextN.globalPaused ? "warning" : "success",
+        });
+      }
+      const otherNotifChanged =
+        !prevN ||
+        prevN.defaultDailyTier3Cap !== nextN.defaultDailyTier3Cap ||
+        prevN.minTier3SpacingSeconds !== nextN.minTier3SpacingSeconds ||
+        prevN.moviesNudgeCooldownSeconds !== nextN.moviesNudgeCooldownSeconds ||
+        prevN.fatigueCooldownMultiplier !== nextN.fatigueCooldownMultiplier ||
+        prevN.minRelevanceThreshold !== nextN.minRelevanceThreshold ||
+        prevN.maxPendingDeferredPerCategory !== nextN.maxPendingDeferredPerCategory ||
+        prevN.timingPersonalizationEnabled !== nextN.timingPersonalizationEnabled ||
+        prevN.moviesTvNotificationsEnabled !== nextN.moviesTvNotificationsEnabled ||
+        JSON.stringify(prevN.categoryWeights) !== JSON.stringify(nextN.categoryWeights);
+      if (otherNotifChanged) {
+        items.push({
+          category: "Notifications",
+          title: "Notification Intelligence policy updated",
+          effect: `Daily proactive cap ${nextN.defaultDailyTier3Cap} · Min spacing ${formatDurationSecondsShort(nextN.minTier3SpacingSeconds)} · Relevance threshold ${nextN.minRelevanceThreshold.toFixed(2)} · Timing personalisation ${nextN.timingPersonalizationEnabled ? "on" : "off"}.`,
+          tone: "neutral",
+        });
+      }
     }
   }
 
@@ -377,10 +423,27 @@ export function summarizePendingConfigChanges(
     published.general.staleCacheMaxAgeSeconds !== draft.general.staleCacheMaxAgeSeconds ||
     (published.expiresAt || null) !== (draft.expiresAt || null)
   ) {
+    const parts: string[] = [];
+    if (published.general.minRefreshIntervalSeconds !== draft.general.minRefreshIntervalSeconds) {
+      const sec = draft.general.minRefreshIntervalSeconds;
+      parts.push(
+        `App checks for updates every ${formatDurationSecondsShort(sec)} when online.`
+      );
+    }
+    if (published.general.staleCacheMaxAgeSeconds !== draft.general.staleCacheMaxAgeSeconds) {
+      parts.push(
+        `Stale cache max age set to ${formatDurationSecondsShort(draft.general.staleCacheMaxAgeSeconds)}.`
+      );
+    }
+    if ((published.expiresAt || null) !== (draft.expiresAt || null)) {
+      parts.push(
+        draft.expiresAt ? `Config expires at ${draft.expiresAt}.` : "Config expiry cleared."
+      );
+    }
     items.push({
       category: "Settings",
       title: "Refresh & cache timing updated",
-      effect: `App checks for updates every ${Math.round(draft.general.minRefreshIntervalSeconds / 60)} min(s) when online.`,
+      effect: parts.join(" "),
       tone: "neutral",
     });
   }

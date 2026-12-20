@@ -18,6 +18,10 @@ import {
   inputClassName,
 } from "@/components/control-centre/ui/AdminPrimitives";
 import { LaterboxSelect } from "@/components/control-centre/ui/LaterboxPickers";
+import {
+  formatGatewayPercent,
+  normalizeEiV3Stats,
+} from "@/lib/control-centre/ei-metrics";
 
 const EI_FAILURE_THRESHOLD_OPTIONS = [2, 3, 4, 5, 6, 8, 10, 15, 20].map((n) => ({
   value: String(n),
@@ -114,10 +118,6 @@ function formatUsd(n: number): string {
   return `$${Math.max(0, n).toFixed(4).replace(/00$/, "")}`;
 }
 
-function formatPercent(ratio: number): string {
-  return `${(Math.max(0, Math.min(1, ratio)) * 100).toFixed(1)}%`;
-}
-
 export function ExperienceIntelligenceSection({
   data,
   catalogStatus,
@@ -152,6 +152,10 @@ export function ExperienceIntelligenceSection({
   const gateway = data?.gateway;
   const eiStats = data?.experienceIntelligence;
   const eiV3Stats = data?.experienceIntelligenceV3;
+  const eiV3Norm = normalizeEiV3Stats(eiV3Stats, catalogStatus);
+  const livePaused = gateway?.globalPaused ?? Boolean(publishedIntel.globalPaused);
+  const liveMonthlyBudget = gateway?.monthlyCostBudgetUsd ?? publishedIntel.monthlyCostBudgetUsd;
+  const liveDisabledSet = new Set(gateway?.disabledModels ?? publishedIntel.disabledModels);
   const openCircuitEntries = Object.entries(gateway?.openCircuits ?? {});
   const errorEntries = Object.entries(gateway?.errorCounts ?? {});
   const taskRouteEntries = Object.entries(gateway?.taskRoutes ?? draftIntel.taskRoutes ?? {});
@@ -254,9 +258,14 @@ export function ExperienceIntelligenceSection({
             <StatusBadge tone={gateway?.providerConfigured ? "success" : "warning"}>
               {gateway?.providerConfigured ? "Provider Connected" : "Fallback Mode"}
             </StatusBadge>
-            <StatusBadge tone={draftIntel.globalPaused ? "warning" : "success"}>
-              {draftIntel.globalPaused ? "Gateway Paused" : "Gateway Active"}
+            <StatusBadge tone={livePaused ? "warning" : "success"}>
+              {livePaused ? "Live: Paused" : "Live: Active"}
             </StatusBadge>
+            {pauseDirty && (
+              <StatusBadge tone="info">
+                Draft: {draftIntel.globalPaused ? "Will pause" : "Will resume"}
+              </StatusBadge>
+            )}
             <button
               type="button"
               disabled={loading}
@@ -361,7 +370,12 @@ export function ExperienceIntelligenceSection({
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-10 text-center text-xs text-[var(--text-secondary)]">
             Loading Experience Intelligence metrics…
           </div>
+        ) : error && !data ? (
+          <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-8 text-center text-xs text-[var(--text-secondary)]">
+            Live Model Gateway and EI 3.0 metrics are currently unavailable. Retry when the backend recovers.
+          </div>
         ) : (
+          <div className="space-y-3">
           <div className="grid gap-4 md:grid-cols-3">
             {/* Budgets & Volume */}
             <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 space-y-3">
@@ -371,14 +385,18 @@ export function ExperienceIntelligenceSection({
                 </span>
                 <StatusBadge
                   tone={
-                    (gateway?.dailyBudgetUtilization ?? 0) >= 0.9
+                    (gateway?.dailyTokenBudget ?? 0) <= 0
+                      ? "neutral"
+                      : (gateway?.dailyBudgetUtilization ?? 0) >= 0.9
                       ? "danger"
                       : (gateway?.dailyBudgetUtilization ?? 0) >= 0.7
                       ? "warning"
                       : "accent"
                   }
                 >
-                  {formatPercent(gateway?.dailyBudgetUtilization ?? 0)} daily
+                  {(gateway?.dailyTokenBudget ?? 0) > 0
+                    ? `${formatGatewayPercent(gateway?.dailyBudgetUtilization, gateway?.dailyTokenBudget)} daily`
+                    : "Unlimited"}
                 </StatusBadge>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -387,7 +405,7 @@ export function ExperienceIntelligenceSection({
                     {formatNumber(gateway?.dailyTokens ?? 0)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Daily tokens ({gateway?.dayKey || "today"})
+                    Daily tokens ({gateway?.dayKey || "UTC"})
                   </p>
                 </div>
                 <div>
@@ -403,7 +421,8 @@ export function ExperienceIntelligenceSection({
                     {formatUsd(gateway?.monthlyCostUsd ?? 0)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Month ({gateway?.monthKey || "MTD"}) / ${draftIntel.monthlyCostBudgetUsd.toFixed(0)}
+                    Est. spend (UTC){" "}
+                    {liveMonthlyBudget > 0 ? `/ $${liveMonthlyBudget.toFixed(0)}` : "/ Unlimited"}
                   </p>
                 </div>
                 <div>
@@ -438,7 +457,10 @@ export function ExperienceIntelligenceSection({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <p className="text-xl font-semibold text-[var(--text-primary)] tracking-tight">
-                    {formatPercent(gateway?.cacheHitRate ?? 0)}
+                    {formatGatewayPercent(
+                      gateway?.cacheHitRate,
+                      (gateway?.cacheHits ?? 0) + (gateway?.cacheMisses ?? 0)
+                    )}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
                     Gateway cache hit rate
@@ -480,29 +502,29 @@ export function ExperienceIntelligenceSection({
                   EI 3.0 Cloud Repository
                 </span>
                 <StatusBadge tone="accent">
-                  {eiV3Stats?.storageBackend || eiStats?.storageBackend || "—"}
+                  {eiV3Norm.storageBackend || eiStats?.storageBackend || "—"}
                 </StatusBadge>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <p className="text-xl font-semibold text-[var(--text-primary)] tracking-tight">
-                    {formatNumber(eiV3Stats?.profileCount ?? eiStats?.profileCount ?? 0)}
+                    {formatNumber(eiV3Norm.cachedUsers || eiStats?.profileCount || 0)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    EI 3.0 user profiles
+                    Cached EI 3.0 profiles
                   </p>
                 </div>
                 <div>
                   <p className="text-xl font-semibold text-[var(--text-primary)] tracking-tight">
-                    {formatNumber(eiV3Stats?.catalogCount ?? eiStats?.mediaProfileCount ?? 0)}
+                    {formatNumber(eiV3Norm.totalCatalogRecords || eiStats?.mediaProfileCount || 0)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Catalog records ({formatNumber(eiV3Stats?.snapshotCount ?? 0)} snapshots)
+                    Catalog records ({formatNumber(eiV3Norm.cachedSnapshots)} snapshots)
                   </p>
                 </div>
                 <div>
                   <p className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-                    {formatNumber(eiV3Stats?.catalogEnrichedCount ?? 0)} / {formatNumber(eiV3Stats?.catalogEmbeddedCount ?? 0)}
+                    {formatNumber(eiV3Norm.enrichedRecords)} / {formatNumber(eiV3Norm.embeddedRecords)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
                     Enriched / Embedded
@@ -510,7 +532,7 @@ export function ExperienceIntelligenceSection({
                 </div>
                 <div>
                   <p className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-                    {formatNumber(eiV3Stats?.catalogVerifiedCount ?? 0)}
+                    {formatNumber(eiV3Norm.playableVerifiedRecords)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
                     Stream-verified titles
@@ -518,6 +540,12 @@ export function ExperienceIntelligenceSection({
                 </div>
               </div>
             </div>
+          </div>
+          <p className="text-[11px] text-[var(--text-tertiary)]">
+            {gateway?.telemetryScope === "worker_process" || !gateway?.telemetryScope
+              ? "Worker-process counters: gateway usage, cache stats, and warm EI 3.0 counts reflect the serving API worker."
+              : `Telemetry scope: ${gateway.telemetryScope}.`}
+          </p>
           </div>
         )}
 
@@ -562,7 +590,11 @@ export function ExperienceIntelligenceSection({
                     Aggregate Recommendation Quality (Non-PII)
                   </span>
                   <StatusBadge tone="success">
-                    CTR {formatPercent(eiV3Stats.aggregateQuality.openRate)}
+                    CTR{" "}
+                    {formatGatewayPercent(
+                      eiV3Stats.aggregateQuality.openRate,
+                      eiV3Stats.aggregateQuality.impressions
+                    )}
                   </StatusBadge>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -674,26 +706,26 @@ export function ExperienceIntelligenceSection({
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3">
             <p className="text-[11px] text-[var(--text-secondary)]">Last Sync Status</p>
             <p className="mt-1 font-semibold text-[var(--text-primary)]">
-              {catalogStatus?.status?.lastStatus || "IDLE"}
+              {eiV3Norm.syncStatus.toUpperCase()}
             </p>
           </div>
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3">
             <p className="text-[11px] text-[var(--text-secondary)]">Total Indexed</p>
             <p className="mt-1 font-semibold text-[var(--text-primary)]">
-              {formatNumber(catalogStatus?.indexStats?.totalRecords ?? eiV3Stats?.catalogCount ?? 0)}
+              {formatNumber(eiV3Norm.totalCatalogRecords)}
             </p>
           </div>
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3">
             <p className="text-[11px] text-[var(--text-secondary)]">Embedded Vectors</p>
             <p className="mt-1 font-semibold text-[var(--text-primary)]">
-              {formatNumber(catalogStatus?.indexStats?.embeddedRecords ?? eiV3Stats?.catalogEmbeddedCount ?? 0)}
+              {formatNumber(eiV3Norm.embeddedRecords)}
             </p>
           </div>
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3">
             <p className="text-[11px] text-[var(--text-secondary)]">Streams Available / Unavailable</p>
             <p className="mt-1 font-semibold text-[var(--text-primary)]">
-              {formatNumber(catalogStatus?.indexStats?.streamAvailableRecords ?? 0)} /{" "}
-              {formatNumber(catalogStatus?.indexStats?.streamUnavailableRecords ?? 0)}
+              {formatNumber(eiV3Norm.playableVerifiedRecords)} /{" "}
+              {formatNumber(eiV3Norm.unavailableRecords)}
             </p>
           </div>
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3">
@@ -1224,21 +1256,30 @@ export function ExperienceIntelligenceSection({
                 {knownModelNames.map((modelName) => {
                   const stats = gateway?.models?.[modelName];
                   const isDisabled = disabledSet.has(modelName);
+                  const isLiveDisabled = liveDisabledSet.has(modelName);
+                  const modelDiff = isDisabled !== isLiveDisabled;
                   return (
                     <tr key={modelName} className="align-middle">
                       <td className="py-2.5 pr-3 font-mono-meta text-[var(--text-primary)]">
                         {modelName}
                       </td>
                       <td className="py-2.5 px-3">
-                        {isDisabled ? (
-                          <StatusBadge tone="warning">Disabled</StatusBadge>
-                        ) : stats?.circuitOpen ? (
-                          <StatusBadge tone="danger">
-                            Circuit Open ({stats.circuitRetryAfterSec}s)
-                          </StatusBadge>
-                        ) : (
-                          <StatusBadge tone="success">Active</StatusBadge>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isLiveDisabled ? (
+                            <StatusBadge tone="warning">Live: Disabled</StatusBadge>
+                          ) : stats?.circuitOpen ? (
+                            <StatusBadge tone="danger">
+                              Circuit Open ({stats.circuitRetryAfterSec}s)
+                            </StatusBadge>
+                          ) : (
+                            <StatusBadge tone="success">Active</StatusBadge>
+                          )}
+                          {modelDiff && (
+                            <StatusBadge tone="info">
+                              {isDisabled ? "Draft: Will disable" : "Draft: Will enable"}
+                            </StatusBadge>
+                          )}
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 text-[var(--text-secondary)]">
                         {formatNumber(stats?.requests ?? 0)}
@@ -1247,7 +1288,7 @@ export function ExperienceIntelligenceSection({
                         {formatNumber(stats?.errors ?? 0)}
                       </td>
                       <td className="py-2.5 px-3 text-[var(--text-secondary)]">
-                        {stats?.avgLatencyMs ? `${stats.avgLatencyMs} ms` : "—"}
+                        {stats && stats.requests > 0 ? `${stats.avgLatencyMs} ms` : "—"}
                       </td>
                       <td className="py-2.5 px-3 text-[var(--text-secondary)]">
                         {formatUsd(stats?.estimatedCostUsd ?? 0)}

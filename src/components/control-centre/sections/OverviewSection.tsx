@@ -7,9 +7,11 @@ import type {
   AnalyticsInstallsRange,
   AnalyticsOverview,
   EiAdminOverview,
+  EiCatalogStatusResponse,
   PublishedConfigRecord,
   SystemStatusOverview,
 } from "@/lib/control-centre/types";
+import { normalizeEiV3Stats } from "@/lib/control-centre/ei-metrics";
 import type { AdminSectionId } from "@/lib/control-centre/error-normalization";
 import { formatLocalDateTime } from "@/lib/control-centre/format-datetime";
 import { isNoticeActiveNow } from "@/lib/control-centre/maintenance-state";
@@ -54,6 +56,7 @@ interface OverviewSectionProps {
   statusError?: string | null;
   onRefreshStatus?: () => void;
   eiData?: EiAdminOverview | null;
+  eiCatalogStatus?: EiCatalogStatusResponse | null;
   latestAndroidTag: string;
   latestAndroidVersionCode: number;
   dirty: boolean;
@@ -79,6 +82,7 @@ export function OverviewSection({
   statusError = null,
   onRefreshStatus,
   eiData,
+  eiCatalogStatus = null,
   latestAndroidTag,
   latestAndroidVersionCode,
   dirty,
@@ -103,10 +107,12 @@ export function OverviewSection({
     ? overview.maintenance.mode
     : "none";
   const effectiveNormalStripActive =
-    !effectiveMaintenanceActive &&
-    overview.maintenance.showBannerInNormalMode &&
-    overview.maintenance.message.trim().length > 0 &&
-    maintenanceWindowActive;
+    overview.normalStripActiveNow !== undefined
+      ? overview.normalStripActiveNow
+      : !effectiveMaintenanceActive &&
+        overview.maintenance.showBannerInNormalMode &&
+        overview.maintenance.message.trim().length > 0 &&
+        maintenanceWindowActive;
   const activeAnnouncementsCount =
     overview.activeAnnouncementCount !== undefined
       ? overview.activeAnnouncementCount
@@ -153,13 +159,17 @@ export function OverviewSection({
   const eiV3Enabled =
     (overview.intelligenceSummary?.eiV3Enabled ?? intelCfg?.eiV3Enabled !== false) &&
     !eiGatewayPaused;
-  const v3Stats = eiData?.experienceIntelligenceV3;
-  const v3CatalogCount = v3Stats?.catalogCount ?? 0;
-  const v3RegPct = v3Stats?.regionalCoverage?.coveragePct;
+  const eiV3Norm = normalizeEiV3Stats(eiData?.experienceIntelligenceV3, eiCatalogStatus);
+  const v3CatalogCount = eiV3Norm.totalCatalogRecords;
+  const v3RegPct = eiData?.experienceIntelligenceV3?.regionalCoverage?.coveragePct;
 
   const notifPaused =
     overview.notificationsSummary?.globalPaused ??
     Boolean(published.config.notifications?.globalPaused);
+  const notifPausedReason =
+    overview.notificationsSummary?.pausedReason ||
+    published.config.notifications?.pausedReason ||
+    "";
 
   const liveSessions = analyticsData?.kpis?.liveActiveSessions;
   const lifetimeInstalls = analyticsData?.kpis?.lifetimeInstalls;
@@ -169,7 +179,9 @@ export function OverviewSection({
   const newInstalls7d = analyticsData?.kpis?.newInstalls7d;
   const dau = analyticsData?.kpis?.dau;
   const errorRatePct =
-    analyticsData?.kpis?.errorRatePercent !== undefined
+    analyticsData?.kpis?.totalEvents === 0
+      ? null
+      : analyticsData?.kpis?.errorRatePercent !== undefined && analyticsData.kpis.errorRatePercent !== null
       ? analyticsData.kpis.errorRatePercent
       : analyticsData?.kpis && analyticsData.kpis.totalEvents > 0 && analyticsData.kpis.totalErrorEvents !== undefined
       ? Math.round((analyticsData.kpis.totalErrorEvents / analyticsData.kpis.totalEvents) * 10000) / 100
@@ -177,7 +189,7 @@ export function OverviewSection({
 
   const analyticsStale =
     Boolean(analyticsData?.stale) ||
-    isTimestampStale(analyticsData?.generatedAt, 6 * 60 * 1000, nowMs);
+    isTimestampStale(analyticsData?.generatedAt, 12 * 60 * 1000, nowMs);
 
   const platformMeta = getPlatformStatusMeta(statusData?.overallStatus);
   const statusLastCheckedRel = formatRelativeAge(statusData?.lastCheckedAtIso, nowMs);
@@ -270,9 +282,16 @@ export function OverviewSection({
                   {!analyticsData
                     ? "Loading installation registry"
                     : lifetimeInstallsExact
-                    ? newInstalls24h !== null && newInstalls24h !== undefined
-                      ? `+${newInstalls24h.toLocaleString("en-US")} (24h) · +${(newInstalls7d ?? 0).toLocaleString("en-US")} (7d)`
-                      : "All-time deduplicated installs"
+                    ? (() => {
+                        const parts: string[] = [];
+                        if (newInstalls24h !== null && newInstalls24h !== undefined) {
+                          parts.push(`+${newInstalls24h.toLocaleString("en-US")} (24h)`);
+                        }
+                        if (newInstalls7d !== null && newInstalls7d !== undefined) {
+                          parts.push(`+${newInstalls7d.toLocaleString("en-US")} (7d)`);
+                        }
+                        return parts.length > 0 ? parts.join(" · ") : "All-time deduplicated installs";
+                      })()
                     : knownInstalls45d !== undefined
                     ? `Lifetime counter unavailable · ${knownInstalls45d.toLocaleString("en-US")} in 45d window`
                     : "Lifetime counter unavailable"}
@@ -298,7 +317,7 @@ export function OverviewSection({
               </span>
               <InfoTooltip
                 label="About active sessions"
-                text={`Foreground sessions with a heartbeat in the last ${analyticsData?.liveWindowMinutes ?? 5} minutes. Auto-refreshes every 5 minutes.`}
+                text={`Foreground sessions with a heartbeat in the last ${analyticsData?.liveWindowMinutes ?? 5} minutes. Auto-refreshes every 11 minutes.`}
               />
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
@@ -321,7 +340,7 @@ export function OverviewSection({
                 ? "Live session data unavailable"
                 : analyticsData
                 ? `${analyticsData.liveWindowMinutes ?? 5}m window · ${formatLocalDateTime(analyticsData.generatedAt)}`
-                : "Auto-refreshes every 5 min"}
+                : "Auto-refreshes every 11 min"}
             </p>
           </button>
 
@@ -437,7 +456,15 @@ export function OverviewSection({
               />
             )}
 
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
+            {statusError && statusData && (
+              <AlertBanner
+                tone="warning"
+                title="Status refresh failed — showing last received snapshot"
+                message={statusError}
+              />
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5 text-xs">
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2">
                 <span className="text-[11px] text-[var(--text-tertiary)]">Operational</span>
                 <p className="mt-0.5 text-base font-semibold font-mono-meta text-[var(--status-success)]">
@@ -457,6 +484,12 @@ export function OverviewSection({
                 </p>
               </div>
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2">
+                <span className="text-[11px] text-[var(--text-tertiary)]">Maintenance</span>
+                <p className="mt-0.5 text-base font-semibold font-mono-meta text-[var(--status-info)]">
+                  {statusData.summaryCounts.maintenance}
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2">
                 <span className="text-[11px] text-[var(--text-tertiary)]">Unverified / Unknown</span>
                 <p className="mt-0.5 text-base font-semibold font-mono-meta text-[var(--text-secondary)]">
                   {statusData.summaryCounts.unknown}
@@ -464,36 +497,38 @@ export function OverviewSection({
               </div>
             </div>
 
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                <span>24-hour platform status history</span>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono-meta text-[10px]">
-                  {statusData.catalogFreshness && (
-                    <span>
-                      Catalogue:{" "}
-                      {statusData.catalogFreshness.lastCompletedAtIso
-                        ? `synced ${formatRelativeAge(statusData.catalogFreshness.lastCompletedAtIso, nowMs)}`
-                        : "not yet synced"}
-                      {statusData.catalogFreshness.totalRecords !== null
-                        ? ` (${statusData.catalogFreshness.totalRecords.toLocaleString("en-US")} titles)`
-                        : ""}
-                    </span>
-                  )}
-                  <span>
-                    {formatUptimeSummary(
-                      statusData.platformUptimePercent,
-                      statusData.platformCoveragePercent
+            {statusData.range === "24h" && (
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                  <span>24-hour platform status history</span>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono-meta text-[10px]">
+                    {statusData.catalogFreshness && (
+                      <span>
+                        Catalogue:{" "}
+                        {statusData.catalogFreshness.lastCompletedAtIso
+                          ? `synced ${formatRelativeAge(statusData.catalogFreshness.lastCompletedAtIso, nowMs)}`
+                          : "not yet synced"}
+                        {statusData.catalogFreshness.totalRecords !== null
+                          ? ` (${statusData.catalogFreshness.totalRecords.toLocaleString("en-US")} titles)`
+                          : ""}
+                      </span>
                     )}
-                  </span>
+                    <span>
+                      {formatUptimeSummary(
+                        statusData.platformUptimePercent,
+                        statusData.platformCoveragePercent
+                      )}
+                    </span>
+                  </div>
                 </div>
+                <StatusTimelineBar
+                  segments={statusData.platformTimeline}
+                  range="24h"
+                  compact
+                  label="Compact 24-hour platform status timeline"
+                />
               </div>
-              <StatusTimelineBar
-                segments={statusData.platformTimeline}
-                range="24h"
-                compact
-                label="Compact 24-hour platform status timeline"
-              />
-            </div>
+            )}
           </div>
         )}
       </SectionCard>
@@ -678,7 +713,7 @@ export function OverviewSection({
             }
             hint={
               v3RegPct !== undefined
-                ? `${v3RegPct.toFixed(1)}% regional language/origin coverage · ${v3Stats?.profileCount ?? 0} profiles`
+                ? `${v3RegPct.toFixed(1)}% regional language/origin coverage · ${eiV3Norm.cachedUsers.toLocaleString("en-US")} cached profiles`
                 : eiV3Enabled
                 ? "Catalog indexing, regional discovery & personalized cloud composer running"
                 : "Falling back to deterministic local intelligence"
@@ -696,7 +731,7 @@ export function OverviewSection({
             value={notifPaused ? "Globally paused" : "Active"}
             hint={
               notifPaused
-                ? overview.notificationsSummary?.pausedReason ||
+                ? notifPausedReason ||
                   "Proactive nudges paused; user reminders still fire"
                 : "Smart timing, relevance filtering & fatigue caps running"
             }
@@ -714,10 +749,11 @@ export function OverviewSection({
       {/* Geographic Activity (Nigeria) */}
       <NigeriaActivityMap
         geoActivity={analyticsData?.geoActivity ?? null}
+        liveWindowMinutes={analyticsData?.liveWindowMinutes ?? 5}
         loading={analyticsLoading}
         error={analyticsError}
-        collectionEnabled={analyticsData?.collectionEnabled ?? true}
-        pausedReason={analyticsData?.pausedReason ?? ""}
+        collectionEnabled={published.config.analytics?.collectionEnabled ?? analyticsData?.collectionEnabled ?? true}
+        pausedReason={published.config.analytics?.pausedReason || analyticsData?.pausedReason || ""}
         onRefresh={onRefreshAnalytics}
       />
 
@@ -908,20 +944,26 @@ function formatActivitySentence(
   diffSummary: string[]
 ): string {
   const cleanSummary = (summary || "").trim();
-  if (
-    cleanSummary &&
-    !cleanSummary.toLowerCase().includes("revision") &&
-    !cleanSummary.toLowerCase().includes("diff")
-  ) {
+  const isGenericAutoSummary =
+    /^publish revision #\d+$/i.test(cleanSummary) ||
+    cleanSummary.toLowerCase().includes("diff");
+  if (cleanSummary && !isGenericAutoSummary) {
     return cleanSummary;
   }
-  if (diffSummary.some((d) => d.includes("maintenance.mode") || d.includes("maintenance.enabled"))) {
+  if (
+    diffSummary.some(
+      (d) =>
+        d.includes("maintenance.mode") ||
+        d.includes("maintenance.enabled") ||
+        d.startsWith("maintenance:")
+    )
+  ) {
     return "Maintenance or service status was updated.";
   }
   if (diffSummary.some((d) => d.includes("announcements"))) {
     return "App announcements were updated.";
   }
-  if (diffSummary.some((d) => d.includes("features."))) {
+  if (diffSummary.some((d) => d.includes("features.") || d.startsWith("feature."))) {
     return "Online app feature availability was updated.";
   }
   if (diffSummary.some((d) => d.includes("versionPolicy"))) {

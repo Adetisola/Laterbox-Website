@@ -125,7 +125,10 @@ export function assessUiComponentCompatibility(
   if (comp.type === "hero_carousel") {
     return {
       tier: latestPublishedVersionCode < effectiveMin ? "requires_newer_client" : "supported_installed",
-      badgeLabel: `Supported (vCode ${effectiveMin}+)`,
+      badgeLabel:
+        latestPublishedVersionCode < effectiveMin
+          ? `Requires vCode ${effectiveMin}+`
+          : `Supported (vCode ${effectiveMin}+)`,
       explanation:
         "Controls visibility, custom slide graphics, captions, action buttons, and auto-advance timing for the Movies & TV Hero Carousel.",
     };

@@ -30,13 +30,16 @@ interface VersionPolicySectionProps {
   latestAndroidRelease: {
     tagName: string;
     version: string;
-    versionCode: number;
+    versionCode: number | null;
+    versionCodeVerified?: boolean;
     publishedDateFormatted: string;
     releaseUrl: string;
   };
   releases: ReleaseCatalogueEntry[];
   releasesLoading?: boolean;
+  releasesError?: string | null;
   versionEnforcementSummary?: VersionEnforcementTelemetry | null;
+  analyticsRange?: string;
   fieldErrors: Record<string, string>;
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
 }
@@ -51,7 +54,9 @@ export function VersionPolicySection({
   latestAndroidRelease,
   releases,
   releasesLoading = false,
+  releasesError = null,
   versionEnforcementSummary,
+  analyticsRange,
   fieldErrors,
   onChange,
 }: VersionPolicySectionProps) {
@@ -93,11 +98,16 @@ export function VersionPolicySection({
       ? String(vp.recommendedVersionCode)
       : "";
 
+  const latestVerifiedCode =
+    latestAndroidRelease.versionCode !== null && latestAndroidRelease.versionCode > 0
+      ? latestAndroidRelease.versionCode
+      : null;
+
   const wouldBlockLatestPublished =
     effectiveMode === "enforce" &&
     productionReleases.length > 0 &&
-    vp.minimumSupportedVersionCode > latestAndroidRelease.versionCode &&
-    latestAndroidRelease.versionCode > 0;
+    latestVerifiedCode !== null &&
+    vp.minimumSupportedVersionCode > latestVerifiedCode;
 
   const minExceedsRecommended =
     effectiveMode !== "disabled" &&
@@ -121,6 +131,14 @@ export function VersionPolicySection({
 
   return (
     <div className="space-y-6 min-w-0">
+      {releasesError && (
+        <AlertBanner
+          tone="warning"
+          title="Could not refresh Android release catalogue"
+          message={`${releasesError} Showing last known release metadata; verify exact build numbers before enforcing a minimum version.`}
+        />
+      )}
+
       {/* Latest Published App Summary */}
       <SectionCard
         title="Published Android Release"
@@ -140,7 +158,7 @@ export function VersionPolicySection({
               {latestAndroidRelease.tagName}
             </p>
             <p className="mt-0.5 text-[var(--text-secondary)]">
-              Build {latestAndroidRelease.versionCode} ·{" "}
+              {latestVerifiedCode !== null ? `Build ${latestVerifiedCode}` : "Build unverified"} ·{" "}
               {latestAndroidRelease.publishedDateFormatted}
             </p>
           </div>
@@ -257,7 +275,7 @@ export function VersionPolicySection({
                           productionReleases,
                           {
                             tagName: latestAndroidRelease.tagName,
-                            versionCode: latestAndroidRelease.versionCode,
+                            versionCode: latestVerifiedCode ?? 0,
                           }
                         ),
                       }));
@@ -329,7 +347,7 @@ export function VersionPolicySection({
                         productionReleases,
                         {
                           tagName: latestAndroidRelease.tagName,
-                          versionCode: latestAndroidRelease.versionCode,
+                          versionCode: latestVerifiedCode ?? 0,
                         }
                       ),
                     }));
@@ -495,7 +513,7 @@ export function VersionPolicySection({
                 <AlertBanner
                   tone="warning"
                   title="Warning: Minimum required build is newer than Latest public APK"
-                  message={`The latest public APK is ${latestAndroidRelease.tagName} (Build ${latestAndroidRelease.versionCode}). Ensure a newer APK is published before requiring Build ${vp.minimumSupportedVersionCode}.`}
+                  message={`The latest public APK is ${latestAndroidRelease.tagName} (${latestVerifiedCode !== null ? `Build ${latestVerifiedCode}` : "build unverified"}). Ensure a newer APK is published before requiring Build ${vp.minimumSupportedVersionCode}.`}
                 />
               )}
             </>
@@ -506,7 +524,7 @@ export function VersionPolicySection({
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-semibold text-[var(--text-primary)]">
-                  Backend Version-Check Readout
+                  Backend Version-Check Readout{analyticsRange ? ` (${analyticsRange})` : ""}
                 </p>
                 <StatusBadge tone="neutral">
                   Mode: {versionEnforcementSummary.mode || effectiveMode}

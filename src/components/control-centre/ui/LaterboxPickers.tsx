@@ -646,9 +646,11 @@ export function LaterboxDateTimePicker({
     minute: number,
     ampm: "AM" | "PM"
   ) {
+    const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const safeDay = Math.max(1, Math.min(maxDay, day));
     let hour24 = hour12 % 12;
     if (ampm === "PM") hour24 += 12;
-    const str = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T${String(hour24).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+    const str = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(safeDay).padStart(2, "0")}T${String(hour24).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
     onChangeIso(lagosDateTimeInputToIso(str));
   }
 

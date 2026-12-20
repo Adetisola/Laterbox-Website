@@ -100,7 +100,7 @@ async function handleProxy(
           detail: {
             code: "gateway_timeout",
             message:
-              "The Control Plane backend timed out before completing the request. Live settings were not modified and your draft is preserved.",
+              "The Control Plane backend timed out before responding. If you were publishing or rolling back, reload the workspace to confirm whether the change succeeded before retrying.",
           },
         },
         { status: 504 }

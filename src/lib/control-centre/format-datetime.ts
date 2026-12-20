@@ -89,6 +89,16 @@ export function formatUtcCalendarShortDate(value: string | number | Date | null 
 }
 
 /**
+ * Formats a compact calendar date label in WAT (Africa/Lagos, UTC+1): "Thu, 17 Dec".
+ */
+export function formatWatShortDate(value: string | number | Date | null | undefined): string {
+  const date = toValidDate(value);
+  if (!date) return "—";
+  const p = getWatParts(date);
+  return `${p.weekday}, ${p.day} ${p.monthShort}`;
+}
+
+/**
  * Formats a 12-hour clock time in WAT with uppercase AM/PM: "2:30 PM".
  */
 export function formatTime(value: string | number | Date | null | undefined): string {

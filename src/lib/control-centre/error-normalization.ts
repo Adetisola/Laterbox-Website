@@ -52,6 +52,10 @@ function safeStringifyValue(val: unknown): string {
   return "";
 }
 
+function normalizeIndexedFieldPath(raw: string): string {
+  return raw.replace(/\.(\d+)(?=\.|$)/g, "[$1]");
+}
+
 function extractValidationArray(rawErrors: unknown): ValidationErrorItem[] {
   if (!Array.isArray(rawErrors)) return [];
   const items: ValidationErrorItem[] = [];
@@ -60,13 +64,13 @@ function extractValidationArray(rawErrors: unknown): ValidationErrorItem[] {
     const rec = entry as Record<string, unknown>;
     let field = "$";
     if (typeof rec.field === "string" && rec.field.trim()) {
-      field = rec.field.trim();
+      field = normalizeIndexedFieldPath(rec.field.trim());
     } else if (Array.isArray(rec.loc)) {
       const joined = rec.loc
         .filter((part) => part !== "body")
         .map((part) => String(part))
         .join(".");
-      if (joined) field = joined;
+      if (joined) field = normalizeIndexedFieldPath(joined);
     }
     const message =
       (typeof rec.message === "string" && rec.message.trim()) ||
@@ -196,7 +200,7 @@ export function normalizeThrownError(err: unknown, fallback = "Operation failed.
 }
 
 export function describeValidationIssue(err: ValidationErrorItem): DescribedValidationIssue {
-  const field = (err.field || "$").trim();
+  const field = normalizeIndexedFieldPath((err.field || "$").trim());
   const msg = err.message || "Invalid value.";
 
   if (field.startsWith("maintenance")) {
@@ -208,6 +212,12 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
     } else if (field === "maintenance.message") {
       fieldLabel = "Status Strip Message";
       fixHint = "Enter plain text under 600 characters with no HTML/script tags.";
+    } else if (field === "maintenance.starts_at") {
+      fieldLabel = "Maintenance Start Time";
+      fixHint = "Use a valid ISO-8601 UTC timestamp before the end time.";
+    } else if (field === "maintenance.ends_at") {
+      fieldLabel = "Maintenance End Time";
+      fixHint = "Use a valid ISO-8601 UTC timestamp after the start time.";
     }
     return {
       field,
@@ -230,6 +240,8 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
       actionDestination: "Button Destination",
       minVersionCode: "Minimum Version Code",
       maxVersionCode: "Maximum Version Code",
+      starts_at: "Start Time",
+      ends_at: "End Time",
     };
     const fieldLabel = subLabelMap[subField] ? `${indexLabel} → ${subLabelMap[subField]}` : indexLabel;
     const fixHint =
@@ -237,6 +249,8 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
         ? "Use an allowlisted app screen (movies, downloads, collections, inbox, archive, assistant, settings) or a valid https:// URL."
         : subField === "minVersionCode"
         ? "Ensure Minimum Version Code does not exceed Maximum Version Code."
+        : subField === "starts_at" || subField === "ends_at"
+        ? "Ensure valid ISO-8601 UTC timestamps with end time after start time."
         : "Provide a valid plain-text message and at least one screen.";
     return {
       field,
@@ -456,6 +470,6 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
         ? "Expiry Timestamp"
         : field,
     message: msg,
-    fixHint: "Use valid numeric bounds (60–86400s refresh, 300–2592000s stale cache) and valid ISO-8601 UTC timestamps.",
+    fixHint: "Use valid numeric bounds (15–86400s refresh, 300–2592000s stale cache) and valid ISO-8601 UTC timestamps.",
   };
 }

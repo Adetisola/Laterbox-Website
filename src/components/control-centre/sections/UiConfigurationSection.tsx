@@ -47,7 +47,6 @@ function getDestinationLabel(dest: string): string {
 
 export function UiConfigurationSection({
   config,
-  latestAndroidVersionCode,
   fieldErrors,
   onChange,
 }: UiConfigurationSectionProps) {
@@ -92,10 +91,32 @@ export function UiConfigurationSection({
     };
   }
 
+  function buildDefaultHeroComponent(): UiComponentConfig {
+    return {
+      id: "movies_hero_carousel",
+      type: "hero_carousel",
+      surface: "movies",
+      visible: true,
+      order: 10,
+      minVersionCode: 62,
+      maxVersionCode: 0,
+      railId: null,
+      title: "",
+      subtitle: "",
+      severity: "info",
+      dismissible: false,
+      maxItems: 8,
+      autoAdvanceMs: 6000,
+      actionLabel: "",
+      actionDestination: "",
+      slides: [],
+    };
+  }
+
   function updateHeroComponent(patch: Partial<UiComponentConfig>) {
     onChange((prev) => {
       const idx = prev.ui.components.findIndex((c) => c.type === "hero_carousel");
-      const current = ensureHeroComponent();
+      const current = idx >= 0 ? prev.ui.components[idx] : buildDefaultHeroComponent();
       const updated = { ...current, ...patch };
       if (idx >= 0) {
         const next = [...prev.ui.components];
@@ -107,13 +128,22 @@ export function UiConfigurationSection({
   }
 
   function updateSlides(mutator: (slides: HeroSlideItem[]) => HeroSlideItem[]) {
-    const hero = ensureHeroComponent();
-    const currentSlides = [...(hero.slides || [])].sort((a, b) => a.order - b.order);
-    const nextSlides = mutator(currentSlides).map((s, idx) => ({
-      ...s,
-      order: (idx + 1) * 10,
-    }));
-    updateHeroComponent({ slides: nextSlides });
+    onChange((prev) => {
+      const idx = prev.ui.components.findIndex((c) => c.type === "hero_carousel");
+      const current = idx >= 0 ? prev.ui.components[idx] : buildDefaultHeroComponent();
+      const currentSlides = [...(current.slides || [])].sort((a, b) => a.order - b.order);
+      const nextSlides = mutator(currentSlides).map((s, slideIdx) => ({
+        ...s,
+        order: (slideIdx + 1) * 10,
+      }));
+      const updated = { ...current, slides: nextSlides };
+      if (idx >= 0) {
+        const next = [...prev.ui.components];
+        next[idx] = updated;
+        return { ...prev, ui: { components: next } };
+      }
+      return { ...prev, ui: { components: [updated, ...prev.ui.components] } };
+    });
   }
 
   function addSlide() {
@@ -384,7 +414,7 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
             </p>
             {!hero.visible ? (
               <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-secondary)]/30 p-4 text-xs text-[var(--text-secondary)]">
-                Hero Carousel is currently hidden on Movies & TV (active Android builds vCode {latestAndroidVersionCode}+).
+                Hero Carousel is currently hidden on Movies & TV (active Android builds vCode 62+).
               </div>
             ) : firstActiveSlide ? (
               <div className="relative overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 min-h-[156px] flex items-end p-5 text-white">

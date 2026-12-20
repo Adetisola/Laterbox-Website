@@ -14,6 +14,8 @@ import {
 } from "@/components/control-centre/ui/LaterboxPickers";
 
 const REFRESH_INTERVAL_OPTIONS = [
+  { value: "15", label: "15 seconds (15s)" },
+  { value: "30", label: "30 seconds (30s)" },
   { value: "60", label: "1 minute (60s)" },
   { value: "300", label: "5 minutes (300s)" },
   { value: "900", label: "15 minutes (900s)" },
@@ -73,7 +75,7 @@ export function ApplicationConfigSection({
             label="Minimum Refresh Interval"
             htmlFor="field-general.minRefreshIntervalSeconds"
             tooltip="Minimum time between automatic foreground remote-config fetches on each Android device. Lower values deliver changes faster but increase API reads."
-            helperText={`Currently ${formatDurationHuman(config.general.minRefreshIntervalSeconds)} (allowed: 1m–24h).`}
+            helperText={`Currently ${formatDurationHuman(config.general.minRefreshIntervalSeconds)} (allowed: 15s–24h).`}
             error={fieldErrors["general.minRefreshIntervalSeconds"]}
           >
             <LaterboxSelect
@@ -198,7 +200,7 @@ export function ApplicationConfigSection({
 
         <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-3 text-xs">
           <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-            View read-only technical configuration snapshot
+            View current draft JSON snapshot
           </summary>
           <pre className="mt-3 max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-[11px] font-mono-meta text-[var(--text-primary)]">
             {JSON.stringify(config, null, 2)}

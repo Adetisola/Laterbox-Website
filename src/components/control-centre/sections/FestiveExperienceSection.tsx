@@ -132,7 +132,11 @@ export function FestiveExperienceSection({
       : "neutral";
 
   const statusBadgeLabel =
-    previewKind !== null ? "Preview-only" : scheduleStatus.stateLabel;
+    previewKind !== null
+      ? "Preview-only"
+      : dirty
+      ? `Draft: ${scheduleStatus.stateLabel}`
+      : scheduleStatus.stateLabel;
 
   const publishedDateFormatted = published?.publishedAt
     ? formatDateTime(published.publishedAt)
@@ -161,9 +165,13 @@ export function FestiveExperienceSection({
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={statusTone}>{statusBadgeLabel}</StatusBadge>
-            <StatusBadge tone={dirty ? "warning" : "success"}>
-              {dirty ? "Unpublished draft" : "Published"}
-            </StatusBadge>
+            {!backendSupportsFestive ? (
+              <StatusBadge tone="warning">Unsupported by API</StatusBadge>
+            ) : (
+              <StatusBadge tone={dirty ? "warning" : "success"}>
+                {dirty ? "Unpublished draft" : "Published"}
+              </StatusBadge>
+            )}
           </div>
         }
       >

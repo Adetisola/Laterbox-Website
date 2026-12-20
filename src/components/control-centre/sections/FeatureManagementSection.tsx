@@ -228,12 +228,19 @@ export function FeatureManagementSection({
                           label={`Fallback details for ${presentation.displayName}`}
                           text={`If paused: ${spec.fallback_behaviour}`}
                         />
-                        <StatusBadge tone={enabled ? "success" : "warning"}>
-                          {enabled ? "Active" : "Paused"}
-                        </StatusBadge>
-                        {compat.tier !== "supported_installed" && (
-                          <StatusBadge tone="warning">{compat.badgeLabel}</StatusBadge>
+                        {enabled && compat.tier === "requires_newer_client" ? (
+                          <StatusBadge tone="warning">
+                            Pending vCode {spec.min_supported_version_code}+
+                          </StatusBadge>
+                        ) : (
+                          <StatusBadge tone={enabled ? "success" : "warning"}>
+                            {enabled ? "Active" : "Paused"}
+                          </StatusBadge>
                         )}
+                        {(!enabled || compat.tier === "partial_client_support") &&
+                          compat.tier !== "supported_installed" && (
+                            <StatusBadge tone="warning">{compat.badgeLabel}</StatusBadge>
+                          )}
                       </div>
 
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed">

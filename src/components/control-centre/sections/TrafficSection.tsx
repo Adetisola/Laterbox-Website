@@ -77,11 +77,12 @@ export function TrafficSection({
     return sb["2xx"] + sb["3xx"] + sb["4xx"] + sb["5xx"];
   }, [data]);
 
+  const isRemoteUnavailable = data?.storageMode === "remote_unavailable";
   const showBlockingError = Boolean(error && !data);
   const showEmptyNotice =
     Boolean(data) &&
     !showBlockingError &&
-    data!.storageMode !== "remote_unavailable" &&
+    !isRemoteUnavailable &&
     data!.summary.totalRequests === 0;
 
   return (
@@ -232,7 +233,7 @@ export function TrafficSection({
               />
             ))}
           </div>
-        ) : data ? (
+        ) : data && !isRemoteUnavailable ? (
           /* 4 Primary KPI Cards */
           <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4">
@@ -333,7 +334,7 @@ export function TrafficSection({
       </SectionCard>
 
       {/* Stacked Service-Level Traffic Trend */}
-      {data && (
+      {data && !isRemoteUnavailable && (
         <SectionCard
           title={`Request Volume Trend (${periodLabel} · WAT)`}
           description={
@@ -409,6 +410,21 @@ export function TrafficSection({
                       </div>
                     );
                   })()
+                ) : focusedServiceId ? (
+                  (() => {
+                    const svcMeta = data.services.find((s) => s.serviceId === focusedServiceId);
+                    return (
+                      <span className="inline-flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                        <span
+                          className="h-2 w-2 rounded-full shrink-0"
+                          style={{ backgroundColor: getTrafficServiceColor(focusedServiceId) }}
+                        />
+                        <span>
+                          Filtered to <strong className="text-[var(--text-primary)]">{svcMeta?.label ?? focusedServiceId}</strong> — hover or tap any bar to inspect volume.
+                        </span>
+                      </span>
+                    );
+                  })()
                 ) : (
                   <span className="text-[11px] text-[var(--text-tertiary)]">
                     Hover or tap any bar to inspect service-level request volume in that time bucket.
@@ -427,7 +443,7 @@ export function TrafficSection({
               {/* Interactive service legend */}
               {activeServices.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  {activeServices.map((svc) => {
+                  {activeServices.slice(0, 8).map((svc) => {
                     const isActive = focusedServiceId === null || focusedServiceId === svc.serviceId;
                     return (
                       <button
@@ -458,6 +474,11 @@ export function TrafficSection({
                       </button>
                     );
                   })}
+                  {activeServices.length > 8 && (
+                    <span className="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-2.5 py-1 text-[11px] font-mono-meta text-[var(--text-tertiary)]">
+                      +{activeServices.length - 8} other
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -466,7 +487,7 @@ export function TrafficSection({
       )}
 
       {/* Service Breakdown + Response Health */}
-      {data && (
+      {data && !isRemoteUnavailable && (
         <div className="grid gap-6 lg:grid-cols-3 min-w-0">
           <div className="lg:col-span-2 min-w-0">
             <SectionCard
@@ -518,7 +539,7 @@ export function TrafficSection({
                           <p className="font-mono-meta text-sm font-semibold text-[var(--text-primary)]">
                             {svc.requests.toLocaleString("en-US")}
                             <span className="ml-1.5 text-[11px] font-normal text-[var(--text-tertiary)]">
-                              {svc.sharePercent.toFixed(1)}%
+                              {data.summary.totalRequests > 0 ? `${svc.sharePercent.toFixed(1)}%` : "—"}
                             </span>
                           </p>
                           <p className="font-mono-meta text-[10px] text-[var(--text-tertiary)]">
@@ -679,7 +700,7 @@ function StatusBarRow({
         <span className="font-mono-meta text-[var(--text-primary)] font-semibold">
           {count.toLocaleString("en-US")}
           <span className="ml-1.5 text-[10px] font-normal text-[var(--text-tertiary)]">
-            {total > 0 ? `${pct.toFixed(1)}%` : "0.0%"}
+            {total > 0 ? `${pct.toFixed(1)}%` : "—"}
           </span>
         </span>
       </div>
@@ -723,20 +744,20 @@ function StackedTrafficChart({
     );
   }, [points, stackOrderIds]);
 
-  // Thin out x-axis ticks cleanly so desktop & mobile never overlap
+  // Thin out x-axis ticks into up to 5 evenly aligned indices so desktop & mobile never overlap
   const tickIndices = useMemo(() => {
     if (points.length === 0) return [];
+    if (points.length <= 5) return points.map((_, idx) => idx);
     const targetTicks = 5;
-    const step = Math.max(1, Math.floor((points.length - 1) / (targetTicks - 1)));
     const indices: number[] = [];
-    for (let i = 0; i < points.length; i += step) {
-      indices.push(i);
-    }
-    if (indices[indices.length - 1] !== points.length - 1) {
-      indices.push(points.length - 1);
+    for (let i = 0; i < targetTicks; i++) {
+      const idx = Math.round((i * (points.length - 1)) / (targetTicks - 1));
+      if (indices[indices.length - 1] !== idx) {
+        indices.push(idx);
+      }
     }
     return indices;
-  }, [points.length]);
+  }, [points]);
 
   const width = Math.max(points.length, 60);
   const barWidth = width / Math.max(1, points.length);
@@ -756,9 +777,11 @@ function StackedTrafficChart({
             </span>
           </div>
           <div className="border-t border-dashed border-[var(--border-subtle)]/60 relative">
-            <span className="absolute -top-4 left-0 font-mono-meta text-[10px] text-[var(--text-tertiary)]">
-              {Math.round(maxTotal / 2).toLocaleString("en-US")}
-            </span>
+            {maxTotal > 1 && (
+              <span className="absolute -top-4 left-0 font-mono-meta text-[10px] text-[var(--text-tertiary)]">
+                {Math.round(maxTotal / 2).toLocaleString("en-US")}
+              </span>
+            )}
           </div>
           <div className="border-t border-[var(--border-subtle)]" />
         </div>
@@ -797,14 +820,16 @@ function StackedTrafficChart({
                   const val = pt.byService[svcId] ?? 0;
                   if (val <= 0) return null;
                   const segH = Math.max(2, (val / maxTotal) * (chartHeight - 10));
-                  yCursor -= segH;
+                  const clampedH = Math.min(segH, Math.max(0, yCursor));
+                  if (clampedH <= 0) return null;
+                  yCursor = Math.max(0, yCursor - clampedH);
                   return (
                     <rect
                       key={svcId}
                       x={x}
                       y={yCursor}
                       width={w}
-                      height={segH}
+                      height={clampedH}
                       fill={getTrafficServiceColor(svcId)}
                       opacity={hoveredIdx === null || isHovered ? 0.92 : 0.45}
                     />

@@ -14,11 +14,13 @@ export function HistorySection({
   revisions,
   currentRevision,
   rollingBackRev,
+  disableRollback = false,
   onRollback,
 }: {
   revisions: RevisionRecord[];
   currentRevision: number;
   rollingBackRev: number | null;
+  disableRollback?: boolean;
   onRollback: (revision: number) => void;
 }) {
   return (
@@ -73,7 +75,7 @@ export function HistorySection({
                 {!isCurrent && (
                   <button
                     type="button"
-                    disabled={rollingBackRev !== null}
+                    disabled={rollingBackRev !== null || disableRollback}
                     onClick={() => onRollback(rev.revision)}
                     className="shrink-0 self-start sm:self-center min-h-[44px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2 text-xs font-medium hover:bg-[var(--surface-secondary)] disabled:opacity-45 cursor-pointer"
                   >

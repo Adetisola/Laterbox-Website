@@ -115,9 +115,11 @@ export async function DELETE(req: NextRequest) {
 
   const sessionCookie = extractSessionCookie(req.headers.get("cookie"));
   const revokeBackend = req.nextUrl.searchParams.get("revoke") === "1";
+  let revoked = !revokeBackend;
+  let warning: string | undefined;
   if (sessionCookie && revokeBackend) {
     try {
-      await fetch(`${getBackendApiBaseUrl()}/config/v1/admin/session/revoke`, {
+      const upstream = await fetch(`${getBackendApiBaseUrl()}/config/v1/admin/session/revoke`, {
         method: "POST",
         headers: {
           "X-Firebase-Session": sessionCookie,
@@ -125,13 +127,20 @@ export async function DELETE(req: NextRequest) {
         },
         cache: "no-store",
       });
+      if (upstream.ok) {
+        revoked = true;
+      } else {
+        revoked = false;
+        warning = "Signed out of this browser, but global session revocation failed on the backend.";
+      }
     } catch {
-      // Clear local cookie even if backend call fails
+      revoked = false;
+      warning = "Signed out of this browser, but the backend could not be reached to revoke other sessions.";
     }
   }
 
   const response = NextResponse.json(
-    { status: "signed_out" },
+    warning ? { status: "signed_out", revoked, warning } : { status: "signed_out", revoked },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );
   response.headers.set(

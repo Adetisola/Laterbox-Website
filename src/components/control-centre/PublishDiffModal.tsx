@@ -69,7 +69,6 @@ export function PublishDiffModal({
   const localError =
     errorState && errorState.baseRevision === baseRevision ? errorState.message : null;
   const isValid = Boolean(validation?.valid);
-  const canPublish = isValid && !publishing;
   const describedIssues = (validation?.errors || []).map(describeValidationIssue);
   const friendlyChanges = summarizePendingConfigChanges(
     publishedConfig,
@@ -77,6 +76,8 @@ export function PublishDiffModal({
     validation?.diff || [],
     catalog
   );
+  const hasAnyDiff = friendlyChanges.length > 0 || (validation?.diff?.length ?? 0) > 0;
+  const canPublish = isValid && hasAnyDiff && !publishing;
   const autoSummary = buildAutoChangeSummaryText(friendlyChanges, baseRevision + 1);
 
   function handleClose() {

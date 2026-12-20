@@ -78,7 +78,7 @@ function formatAxisLabel(
   const dt = parseDayKeyUtc(point.day);
   const dayNum = dt ? String(dt.getUTCDate()) : "";
   if (point.day === todayKey) {
-    return { primary: "Today", secondary: dayNum };
+    return { primary: "Today (UTC)", secondary: dayNum };
   }
   if (point.day === yesterdayKey) {
     return { primary: "Yest", secondary: dayNum };
@@ -225,7 +225,8 @@ export function DailyInstallsChart({
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
 
-  const pages = useMemo(() => buildWeekPages(data?.points ?? [], 7), [data]);
+  const matchingData = data?.range === range ? data : null;
+  const pages = useMemo(() => buildWeekPages(matchingData?.points ?? [], 7), [matchingData]);
   const totalPages = pages.length;
   const clampedPageIndex = totalPages > 0 ? Math.min(activePageIndex, totalPages - 1) : 0;
   const activePage = useMemo(
@@ -234,12 +235,12 @@ export function DailyInstallsChart({
   );
 
   const { todayKey, yesterdayKey } = useMemo(
-    () => getTodayAndYesterdayUtcKeys(data?.generatedAt),
-    [data]
+    () => getTodayAndYesterdayUtcKeys(matchingData?.generatedAt),
+    [matchingData]
   );
 
   // When range or dataset length changes, jump cleanly to the newest (rightmost) 7-day window.
-  const datasetResetKey = `${range}:${data?.endDay ?? ""}:${totalPages}`;
+  const datasetResetKey = `${range}:${matchingData?.endDay ?? ""}:${totalPages}`;
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || totalPages === 0) return;
@@ -296,11 +297,11 @@ export function DailyInstallsChart({
   }, [activePage, selectedDay]);
 
   const peakLabel = useMemo(() => {
-    if (!data?.peakDay || data.peakCount <= 0) return "—";
-    const dt = parseDayKeyUtc(data.peakDay);
-    if (!dt) return `${data.peakCount.toLocaleString("en-US")}`;
-    return `${data.peakCount.toLocaleString("en-US")} (${formatUtcCalendarShortDate(dt.toISOString())})`;
-  }, [data]);
+    if (!matchingData?.peakDay || matchingData.peakCount <= 0) return "—";
+    const dt = parseDayKeyUtc(matchingData.peakDay);
+    if (!dt) return `${matchingData.peakCount.toLocaleString("en-US")}`;
+    return `${matchingData.peakCount.toLocaleString("en-US")} (${formatUtcCalendarShortDate(dt.toISOString())})`;
+  }, [matchingData]);
 
   const canStepBack = clampedPageIndex > 0 || range === "7d";
   const canStepForward = clampedPageIndex < totalPages - 1;
@@ -360,7 +361,7 @@ export function DailyInstallsChart({
       </div>
 
       {/* Error State (when no cached data exists, skip fake zero KPIs & empty chart frame) */}
-      {error && !data ? (
+      {error && !matchingData ? (
         <div className="flex flex-col items-start gap-3 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] px-4 py-4 text-xs text-[var(--status-danger)]">
           <div className="space-y-1">
             <p className="font-semibold">Unable to load daily installations</p>
@@ -386,7 +387,7 @@ export function DailyInstallsChart({
                 {range === "all" ? "Tracked total" : `Total (${range.toUpperCase()})`}
               </p>
               <p className="mt-0.5 text-lg sm:text-xl font-semibold font-mono-meta text-[var(--text-primary)] tracking-tight">
-                {loading && !data ? "…" : (data?.totalInRange ?? 0).toLocaleString("en-US")}
+                {!matchingData ? (loading ? "…" : "—") : matchingData.totalInRange.toLocaleString("en-US")}
               </p>
             </div>
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5 min-w-0">
@@ -394,7 +395,7 @@ export function DailyInstallsChart({
                 Avg / day
               </p>
               <p className="mt-0.5 text-lg sm:text-xl font-semibold font-mono-meta text-[var(--text-primary)] tracking-tight">
-                {loading && !data ? "…" : (data?.averagePerDay ?? 0).toLocaleString("en-US")}
+                {!matchingData ? (loading ? "…" : "—") : matchingData.averagePerDay.toLocaleString("en-US")}
               </p>
             </div>
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5 min-w-0">
@@ -402,7 +403,7 @@ export function DailyInstallsChart({
                 Peak day
               </p>
               <p className="mt-0.5 text-xs sm:text-sm font-semibold font-mono-meta text-[var(--text-primary)] truncate leading-7">
-                {loading && !data ? "…" : peakLabel}
+                {!matchingData ? (loading ? "…" : "—") : peakLabel}
               </p>
             </div>
           </div>

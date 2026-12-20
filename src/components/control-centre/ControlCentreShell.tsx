@@ -96,6 +96,8 @@ import type {
   TrafficRange,
   ValidationErrorItem,
 } from "@/lib/control-centre/types";
+import { formatCatalogSyncActionMessage } from "@/lib/control-centre/ei-metrics";
+import { formatDate } from "@/lib/control-centre/format-datetime";
 import { shouldAutoRefreshStatus } from "@/lib/control-centre/system-status";
 import {
   TRAFFIC_POLL_INTERVAL_MS,
@@ -105,7 +107,8 @@ import {
 export interface LatestAndroidReleaseInfo {
   tagName: string;
   version: string;
-  versionCode: number;
+  versionCode: number | null;
+  versionCodeVerified?: boolean;
   publishedDateFormatted: string;
   releaseUrl: string;
 }
@@ -301,6 +304,8 @@ export function ControlCentreShell({
   const [auditEvents, setAuditEvents] = useState<AuditEventRecord[]>([]);
   const [releases, setReleases] = useState<ReleaseCatalogueEntry[]>([]);
   const [releasesLoading, setReleasesLoading] = useState(false);
+  const [releasesError, setReleasesError] = useState<string | null>(null);
+  const [usingStaleWorkspace, setUsingStaleWorkspace] = useState(false);
 
   const [pendingLeaveTarget, setPendingLeaveTarget] = useState<
     | { type: "section"; section: AdminSectionId }
@@ -370,10 +375,22 @@ export function ControlCentreShell({
 
   // Align background polling (>10m) with the backend 600s overview cache TTL to prevent cache-miss thrashing.
   const ANALYTICS_POLL_INTERVAL_MS = 660_000;
+  const STATUS_POLL_INTERVAL_MS = 300_000;
   const lastAnalyticsFetchAtRef = useRef<number>(0);
   const lastStatusFetchAtRef = useRef<number>(0);
   const statusAutoRefreshInFlightRef = useRef<boolean>(false);
   const lastEiFetchAtRef = useRef<number>(0);
+  const staleWorkspaceKeyRef = useRef<string | null>(null);
+  const analyticsReqSeqRef = useRef<number>(0);
+  const analyticsAbortRef = useRef<AbortController | null>(null);
+  const installsReqSeqRef = useRef<number>(0);
+  const installsAbortRef = useRef<AbortController | null>(null);
+  const statusReqSeqRef = useRef<number>(0);
+  const statusAbortRef = useRef<AbortController | null>(null);
+  const notifReqSeqRef = useRef<number>(0);
+  const notifAbortRef = useRef<AbortController | null>(null);
+  const eiReqSeqRef = useRef<number>(0);
+  const eiAbortRef = useRef<AbortController | null>(null);
 
   const triggerStatusRefresh = useCallback(
     async (range: StatusRange, force = false, silent = false) => {
@@ -438,11 +455,19 @@ export function ControlCentreShell({
   const loadSystemStatus = useCallback(
     async (range: StatusRange, silent = false, allowAutoRefresh = true) => {
       if (!principal) return;
+      if (statusAbortRef.current) {
+        statusAbortRef.current.abort();
+      }
+      const seq = ++statusReqSeqRef.current;
+      const controller = new AbortController();
+      statusAbortRef.current = controller;
       if (!silent) setStatusLoading(true);
       try {
         const res = await adminFetch<SystemStatusOverview>(
-          `status/overview?range=${encodeURIComponent(range)}`
+          `status/overview?range=${encodeURIComponent(range)}`,
+          { signal: controller.signal }
         );
+        if (seq !== statusReqSeqRef.current) return;
         lastStatusFetchAtRef.current = Date.now();
         setStatusData(res);
         setStatusError(null);
@@ -450,14 +475,17 @@ export function ControlCentreShell({
           void triggerStatusRefresh(range, false, true);
         }
       } catch (err) {
+        if (seq !== statusReqSeqRef.current) return;
+        if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading system status.");
         if (normalized.isAuthError) {
+          setAuthError(normalized.message);
           setPrincipal(null);
         } else {
           setStatusError(normalized.message);
         }
       } finally {
-        if (!silent) setStatusLoading(false);
+        if (seq === statusReqSeqRef.current && !silent) setStatusLoading(false);
       }
     },
     [principal, triggerStatusRefresh]
@@ -466,24 +494,35 @@ export function ControlCentreShell({
   const loadAnalytics = useCallback(
     async (range: AnalyticsRange, silent = false, forceRefresh = false) => {
       if (!principal) return;
+      if (analyticsAbortRef.current) {
+        analyticsAbortRef.current.abort();
+      }
+      const seq = ++analyticsReqSeqRef.current;
+      const controller = new AbortController();
+      analyticsAbortRef.current = controller;
       if (!silent) setAnalyticsLoading(true);
       try {
         const refreshParam = forceRefresh ? "&refresh=1" : "";
         const res = await adminFetch<AnalyticsOverview>(
-          `analytics/overview?range=${encodeURIComponent(range)}${refreshParam}`
+          `analytics/overview?range=${encodeURIComponent(range)}${refreshParam}`,
+          { signal: controller.signal }
         );
+        if (seq !== analyticsReqSeqRef.current) return;
         lastAnalyticsFetchAtRef.current = Date.now();
         setAnalyticsData(res);
         setAnalyticsError(null);
       } catch (err) {
+        if (seq !== analyticsReqSeqRef.current) return;
+        if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading analytics overview.");
         if (normalized.isAuthError) {
+          setAuthError(normalized.message);
           setPrincipal(null);
         } else {
           setAnalyticsError(normalized.message);
         }
       } finally {
-        if (!silent) setAnalyticsLoading(false);
+        if (seq === analyticsReqSeqRef.current && !silent) setAnalyticsLoading(false);
       }
     },
     [principal]
@@ -496,23 +535,34 @@ export function ControlCentreShell({
       forceRefresh = false
     ) => {
       if (!principal) return;
+      if (installsAbortRef.current) {
+        installsAbortRef.current.abort();
+      }
+      const seq = ++installsReqSeqRef.current;
+      const controller = new AbortController();
+      installsAbortRef.current = controller;
       if (!silent) setInstallsLoading(true);
       try {
         const refreshParam = forceRefresh ? "&refresh=1" : "";
         const res = await adminFetch<import("@/lib/control-centre/types").AnalyticsInstallsHistory>(
-          `analytics/installs?range=${encodeURIComponent(range)}${refreshParam}`
+          `analytics/installs?range=${encodeURIComponent(range)}${refreshParam}`,
+          { signal: controller.signal }
         );
+        if (seq !== installsReqSeqRef.current) return;
         setInstallsData(res);
         setInstallsError(null);
       } catch (err) {
+        if (seq !== installsReqSeqRef.current) return;
+        if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading daily installation history.");
         if (normalized.isAuthError) {
+          setAuthError(normalized.message);
           setPrincipal(null);
         } else {
           setInstallsError(normalized.message);
         }
       } finally {
-        if (!silent) setInstallsLoading(false);
+        if (seq === installsReqSeqRef.current && !silent) setInstallsLoading(false);
       }
     },
     [principal]
@@ -522,10 +572,10 @@ export function ControlCentreShell({
     async (
       range: TrafficRange,
       environment: TrafficEnvironment,
-      opts: { silent?: boolean; force?: boolean } = {}
+      opts: { silent?: boolean; force?: boolean; refresh?: boolean } = {}
     ) => {
       if (!principal) return;
-      const { silent = false, force = false } = opts;
+      const { silent = false, force = false, refresh = false } = opts;
       // Avoid overlapping poll ticks; explicit filter/manual refresh aborts the stale request instead.
       if (silent && trafficInFlightRef.current) return;
       if (force && trafficAbortRef.current) {
@@ -538,7 +588,7 @@ export function ControlCentreShell({
       if (!silent) setTrafficLoading(true);
       try {
         const res = await adminFetch<TrafficOverview>(
-          buildTrafficOverviewPath(range, environment),
+          buildTrafficOverviewPath(range, environment, refresh),
           { signal: controller.signal }
         );
         if (seq !== trafficReqSeqRef.current) return;
@@ -550,6 +600,7 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading backend traffic overview.");
         if (normalized.isAuthError) {
+          setAuthError(normalized.message);
           setPrincipal(null);
         } else {
           setTrafficError(normalized.message);
@@ -565,50 +616,75 @@ export function ControlCentreShell({
   );
 
   const loadNotifications = useCallback(
-    async (range: NotificationsRange, silent = false) => {
+    async (range: NotificationsRange, silent = false, forceRefresh = false) => {
       if (!principal) return;
+      if (notifAbortRef.current) {
+        notifAbortRef.current.abort();
+      }
+      const seq = ++notifReqSeqRef.current;
+      const controller = new AbortController();
+      notifAbortRef.current = controller;
       if (!silent) setNotifLoading(true);
       try {
+        const refreshParam = forceRefresh ? "&refresh=1" : "";
         const res = await adminFetch<NotificationsAdminOverview>(
-          `notifications/overview?range=${encodeURIComponent(range)}`
+          `notifications/overview?range=${encodeURIComponent(range)}${refreshParam}`,
+          { signal: controller.signal }
         );
+        if (seq !== notifReqSeqRef.current) return;
         setNotifData(res);
         setNotifError(null);
       } catch (err) {
+        if (seq !== notifReqSeqRef.current) return;
+        if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading notification metrics.");
         if (normalized.isAuthError) {
+          setAuthError(normalized.message);
           setPrincipal(null);
         } else {
           setNotifError(normalized.message);
         }
       } finally {
-        if (!silent) setNotifLoading(false);
+        if (seq === notifReqSeqRef.current && !silent) setNotifLoading(false);
       }
     },
     [principal]
   );
 
   const loadEiOverview = useCallback(
-    async (silent = false) => {
+    async (silent = false, forceRefresh = false) => {
       if (!principal) return;
+      if (eiAbortRef.current) {
+        eiAbortRef.current.abort();
+      }
+      const seq = ++eiReqSeqRef.current;
+      const controller = new AbortController();
+      eiAbortRef.current = controller;
       if (!silent) setEiLoading(true);
       try {
+        const refreshParam = forceRefresh ? "?refresh=1" : "";
         const [ovRes, catRes] = await Promise.all([
-          adminFetch<EiAdminOverview>("ei/overview"),
-          adminFetch<import("@/lib/control-centre/types").EiCatalogStatusResponse>("ei/catalog/status").catch(() => null),
+          adminFetch<EiAdminOverview>(`ei/overview${refreshParam}`, { signal: controller.signal }),
+          adminFetch<import("@/lib/control-centre/types").EiCatalogStatusResponse>("ei/catalog/status", {
+            signal: controller.signal,
+          }).catch(() => null),
         ]);
+        if (seq !== eiReqSeqRef.current) return;
         setEiData(ovRes);
         if (catRes) setEiCatalogStatus(catRes);
         setEiError(null);
       } catch (err) {
+        if (seq !== eiReqSeqRef.current) return;
+        if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading EI 3.0 & Model Gateway metrics.");
         if (normalized.isAuthError) {
+          setAuthError(normalized.message);
           setPrincipal(null);
         } else {
           setEiError(normalized.message);
         }
       } finally {
-        if (!silent) setEiLoading(false);
+        if (seq === eiReqSeqRef.current && !silent) setEiLoading(false);
       }
     },
     [principal]
@@ -619,14 +695,12 @@ export function ControlCentreShell({
     setCatalogSyncing(true);
     setCatalogActionMessage(null);
     try {
-      const res = await adminFetch<{ status?: string; indexedCount?: number; enrichedCount?: number; embeddedCount?: number }>(
+      const res = await adminFetch<Record<string, unknown>>(
         "ei/catalog/sync",
         { method: "POST", body: JSON.stringify({}) }
       );
-      setCatalogActionMessage(
-        `Catalog sync ${res.status ?? "completed"}: indexed ${res.indexedCount ?? 0}, enriched ${res.enrichedCount ?? 0}, embedded ${res.embeddedCount ?? 0}.`
-      );
-      await loadEiOverview(true);
+      setCatalogActionMessage(formatCatalogSyncActionMessage(res));
+      await loadEiOverview(true, true);
     } catch (err) {
       const normalized = normalizeThrownError(err, "Catalog sync failed.");
       setCatalogActionMessage(normalized.message);
@@ -659,9 +733,10 @@ export function ControlCentreShell({
   const loadWorkspace = useCallback(async (withSpinner = false) => {
     if (withSpinner) setLoadingWorkspace(true);
     setReleasesLoading(true);
-    const STALE_KEY = "laterbox-cc-stale-workspace-v1";
     try {
       const me = await adminFetch<AdminPrincipal>("me");
+      const staleKey = `laterbox-cc-stale-workspace-v1:${me.uid}`;
+      staleWorkspaceKeyRef.current = staleKey;
       setPrincipal(me);
 
       const [ovRes, catRes, pubRes, revRes, audRes, relRes] = await Promise.allSettled([
@@ -679,6 +754,7 @@ export function ControlCentreShell({
           r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
       );
       if (firstAuthFailure) {
+        setAuthError(normalizeThrownError(firstAuthFailure.reason).message);
         setPrincipal(null);
         return;
       }
@@ -688,6 +764,11 @@ export function ControlCentreShell({
       }
       if (relRes.status === "fulfilled" && Array.isArray(relRes.value.releases)) {
         setReleases(relRes.value.releases);
+        setReleasesError(null);
+      } else if (relRes.status === "rejected") {
+        setReleasesError(
+          normalizeThrownError(relRes.reason, "Failed loading GitHub Android release metadata.").message
+        );
       }
       if (revRes.status === "fulfilled") {
         setRevisions(revRes.value.revisions || []);
@@ -703,7 +784,7 @@ export function ControlCentreShell({
       if (ovValue && pubValue) {
         try {
           localStorage.setItem(
-            STALE_KEY,
+            staleKey,
             JSON.stringify({ savedAt: Date.now(), overview: ovValue, published: pubValue })
           );
         } catch {
@@ -711,16 +792,22 @@ export function ControlCentreShell({
         }
       } else if (!ovValue || !pubValue) {
         try {
-          const raw = localStorage.getItem(STALE_KEY);
+          const raw = localStorage.getItem(staleKey);
           if (raw) {
             const parsed = JSON.parse(raw) as { overview?: AdminOverview; published?: PublishedConfigRecord };
-            if (!ovValue && parsed.overview) {
-              ovValue = parsed.overview;
-              usedStaleFallback = true;
-            }
-            if (!pubValue && parsed.published) {
-              pubValue = parsed.published;
-              usedStaleFallback = true;
+            const cachedMatchesLive =
+              parsed.overview &&
+              parsed.published &&
+              parsed.overview.publishedRevision === parsed.published.revision;
+            if (cachedMatchesLive) {
+              if (!ovValue && parsed.overview && (!pubValue || pubValue.revision === parsed.overview.publishedRevision)) {
+                ovValue = parsed.overview;
+                usedStaleFallback = true;
+              }
+              if (!pubValue && parsed.published && (!ovValue || ovValue.publishedRevision === parsed.published.revision)) {
+                pubValue = parsed.published;
+                usedStaleFallback = true;
+              }
             }
           }
         } catch {
@@ -728,6 +815,7 @@ export function ControlCentreShell({
         }
       }
 
+      setUsingStaleWorkspace(usedStaleFallback);
       if (ovValue) setOverview(ovValue);
       if (pubValue) {
         setPublished(pubValue);
@@ -743,7 +831,7 @@ export function ControlCentreShell({
             ? "Showing cached configuration (live Firestore unavailable)"
             : "Partial Control Centre load failure",
           text: usedStaleFallback
-            ? `${normalized.message} Non-Firestore tools remain available; publishing is disabled until Firestore recovers.`
+            ? `${normalized.message} Non-Firestore tools remain available; publishing and rollback are disabled until Firestore recovers.`
             : normalized.message,
         });
       } else {
@@ -756,6 +844,7 @@ export function ControlCentreShell({
     } catch (err) {
       const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
       if (normalized.isAuthError) {
+        setAuthError(normalized.message);
         setPrincipal(null);
       } else {
         setBannerMessage({
@@ -880,12 +969,12 @@ export function ControlCentreShell({
       if (document.visibilityState === "visible") {
         void loadSystemStatus(effectiveRange, true, true);
       }
-    }, ANALYTICS_POLL_INTERVAL_MS);
+    }, STATUS_POLL_INTERVAL_MS);
 
     const onVisibility = () => {
       if (
         document.visibilityState === "visible" &&
-        Date.now() - lastStatusFetchAtRef.current >= ANALYTICS_POLL_INTERVAL_MS
+        Date.now() - lastStatusFetchAtRef.current >= STATUS_POLL_INTERVAL_MS
       ) {
         void loadSystemStatus(effectiveRange, true, true);
       }
@@ -899,9 +988,9 @@ export function ControlCentreShell({
     };
   }, [principal, activeSection, statusRange, loadSystemStatus]);
 
-  // Fetch & poll EI 3.0 & Model Gateway telemetry only when viewing the Intelligence tab (300s interval)
+  // Fetch & poll EI 3.0 & Model Gateway telemetry on Overview and Intelligence tabs
   useEffect(() => {
-    if (!principal || activeSection !== "intelligence") return;
+    if (!principal || (activeSection !== "intelligence" && activeSection !== "overview")) return;
     const initialTimer = window.setTimeout(() => {
       lastEiFetchAtRef.current = Date.now();
       void loadEiOverview(false);
@@ -1147,17 +1236,6 @@ export function ControlCentreShell({
     }
   }, [activeSection]);
 
-  useEffect(() => {
-    if (!mobileNavOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMobileNavOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mobileNavOpen]);
-
   function handleJumpToIssue(issue: DescribedValidationIssue) {
     if (issue.section !== activeSection) {
       skipNextSectionScrollResetRef.current = true;
@@ -1220,7 +1298,7 @@ export function ControlCentreShell({
   }
 
   async function handleOpenPublishModal() {
-    if (!draftConfig || !dirty) return;
+    if (!draftConfig || !dirty || usingStaleWorkspace) return;
     const [val, latestPub, latestOv] = await Promise.all([
       handleValidateDraft(true),
       adminFetch<PublishedConfigRecord>("published").catch(() => null),
@@ -1233,9 +1311,10 @@ export function ControlCentreShell({
         setBannerMessage({
           kind: "warning",
           title: "Live settings changed while you were editing",
-          text: `Another administrator (${latestPub.publishedByEmail || "team member"}) published newer settings while you were editing. Your local edits are still safe — review the updated summary below before confirming.`,
+          text: `Another administrator (${latestPub.publishedByEmail || "team member"}) published newer settings while you were editing. Your local edits are still safe — reload the latest revision or review changes before retrying.`,
           showReload: true,
         });
+        return;
       } else {
         setPublished(latestPub);
       }
@@ -1290,6 +1369,8 @@ export function ControlCentreShell({
         adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
         loadAnalytics(analyticsRange, true),
         loadEiOverview(true),
+        loadNotifications(notifRange, true, true),
+        loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false),
       ]);
       if (ov) setOverview(ov);
       if (revRes) setRevisions(revRes.revisions || []);
@@ -1319,9 +1400,10 @@ export function ControlCentreShell({
         if (revRes) setRevisions(revRes.revisions || []);
         if (audRes) setAuditEvents(audRes.events || []);
         if (draftConfig) {
+          const safeConfig = buildPublishSafeConfigPayload(draftConfig, backendSupportsFestive);
           const reval = await adminFetch<DraftValidationResult>("draft/validate", {
             method: "POST",
-            body: JSON.stringify({ config: draftConfig }),
+            body: JSON.stringify({ config: safeConfig }),
           }).catch(() => null);
           if (reval) setValidationResult(reval);
         }
@@ -1339,7 +1421,7 @@ export function ControlCentreShell({
   }
 
   async function handleRollback(targetRevision: number) {
-    if (!published) return;
+    if (!published || usingStaleWorkspace) return;
     const confirmed = window.confirm(
       "Restore these previously published settings so they become live in Laterbox?"
     );
@@ -1356,7 +1438,13 @@ export function ControlCentreShell({
           summary: "Restored earlier published settings",
         }),
       });
-      await Promise.all([loadWorkspace(false), loadAnalytics(analyticsRange, true), loadEiOverview(true)]);
+      await Promise.all([
+        loadWorkspace(false),
+        loadAnalytics(analyticsRange, true),
+        loadEiOverview(true),
+        loadNotifications(notifRange, true, true),
+        loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false),
+      ]);
       setBannerMessage({
         kind: "success",
         title: "Previous settings restored",
@@ -1378,17 +1466,33 @@ export function ControlCentreShell({
   async function handleSignOut(revokeTokens: boolean) {
     setSigningOut(true);
     try {
-      await fetch(`/api/auth/session${revokeTokens ? "?revoke=1" : ""}`, {
+      const resp = await fetch(`/api/auth/session${revokeTokens ? "?revoke=1" : ""}`, {
         method: "DELETE",
       });
+      const body = (await resp.json().catch(() => ({}))) as { revoked?: boolean; warning?: string };
+      try {
+        if (staleWorkspaceKeyRef.current) {
+          localStorage.removeItem(staleWorkspaceKeyRef.current);
+        }
+        localStorage.removeItem("laterbox-cc-stale-workspace-v1");
+      } catch {
+        // ignore storage cleanup errors
+      }
       await signOutFirebaseClient();
+      if (revokeTokens && body.revoked === false) {
+        setAuthError(
+          body.warning || "Signed out locally, but global session revocation did not complete on the backend."
+        );
+      } else {
+        setAuthError(null);
+      }
       setPrincipal(null);
     } finally {
       setSigningOut(false);
     }
   }
 
-  const effectiveLatestAndroidRelease = useMemo(() => {
+  const effectiveLatestAndroidRelease = useMemo<LatestAndroidReleaseInfo>(() => {
     const newest = releases[0];
     if (!newest) {
       return latestAndroidRelease;
@@ -1397,8 +1501,9 @@ export function ControlCentreShell({
       tagName: newest.tagName,
       version: newest.version,
       versionCode: newest.versionCode,
+      versionCodeVerified: true,
       publishedDateFormatted: newest.publishedAt
-        ? newest.publishedAt.slice(0, 10)
+        ? formatDate(newest.publishedAt)
         : latestAndroidRelease.publishedDateFormatted,
       releaseUrl: newest.htmlUrl || latestAndroidRelease.releaseUrl,
     };
@@ -1406,9 +1511,10 @@ export function ControlCentreShell({
 
   const compatibilityNotes = useMemo(() => {
     const notes: string[] = [];
-    if (effectiveLatestAndroidRelease.versionCode < REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE) {
+    const latestCode = effectiveLatestAndroidRelease.versionCode;
+    if (latestCode !== null && latestCode < REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE) {
       notes.push(
-        `Latest published APK is ${effectiveLatestAndroidRelease.tagName} (vCode ${effectiveLatestAndroidRelease.versionCode}). Remote Control Plane capabilities activate on Android vCode ${REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}+.`
+        `Latest published APK is ${effectiveLatestAndroidRelease.tagName} (vCode ${latestCode}). Remote Control Plane capabilities activate on Android vCode ${REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}+.`
       );
     }
     const minMode =
@@ -1417,11 +1523,11 @@ export function ControlCentreShell({
     if (
       minMode === "enforce" &&
       draftConfig &&
-      draftConfig.versionPolicy.minimumSupportedVersionCode >
-        effectiveLatestAndroidRelease.versionCode
+      latestCode !== null &&
+      draftConfig.versionPolicy.minimumSupportedVersionCode > latestCode
     ) {
       notes.push(
-        `Minimum version enforcement (${draftConfig.versionPolicy.minimumSupportedVersionCode}) exceeds latest public APK (${effectiveLatestAndroidRelease.versionCode}).`
+        `Minimum version enforcement (${draftConfig.versionPolicy.minimumSupportedVersionCode}) exceeds latest public APK (${latestCode}).`
       );
     }
     return notes;
@@ -1461,6 +1567,7 @@ export function ControlCentreShell({
     activeSection === "intelligence" ||
     activeSection === "notifications" ||
     activeSection === "features" ||
+    activeSection === "festive" ||
     activeSection === "maintenance" ||
     activeSection === "ui" ||
     activeSection === "version";
@@ -1689,6 +1796,7 @@ export function ControlCentreShell({
                     disabled={
                       !draftConfig ||
                       !dirty ||
+                      usingStaleWorkspace ||
                       validating ||
                       publishing ||
                       loadingWorkspace ||
@@ -1751,7 +1859,10 @@ export function ControlCentreShell({
                   analyticsData={analyticsData}
                   analyticsLoading={analyticsLoading}
                   analyticsError={analyticsError}
-                  onRefreshAnalytics={() => void loadAnalytics(analyticsRange, false, true)}
+                  onRefreshAnalytics={() => {
+                    void loadAnalytics(analyticsRange, false, true);
+                    void loadAnalyticsInstalls(installsRange, true, true);
+                  }}
                   installsData={installsData}
                   installsRange={installsRange}
                   installsLoading={installsLoading}
@@ -1763,8 +1874,9 @@ export function ControlCentreShell({
                   statusError={statusError}
                   onRefreshStatus={() => void loadSystemStatus("24h", false, true)}
                   eiData={eiData}
+                  eiCatalogStatus={eiCatalogStatus}
                   latestAndroidTag={effectiveLatestAndroidRelease.tagName}
-                  latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode}
+                  latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode ?? REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}
                   dirty={dirty}
                   onOpenSection={requestSectionChange}
                   onOpenPublish={() => void handleOpenPublishModal()}
@@ -1798,17 +1910,19 @@ export function ControlCentreShell({
                   loading={trafficLoading}
                   error={trafficError}
                   onRangeChange={(next) => {
+                    if (next === trafficRange) return;
                     setTrafficData(null);
                     setTrafficError(null);
                     setTrafficRange(next);
                   }}
                   onEnvironmentChange={(next) => {
+                    if (next === trafficEnv) return;
                     setTrafficData(null);
                     setTrafficError(null);
                     setTrafficEnv(next);
                   }}
                   onRefresh={() =>
-                    void loadTraffic(trafficRange, trafficEnv, { silent: false, force: true })
+                    void loadTraffic(trafficRange, trafficEnv, { silent: false, force: true, refresh: true })
                   }
                 />
               )}
@@ -1841,7 +1955,7 @@ export function ControlCentreShell({
                   error={eiError}
                   catalogSyncing={catalogSyncing}
                   catalogActionMessage={catalogActionMessage}
-                  onRefresh={() => void loadEiOverview(false)}
+                  onRefresh={() => void loadEiOverview(false, true)}
                   onTriggerCatalogSync={() => void handleTriggerCatalogSync()}
                   onMigrateCatalog={() => void handleMigrateCatalog()}
                   draftConfig={draftConfig}
@@ -1858,7 +1972,7 @@ export function ControlCentreShell({
                   loading={notifLoading}
                   error={notifError}
                   onRangeChange={(next) => setNotifRange(next)}
-                  onRefresh={() => void loadNotifications(notifRange, false)}
+                  onRefresh={() => void loadNotifications(notifRange, false, true)}
                   draftConfig={draftConfig}
                   publishedConfig={published?.config ?? null}
                   fieldErrors={fieldErrorMap}
@@ -1879,7 +1993,7 @@ export function ControlCentreShell({
                 <FeatureManagementSection
                   config={draftConfig}
                   catalog={catalog}
-                  latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode}
+                  latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode ?? REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}
                   onChange={updateDraft}
                   onOpenSection={requestSectionChange}
                 />
@@ -1902,7 +2016,14 @@ export function ControlCentreShell({
                   destinations={catalog.destinations}
                   fieldErrors={fieldErrorMap}
                   releases={releases}
-                  latestAndroidRelease={effectiveLatestAndroidRelease}
+                  latestAndroidRelease={
+                    effectiveLatestAndroidRelease.versionCode !== null
+                      ? {
+                          tagName: effectiveLatestAndroidRelease.tagName,
+                          versionCode: effectiveLatestAndroidRelease.versionCode,
+                        }
+                      : undefined
+                  }
                   onChange={updateDraft}
                 />
               )}
@@ -1911,7 +2032,7 @@ export function ControlCentreShell({
                 <UiConfigurationSection
                   config={draftConfig}
                   catalog={catalog}
-                  latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode}
+                  latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode ?? REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}
                   fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
                 />
@@ -1923,7 +2044,9 @@ export function ControlCentreShell({
                   latestAndroidRelease={effectiveLatestAndroidRelease}
                   releases={releases}
                   releasesLoading={releasesLoading}
+                  releasesError={releasesError}
                   versionEnforcementSummary={analyticsData?.versionEnforcementSummary}
+                  analyticsRange={analyticsData?.range ?? analyticsRange}
                   fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
                 />
@@ -1934,6 +2057,7 @@ export function ControlCentreShell({
                   revisions={revisions}
                   currentRevision={published.revision}
                   rollingBackRev={rollingBackRev}
+                  disableRollback={usingStaleWorkspace}
                   onRollback={(rev) => void handleRollback(rev)}
                 />
               )}

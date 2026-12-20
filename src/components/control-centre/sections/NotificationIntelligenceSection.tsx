@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { formatDateTime } from "@/lib/control-centre/format-datetime";
 import type {
   ConfigPayload,
   NotificationIntelligenceControlConfig,
@@ -53,7 +54,7 @@ export const DEFAULT_NOTIFICATION_CONFIG: NotificationIntelligenceControlConfig 
 };
 
 const RANGE_OPTIONS: Array<{ value: NotificationsRange; label: string; shortLabel: string }> = [
-  { value: "24h", label: "24 Hours", shortLabel: "24h" },
+  { value: "24h", label: "Today (UTC)", shortLabel: "Today" },
   { value: "4d", label: "4 Days", shortLabel: "4d" },
   { value: "7d", label: "7 Days", shortLabel: "7d" },
   { value: "30d", label: "30 Days", shortLabel: "30d" },
@@ -62,19 +63,29 @@ const RANGE_OPTIONS: Array<{ value: NotificationsRange; label: string; shortLabe
 const SUPPRESSION_LABELS: Record<string, string> = {
   fatigue_cap: "Fatigue limit",
   daily_cap: "Daily cap reached",
+  category_daily_cap: "Category daily cap",
   spacing_cooldown: "Too soon after last",
+  category_spacing_cooldown: "Category spacing cooldown",
+  global_anti_burst: "Global anti-burst limit",
   entity_cooldown: "Title cooldown",
   quiet_hours: "Quiet hours",
   low_relevance: "Low relevance",
-  already_completed: "Already watched",
+  already_completed: "Already completed",
   muted_or_hidden: "Muted or hidden",
-  permission_denied: "Permission off",
+  permission_denied: "OS permission off",
+  os_permission_denied: "OS permission denied",
+  channel_disabled: "Channel disabled",
+  user_toggle_disabled: "User toggle off",
+  admin_disabled: "Admin disabled",
+  missing_push_token: "Missing push token",
   global_paused: "Globally paused",
   feature_disabled: "Feature disabled",
-  domain_disabled: "Category disabled",
+  domain_disabled: "Domain disabled",
   timing_deferred: "Deferred for better time",
-  duplicate_recent: "Duplicate",
-  stale_candidate: "Stale",
+  candidate_expired: "Candidate expired",
+  duplicate_recent: "Duplicate recent",
+  stale_candidate: "Stale candidate",
+  unspecified: "Unspecified",
   none: "Other",
 };
 
@@ -91,7 +102,9 @@ export function resolveNotificationConfig(
   };
 }
 
-function pct(r: number): string {
+function pct(r: number | null | undefined, denominator?: number | null): string {
+  if (r === null || r === undefined || !Number.isFinite(r)) return "—";
+  if (denominator !== undefined && denominator !== null && denominator <= 0) return "—";
   return `${(Math.max(0, Math.min(1, r)) * 100).toFixed(1)}%`;
 }
 
@@ -115,10 +128,16 @@ export function NotificationIntelligenceSection({
   onRangeChange,
   onRefresh,
   draftConfig,
+  publishedConfig,
   fieldErrors,
   onChange,
 }: Props) {
   const cfg = resolveNotificationConfig(draftConfig);
+  const livePaused = data?.globalPaused ?? Boolean(publishedConfig?.notifications?.globalPaused);
+  const livePausedReason =
+    data?.pausedReason || publishedConfig?.notifications?.pausedReason || "";
+  const pauseChanged = Boolean(cfg.globalPaused) !== Boolean(livePaused);
+  const matchingData = data?.range === range ? data : null;
 
   const patch = (partial: Partial<NotificationIntelligenceControlConfig>) =>
     onChange((prev) => ({
@@ -127,23 +146,52 @@ export function NotificationIntelligenceSection({
     }));
 
   const num = (v: string, fallback: number) => {
+    if (v.trim() === "") return fallback;
     const n = Number(v);
     return Number.isFinite(n) ? n : fallback;
   };
 
   return (
     <div className="space-y-6">
-      {cfg.globalPaused && (
+      {livePaused && (
         <AlertBanner
           tone="warning"
-          title="Proactive notifications are paused"
-          message="Publish Changes to apply. User-scheduled reminders and essential alerts always keep working."
+          title="Proactive notifications are currently paused live"
+          message={
+            livePausedReason
+              ? `Reason: ${livePausedReason}. User-scheduled reminders and essential alerts always keep working.`
+              : "User-scheduled reminders and essential alerts always keep working."
+          }
+        />
+      )}
+
+      {pauseChanged && (
+        <AlertBanner
+          tone="info"
+          title="Unpublished notification pause change"
+          message={
+            cfg.globalPaused
+              ? "Your draft will pause proactive (Tier-3) notifications once published."
+              : "Your draft will resume proactive (Tier-3) notifications once published."
+          }
+        />
+      )}
+
+      {(matchingData?.stale || matchingData?.quotaDegraded) && (
+        <AlertBanner
+          tone="warning"
+          title="Showing cached notification snapshot"
+          message="Firestore quota limits were reached on the last fetch. Metrics shown reflect the most recent cached snapshot."
         />
       )}
 
       <SectionCard
         title="Delivery & Engagement"
-        description="Privacy-safe aggregate outcomes for proactive notifications. No notification text or user identifiers are stored."
+        description={
+          matchingData
+            ? `Privacy-safe aggregate outcomes · Updated ${formatDateTime(matchingData.generatedAt)}`
+            : "Privacy-safe aggregate outcomes for proactive notifications. No notification text or user identifiers are stored."
+        }
         tooltip="Tracks how often proactive digests and discovery nudges are delivered, opened, dismissed, or held back by anti-fatigue rules."
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -184,63 +232,63 @@ export function NotificationIntelligenceSection({
         }
       >
         {error && <AlertBanner tone="danger" title="Metrics unavailable" message={error} />}
-        {!data && !error && (
+        {!matchingData && !error && (
           <p className="text-xs text-[var(--text-secondary)]">
             {loading ? "Loading metrics…" : "No notification metrics recorded yet."}
           </p>
         )}
-        {data && (
+        {matchingData && (
           <div className="space-y-5">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Metric
                 label="Delivered"
-                value={data.totals.posted.toLocaleString("en-US")}
+                value={matchingData.totals.posted.toLocaleString("en-US")}
                 tooltip="Total proactive notifications posted to user devices during this window."
               />
               <Metric
                 label="Open rate"
-                value={pct(data.totals.openRate)}
-                tooltip="Percentage of delivered proactive notifications that users tapped to open."
+                value={pct(matchingData.totals.openRate, matchingData.totals.posted)}
+                tooltip="Percentage of delivered proactive notifications that users tapped to open (or engaged positively)."
               />
               <Metric
                 label="Dismissal rate"
-                value={pct(data.totals.dismissalRate)}
+                value={pct(matchingData.totals.dismissalRate, matchingData.totals.posted)}
                 tooltip="Percentage of delivered notifications swiped away without opening. High dismissal triggers fatigue cooldown."
               />
               <Metric
                 label="Suppressed"
-                value={data.totals.suppressed.toLocaleString("en-US")}
+                value={matchingData.totals.suppressed.toLocaleString("en-US")}
                 tooltip="Candidate notifications held back by daily caps, quiet hours, low relevance, or fatigue limits."
               />
             </div>
 
             <div>
               <h3 className="mb-2.5 text-xs font-semibold text-[var(--text-primary)]">
-                Delivery by category
+                Delivery by domain
               </h3>
               {/* Mobile stacked cards (<640px) */}
               <div className="space-y-2 sm:hidden">
-                {data.byDomain.map((d) => (
+                {matchingData.byDomain.map((d) => (
                   <div
                     key={d.domain}
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 p-3 text-xs space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-[var(--text-primary)]">{d.label}</span>
-                      <StatusBadge tone="neutral">{pct(d.openRate)} open</StatusBadge>
+                      <StatusBadge tone="neutral">{pct(d.openRate, d.posted)} open</StatusBadge>
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-[11px] text-[var(--text-secondary)]">
                       <div>
                         <span className="text-[var(--text-tertiary)] block">Delivered</span>
-                        <span className="font-semibold text-[var(--text-primary)]">{d.posted}</span>
+                        <span className="font-semibold text-[var(--text-primary)]">{d.posted.toLocaleString("en-US")}</span>
                       </div>
                       <div>
                         <span className="text-[var(--text-tertiary)] block">Dismissed</span>
-                        <span className="font-semibold text-[var(--text-primary)]">{d.dismissed}</span>
+                        <span className="font-semibold text-[var(--text-primary)]">{d.dismissed.toLocaleString("en-US")}</span>
                       </div>
                       <div>
                         <span className="text-[var(--text-tertiary)] block">Suppressed</span>
-                        <span className="font-semibold text-[var(--text-primary)]">{d.suppressed}</span>
+                        <span className="font-semibold text-[var(--text-primary)]">{d.suppressed.toLocaleString("en-US")}</span>
                       </div>
                     </div>
                   </div>
@@ -251,7 +299,7 @@ export function NotificationIntelligenceSection({
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="text-left text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
-                      <th className="py-2 pr-3 font-medium">Category</th>
+                      <th className="py-2 pr-3 font-medium">Domain</th>
                       <th className="py-2 pr-3 font-medium">Delivered</th>
                       <th className="py-2 pr-3 font-medium">Open rate</th>
                       <th className="py-2 pr-3 font-medium">Dismissed</th>
@@ -259,13 +307,13 @@ export function NotificationIntelligenceSection({
                     </tr>
                   </thead>
                   <tbody>
-                    {data.byDomain.map((d) => (
+                    {matchingData.byDomain.map((d) => (
                       <tr key={d.domain} className="border-t border-[var(--border-subtle)]">
                         <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">{d.label}</td>
-                        <td className="py-2 pr-3">{d.posted}</td>
-                        <td className="py-2 pr-3">{pct(d.openRate)}</td>
-                        <td className="py-2 pr-3">{d.dismissed}</td>
-                        <td className="py-2">{d.suppressed}</td>
+                        <td className="py-2 pr-3">{d.posted.toLocaleString("en-US")}</td>
+                        <td className="py-2 pr-3">{pct(d.openRate, d.posted)}</td>
+                        <td className="py-2 pr-3">{d.dismissed.toLocaleString("en-US")}</td>
+                        <td className="py-2">{d.suppressed.toLocaleString("en-US")}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -277,13 +325,13 @@ export function NotificationIntelligenceSection({
               <h3 className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
                 Why notifications were held back
               </h3>
-              {data.suppressionBreakdown.length === 0 ? (
+              {matchingData.suppressionBreakdown.length === 0 ? (
                 <p className="text-xs text-[var(--text-secondary)]">No suppressions recorded.</p>
               ) : (
                 <div className="flex flex-wrap gap-2">
-                  {data.suppressionBreakdown.map((s) => (
+                  {matchingData.suppressionBreakdown.map((s) => (
                     <StatusBadge key={s.reason}>
-                      {SUPPRESSION_LABELS[s.reason] ?? s.reason}: {s.count}
+                      {SUPPRESSION_LABELS[s.reason] ?? s.reason}: {s.count.toLocaleString("en-US")}
                     </StatusBadge>
                   ))}
                 </div>
@@ -350,6 +398,7 @@ export function NotificationIntelligenceSection({
             <FormField
               label="Daily proactive cap (0–10)"
               htmlFor="field-notifications.defaultDailyTier3Cap"
+              error={fieldErrors["notifications.defaultDailyTier3Cap"]}
               tooltip="Maximum number of proactive Tier-3 notifications a device can show per day."
               helperText="Recommended: 1–3 per day to avoid notification fatigue."
             >
@@ -358,7 +407,7 @@ export function NotificationIntelligenceSection({
                 type="number"
                 min={0}
                 max={10}
-                className={`${inputClassName()} font-mono-meta`}
+                className={`${inputClassName(Boolean(fieldErrors["notifications.defaultDailyTier3Cap"]))} font-mono-meta`}
                 value={cfg.defaultDailyTier3Cap}
                 onChange={(e) =>
                   patch({ defaultDailyTier3Cap: num(e.target.value, cfg.defaultDailyTier3Cap) })
@@ -369,6 +418,7 @@ export function NotificationIntelligenceSection({
             <FormField
               label="Minimum spacing (seconds)"
               htmlFor="field-notifications.minTier3SpacingSeconds"
+              error={fieldErrors["notifications.minTier3SpacingSeconds"]}
               tooltip="Minimum wait time between any two proactive notifications on the same device."
               helperText={`Currently ${formatDurationHuman(cfg.minTier3SpacingSeconds)} between nudges (300–604,800s).`}
             >
@@ -377,7 +427,7 @@ export function NotificationIntelligenceSection({
                 type="number"
                 min={300}
                 max={604800}
-                className={`${inputClassName()} font-mono-meta`}
+                className={`${inputClassName(Boolean(fieldErrors["notifications.minTier3SpacingSeconds"]))} font-mono-meta`}
                 value={cfg.minTier3SpacingSeconds}
                 onChange={(e) =>
                   patch({ minTier3SpacingSeconds: num(e.target.value, cfg.minTier3SpacingSeconds) })
@@ -388,6 +438,7 @@ export function NotificationIntelligenceSection({
             <FormField
               label="Same-title cooldown (seconds)"
               htmlFor="field-notifications.moviesNudgeCooldownSeconds"
+              error={fieldErrors["notifications.moviesNudgeCooldownSeconds"]}
               tooltip="Prevents nudging a user about the same movie or series again before this cooldown expires."
               helperText={`Currently ${formatDurationHuman(cfg.moviesNudgeCooldownSeconds)} per title (3,600–2,592,000s).`}
             >
@@ -396,7 +447,7 @@ export function NotificationIntelligenceSection({
                 type="number"
                 min={3600}
                 max={2592000}
-                className={`${inputClassName()} font-mono-meta`}
+                className={`${inputClassName(Boolean(fieldErrors["notifications.moviesNudgeCooldownSeconds"]))} font-mono-meta`}
                 value={cfg.moviesNudgeCooldownSeconds}
                 onChange={(e) =>
                   patch({
@@ -412,6 +463,7 @@ export function NotificationIntelligenceSection({
             <FormField
               label="Relevance threshold (0–1)"
               htmlFor="field-notifications.minRelevanceThreshold"
+              error={fieldErrors["notifications.minRelevanceThreshold"]}
               tooltip="Minimum predicted relevance score required to send a notification. Higher = fewer, more targeted notifications."
               helperText={`Blocks candidates scoring below ${Math.round(cfg.minRelevanceThreshold * 100)}%.`}
             >
@@ -421,7 +473,7 @@ export function NotificationIntelligenceSection({
                 step={0.05}
                 min={0}
                 max={1}
-                className={`${inputClassName()} font-mono-meta`}
+                className={`${inputClassName(Boolean(fieldErrors["notifications.minRelevanceThreshold"]))} font-mono-meta`}
                 value={cfg.minRelevanceThreshold}
                 onChange={(e) =>
                   patch({ minRelevanceThreshold: num(e.target.value, cfg.minRelevanceThreshold) })
@@ -432,6 +484,7 @@ export function NotificationIntelligenceSection({
             <FormField
               label="Fatigue cooldown multiplier (1–5)"
               htmlFor="field-notifications.fatigueCooldownMultiplier"
+              error={fieldErrors["notifications.fatigueCooldownMultiplier"]}
               tooltip="Multiplies spacing cooldown automatically when a user repeatedly dismisses notifications without opening them."
               helperText={`${cfg.fatigueCooldownMultiplier.toFixed(1)}× longer cooldown after dismissals.`}
             >
@@ -441,7 +494,7 @@ export function NotificationIntelligenceSection({
                 step={0.1}
                 min={1}
                 max={5}
-                className={`${inputClassName()} font-mono-meta`}
+                className={`${inputClassName(Boolean(fieldErrors["notifications.fatigueCooldownMultiplier"]))} font-mono-meta`}
                 value={cfg.fatigueCooldownMultiplier}
                 onChange={(e) =>
                   patch({

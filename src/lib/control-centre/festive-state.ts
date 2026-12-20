@@ -175,15 +175,13 @@ export function computeFestiveScheduleStatus(
   const fe = resolveFestiveExperienceConfig(raw);
   const windowSummary = `Winter ${fe.winterAtmosphere.startMonthDay}–${fe.winterAtmosphere.endMonthDay} · Christmas ${fe.christmas.startMonthDay}–${fe.christmas.endMonthDay} · New Year -${fe.newYear.countdown.leadDays}d to 01-01`;
 
-  if (!fe.enabled || (!fe.christmas.enabled && !fe.newYear.enabled)) {
+  if (!fe.enabled || (!fe.christmas.enabled && !fe.newYear.enabled && !fe.winterAtmosphere.enabled)) {
     return {
       state: "disabled",
       stateLabel: "Disabled",
       activeCampaignLabel: "None",
-      nextEventLabel: fe.christmas.enabled
-        ? `Christmas (${fe.christmas.startMonthDay})`
-        : fe.newYear.enabled
-        ? `New Year Countdown (-${fe.newYear.countdown.leadDays}d)`
+      nextEventLabel: !fe.enabled
+        ? "Master kill switch is off"
         : "No campaign enabled",
       windowSummary,
     };
@@ -191,6 +189,15 @@ export function computeFestiveScheduleStatus(
 
   const month = now.getMonth() + 1;
   const day = now.getDate();
+
+  const winterActive =
+    fe.winterAtmosphere.enabled &&
+    isDateInMonthDayWindow(
+      month,
+      day,
+      fe.winterAtmosphere.startMonthDay,
+      fe.winterAtmosphere.endMonthDay
+    );
 
   const xmasActive =
     fe.christmas.enabled &&
@@ -201,25 +208,38 @@ export function computeFestiveScheduleStatus(
   const msUntilNewYear = nextJan1.getTime() - now.getTime();
   const leadMs = fe.newYear.countdown.leadDays * 24 * 60 * 60 * 1000;
   const isJan1 = month === 1 && day === 1;
-  const nyActive =
+  const nyCountdownActive =
     fe.newYear.enabled &&
-    ((fe.newYear.countdown.enabled && msUntilNewYear > 0 && msUntilNewYear <= leadMs) ||
-      (fe.newYear.celebration.enabled && isJan1));
+    fe.newYear.countdown.enabled &&
+    fe.newYear.countdown.headerPresentationEnabled !== false &&
+    msUntilNewYear > 0 &&
+    msUntilNewYear <= leadMs;
+  const nyCelebrationActive =
+    fe.newYear.enabled && fe.newYear.celebration.enabled && isJan1;
+  const nyActive = nyCountdownActive || nyCelebrationActive;
 
   const activeNames: string[] = [];
   if (xmasActive) activeNames.push("Christmas");
   if (nyActive) activeNames.push(isJan1 ? "New Year Celebration" : "New Year Countdown");
+  if (activeNames.length === 0 && winterActive) activeNames.push("Winter Atmosphere");
 
   if (activeNames.length > 0) {
+    const winterEndLabel = `Winter ends after ${fe.winterAtmosphere.endMonthDay}`;
     return {
       state: "active",
       stateLabel: "Currently Active",
       activeCampaignLabel: activeNames.join(" + "),
       nextEventLabel: isJan1
-        ? "Winter ends 01-02"
+        ? winterEndLabel
         : xmasActive && fe.newYear.enabled && !nyActive
         ? `New Year Countdown (-${fe.newYear.countdown.leadDays}d)`
-        : "New Year Midnight (01-01 00:00 local)",
+        : nyCountdownActive
+        ? "New Year Midnight (01-01 00:00 local)"
+        : fe.christmas.enabled
+        ? `Christmas (${fe.christmas.startMonthDay})`
+        : fe.newYear.enabled
+        ? `New Year Countdown (-${fe.newYear.countdown.leadDays}d)`
+        : winterEndLabel,
       windowSummary,
     };
   }
@@ -230,7 +250,9 @@ export function computeFestiveScheduleStatus(
     activeCampaignLabel: "None (outside window)",
     nextEventLabel: fe.christmas.enabled
       ? `Christmas (${fe.christmas.startMonthDay})`
-      : `New Year Countdown (-${fe.newYear.countdown.leadDays}d)`,
+      : fe.newYear.enabled
+      ? `New Year Countdown (-${fe.newYear.countdown.leadDays}d)`
+      : `Winter Atmosphere (${fe.winterAtmosphere.startMonthDay})`,
     windowSummary,
   };
 }

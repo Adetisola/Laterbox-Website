@@ -57,7 +57,16 @@ export function StatusTimelineBar({
   label = "Service status timeline",
   showLegend = false,
 }: StatusTimelineBarProps) {
-  const [activeIdx, setActiveIdx] = React.useState<number | null>(null);
+  const resetKey = `${range}:${segments.length}`;
+  const [activeState, setActiveState] = React.useState<{ key: string; idx: number } | null>(null);
+  const activeIdx = activeState && activeState.key === resetKey ? activeState.idx : null;
+  const setActiveIdx = (next: number | null | ((prev: number | null) => number | null)) => {
+    setActiveState((prevState) => {
+      const prevIdx = prevState && prevState.key === resetKey ? prevState.idx : null;
+      const resolved = typeof next === "function" ? next(prevIdx) : next;
+      return resolved === null ? null : { key: resetKey, idx: resolved };
+    });
+  };
   const markers = React.useMemo(() => getStatusTimelineMarkers(range), [range]);
 
   const selected = activeIdx !== null ? segments[activeIdx] ?? null : null;

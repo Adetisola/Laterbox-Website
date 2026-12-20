@@ -86,17 +86,18 @@ export function AnalyticsSection({
   publishedConfig,
   onChange,
 }: AnalyticsSectionProps) {
-  const kpis = data?.kpis;
-  const dq = data?.dataQuality;
-  const trend = data?.trend ?? [];
-  const topFeatures = data?.topFeatures ?? [];
-  const topScreens = data?.topScreens ?? [];
-  const errorBreakdown = data?.errorBreakdown ?? [];
-  const performanceSummary = data?.performanceSummary ?? [];
-  const versions = data?.versionDistribution ?? [];
-  const missingVersionCount = data?.missingVersionInstallCount ?? 0;
-  const otherVersionsCount = data?.otherVersionsCount ?? 0;
-  const otherVersionsShare = data?.otherVersionsSharePercent ?? 0;
+  const matchingData = data?.range === range ? data : null;
+  const kpis = matchingData?.kpis;
+  const dq = matchingData?.dataQuality;
+  const trend = matchingData?.trend ?? [];
+  const topFeatures = matchingData?.topFeatures ?? [];
+  const topScreens = matchingData?.topScreens ?? [];
+  const errorBreakdown = matchingData?.errorBreakdown ?? [];
+  const performanceSummary = matchingData?.performanceSummary ?? [];
+  const versions = matchingData?.versionDistribution ?? [];
+  const missingVersionCount = matchingData?.missingVersionInstallCount ?? 0;
+  const otherVersionsCount = matchingData?.otherVersionsCount ?? 0;
+  const otherVersionsShare = matchingData?.otherVersionsSharePercent ?? 0;
   const periodLabel = describeAnalyticsRange(range);
   const bucketUnitLabel = range === "24h" ? "hour" : "UTC day";
 
@@ -141,11 +142,13 @@ export function AnalyticsSection({
       : null;
 
   const errorRatePct =
-    kpis?.errorRatePercent !== undefined
+    kpis?.totalEvents === 0
+      ? null
+      : kpis?.errorRatePercent !== undefined
       ? kpis.errorRatePercent
       : kpis && kpis.totalEvents > 0 && kpis.totalErrorEvents !== undefined
       ? Math.round((kpis.totalErrorEvents / kpis.totalEvents) * 10000) / 100
-      : 0;
+      : null;
 
   return (
     <div className="space-y-6 min-w-0">
@@ -187,8 +190,8 @@ export function AnalyticsSection({
       <SectionCard
         title="App Activity & Usage"
         description={
-          data
-            ? `${periodLabel} • Auto-refreshes every 5 min • Updated ${formatDateTime(data.generatedAt)}${
+          matchingData
+            ? `${periodLabel} • Auto-refreshes every 11 min • Updated ${formatDateTime(matchingData.generatedAt)}${
                 dq?.cacheStatus === "hit" ? " (cached)" : ""
               }`
             : "Built-in, privacy-safe usage and reliability summary from Laterbox installations."
@@ -238,9 +241,17 @@ export function AnalyticsSection({
           </div>
         )}
 
-        {!data && loading ? (
+        {!matchingData && loading ? (
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/50 p-10 text-center text-xs text-[var(--text-secondary)]">
             Loading app activity…
+          </div>
+        ) : error && !matchingData ? (
+          <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-8 text-center text-xs text-[var(--text-secondary)]">
+            Analytics metrics are currently unavailable. Retry when the backend recovers.
+          </div>
+        ) : !matchingData ? (
+          <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-8 text-center text-xs text-[var(--text-secondary)]">
+            Waiting for analytics data for {periodLabel.toLowerCase()}…
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-3">
@@ -355,8 +366,8 @@ export function AnalyticsSection({
                     text="Counts intentional app usage in the selected range, excluding background keep-alive heartbeats. Error rate = reported error events divided by total meaningful events."
                   />
                 </span>
-                <StatusBadge tone={errorRatePct >= 5 ? "warning" : "neutral"}>
-                  {errorRatePct.toFixed(1)}% err
+                <StatusBadge tone={errorRatePct !== null && errorRatePct >= 5 ? "warning" : "neutral"}>
+                  {errorRatePct !== null ? `${errorRatePct.toFixed(1)}% err` : "—"}
                 </StatusBadge>
               </div>
               <div className="space-y-1.5">
@@ -400,7 +411,7 @@ export function AnalyticsSection({
       </SectionCard>
 
       <SectionCard
-        title={`Activity Trend (${periodLabel} • WAT)`}
+        title={`Activity Trend (${periodLabel} • ${range === "24h" ? "WAT" : "UTC days"})`}
         description={`Sessions started = new app foreground. Sessions active = sessions overlapping this ${bucketUnitLabel}. Screens opened = navigations during those sessions.`}
         tooltip={
           range === "24h"
@@ -832,10 +843,16 @@ function TrendChart({
   points: AnalyticsTrendPoint[];
   range: AnalyticsRange;
 }) {
-  const [selectedIndex, setSelectedIndex] = React.useState<number>(Math.max(0, points.length - 1));
-  const [showRawSignals, setShowRawSignals] = React.useState(false);
+  const selectionKey = `${range}:${points.length}`;
+  const [selection, setSelection] = React.useState<{ key: string; index: number }>({
+    key: selectionKey,
+    index: Math.max(0, points.length - 1),
+  });
+  const [showMeaningfulEvents, setShowMeaningfulEvents] = React.useState(false);
 
-  const safeIdx = Math.min(Math.max(0, selectedIndex), Math.max(0, points.length - 1));
+  const setSelectedIndex = (index: number) => setSelection({ key: selectionKey, index });
+  const rawIdx = selection.key === selectionKey ? selection.index : Math.max(0, points.length - 1);
+  const safeIdx = Math.min(Math.max(0, rawIdx), Math.max(0, points.length - 1));
   const selectedPoint = points[safeIdx] ?? points[points.length - 1];
 
   const width = 640;
@@ -853,7 +870,7 @@ function TrendChart({
   const maxY = Math.max(
     1,
     ...points.flatMap((p) =>
-      showRawSignals
+      showMeaningfulEvents
         ? [p.eventsCount, p.screenViews, p.featureUses, sessionsActiveFor(p), p.sessionsStarted]
         : [p.screenViews, p.featureUses, sessionsActiveFor(p), p.sessionsStarted]
     )
@@ -885,18 +902,18 @@ function TrendChart({
           <LegendItem color="#a855f7" label="Sessions active" />
           <LegendItem color="var(--status-success)" label="Screens opened" />
           <LegendItem color="#f59e0b" label="Features used" />
-          {showRawSignals && (
-            <LegendItem color="var(--accent-primary)" label="All telemetry signals" />
+          {showMeaningfulEvents && (
+            <LegendItem color="var(--accent-primary)" label="Meaningful events" />
           )}
         </div>
         <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer">
           <input
             type="checkbox"
-            checked={showRawSignals}
-            onChange={(e) => setShowRawSignals(e.target.checked)}
+            checked={showMeaningfulEvents}
+            onChange={(e) => setShowMeaningfulEvents(e.target.checked)}
             className="h-3.5 w-3.5 rounded accent-[var(--accent-primary)]"
           />
-          <span>Show raw signals</span>
+          <span>Show meaningful events</span>
         </label>
       </div>
 
@@ -945,7 +962,7 @@ function TrendChart({
             />
           )}
 
-          {showRawSignals && (
+          {showMeaningfulEvents && (
             <path
               d={buildPath((p) => p.eventsCount)}
               fill="none"

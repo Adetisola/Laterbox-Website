@@ -31,6 +31,7 @@ import {
 
 interface NigeriaActivityMapProps {
   geoActivity: GeoActivityPayload | null | undefined;
+  liveWindowMinutes?: number;
   loading?: boolean;
   error?: string | null;
   collectionEnabled?: boolean;
@@ -51,6 +52,8 @@ const ERROR_CATEGORY_LABELS: Record<string, string> = {
   stream_resolution_failed: "Stream Resolution",
   metadata_fetch_error: "Metadata Load",
   download_error: "Download Failure",
+  social_download_error: "Social Download Failure",
+  download_retry_error: "Download Retry Failure",
   transcript_extraction_failed: "Transcript Failure",
   ai_request_failed: "Assistant Failure",
   database_error: "Local Storage",
@@ -61,12 +64,18 @@ const ERROR_CATEGORY_LABELS: Record<string, string> = {
 
 export function NigeriaActivityMap({
   geoActivity,
+  liveWindowMinutes = 5,
   loading = false,
   error = null,
   collectionEnabled = true,
   pausedReason = "",
   onRefresh,
 }: NigeriaActivityMapProps) {
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
   const defaultResolution = React.useMemo(
     () => resolveDefaultGeoWindow(geoActivity),
     [geoActivity]
@@ -128,7 +137,7 @@ export function NigeriaActivityMap({
 
   const hasMappedStates = rankedStates.length > 0;
   const lastUpdatedLabel = geoActivity?.generatedAt
-    ? formatRelativeAge(geoActivity.generatedAt)
+    ? formatRelativeAge(geoActivity.generatedAt, nowMs)
     : null;
 
   return (
@@ -260,7 +269,7 @@ export function NigeriaActivityMap({
                 <>
                   <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2.5">
                     <span className="text-[11px] text-[var(--text-tertiary)]">
-                      Active sessions (5m)
+                      Active sessions (Nigeria, {liveWindowMinutes}m)
                     </span>
                     <p className="mt-0.5 text-base font-semibold font-mono-meta text-[var(--text-primary)]">
                       {(activeSummary.totalActiveSessions ?? 0).toLocaleString("en-US")}
@@ -528,7 +537,7 @@ export function NigeriaActivityMap({
                           className="inline-block h-2.5 w-2.5 rounded-full"
                           style={{ backgroundColor: "var(--status-danger)" }}
                         />
-                        <span>High rate (&ge;15%)</span>
+                        <span>Critical (&ge;15% or &ge;20 errs)</span>
                       </span>
                     </div>
                   )}
@@ -564,7 +573,7 @@ export function NigeriaActivityMap({
                         {isLive && (
                           <div className="rounded-lg bg-[var(--surface-primary)]/75 px-2.5 py-1.5">
                             <dt className="text-[10px] text-[var(--text-tertiary)]">
-                              Active sessions
+                              Active sessions (Nigeria)
                             </dt>
                             <dd className="font-mono-meta font-semibold text-[var(--status-success)]">
                               {(inspectedData.activeSessions ?? 0).toLocaleString("en-US")}
@@ -589,7 +598,7 @@ export function NigeriaActivityMap({
                         </div>
                         <div className="rounded-lg bg-[var(--surface-primary)]/75 px-2.5 py-1.5">
                           <dt className="text-[10px] text-[var(--text-tertiary)]">
-                            Errors reported
+                            {isLive ? "Errors reported (2h)" : "Errors reported"}
                           </dt>
                           <dd className="font-mono-meta font-semibold text-[var(--text-primary)]">
                             {inspectedData.errorEvents.toLocaleString("en-US")}

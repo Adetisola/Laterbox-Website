@@ -113,6 +113,22 @@ export function formatSurfaceList(surfaces: UiSurface[]): string {
   return surfaces.map(getSurfaceLabel).join(", ");
 }
 
+function clearExpiredPastWindow(current: MaintenanceConfig, nowMs: number = Date.now()): Partial<MaintenanceConfig> {
+  if (current.showBannerInNormalMode) return {};
+  const endCandidate = current.ends_at || current.expires_at;
+  if (!endCandidate) return {};
+  const endMs = Date.parse(endCandidate);
+  if (!Number.isNaN(endMs) && endMs < nowMs) {
+    return {
+      starts_at: null,
+      ends_at: null,
+      expires_at: null,
+      duration_hours: 0,
+    };
+  }
+  return {};
+}
+
 /**
  * Atomically applies a maintenance mode selection so `enabled` and `mode`
  * can never drift out of sync, while preserving message, banner toggle, and offline preference.
@@ -123,6 +139,7 @@ export function applyMaintenanceModeSelection(
 ): MaintenanceConfig {
   return {
     ...current,
+    ...(nextMode === "none" ? clearExpiredPastWindow(current) : {}),
     enabled: nextMode !== "none",
     mode: nextMode,
   };
@@ -139,6 +156,7 @@ export function applyMaintenanceEnabledToggle(
   if (!enabled) {
     return {
       ...current,
+      ...clearExpiredPastWindow(current),
       enabled: false,
       mode: "none",
     };
