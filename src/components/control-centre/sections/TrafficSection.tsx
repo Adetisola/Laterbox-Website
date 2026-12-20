@@ -17,6 +17,7 @@ import {
   formatTrafficBucketTooltipLabel,
   getTrafficFreshnessMeta,
   getTrafficServiceColor,
+  summarizeTrafficErrors,
 } from "@/lib/control-centre/traffic";
 import {
   AlertBanner,
@@ -76,6 +77,8 @@ export function TrafficSection({
     const sb = data.statusBreakdown;
     return sb["2xx"] + sb["3xx"] + sb["4xx"] + sb["5xx"];
   }, [data]);
+
+  const errorStats = useMemo(() => (data ? summarizeTrafficErrors(data) : null), [data]);
 
   const isRemoteUnavailable = data?.storageMode === "remote_unavailable";
   const showBlockingError = Boolean(error && !data);
@@ -296,11 +299,11 @@ export function TrafficSection({
             <div className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4">
               <div className="flex items-center justify-between gap-1.5">
                 <span className="text-[11px] font-medium text-[var(--text-tertiary)] truncate">
-                  Error rate
+                  Error rate (4xx + 5xx)
                 </span>
                 <InfoTooltip
                   label="About error rate"
-                  text="Share of incoming product API requests returning 4xx client errors or 5xx server errors."
+                  text="Share of all incoming product HTTP requests returning 4xx client errors (including unknown-route 404 probes) or 5xx server failures. Server 5xx rate is shown separately below."
                 />
               </div>
               <p
@@ -326,11 +329,24 @@ export function TrafficSection({
                   }
                 >
                   {data.summary.serverErrorRequests.toLocaleString("en-US")} 5xx
+                  {data.summary.totalRequests > 0 && errorStats
+                    ? ` (${errorStats.serverErrorRatePercent.toFixed(1)}%)`
+                    : ""}
                 </span>
               </p>
             </div>
           </div>
         ) : null}
+
+        {data && !isRemoteUnavailable && errorStats?.hasUnclassifiedNoise && (
+          <div className="mt-3">
+            <AlertBanner
+              tone="info"
+              title="Unclassified route probes separated for context"
+              message={`Recognized product API services recorded ${errorStats.knownServiceRequests.toLocaleString("en-US")} requests (${errorStats.knownServiceErrorRatePercent.toFixed(1)}% 4xx+5xx · ${errorStats.knownServiceServerErrorRatePercent.toFixed(1)}% 5xx). ${errorStats.unclassifiedErrorRequests.toLocaleString("en-US")} errors came from unclassified routes (such as scanner 404 probes) and remain included in total HTTP counts above.`}
+            />
+          </div>
+        )}
       </SectionCard>
 
       {/* Stacked Service-Level Traffic Trend */}

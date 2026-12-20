@@ -2,6 +2,13 @@
 
 import React from "react";
 import { formatDateTime } from "@/lib/control-centre/format-datetime";
+import {
+  SUPPRESSION_GROUP_META,
+  formatNotificationCategoryLabel,
+  getNotificationCategoryStatus,
+  getNotificationDomainStatus,
+  groupNotificationSuppressions,
+} from "@/lib/control-centre/notifications";
 import type {
   ConfigPayload,
   NotificationIntelligenceControlConfig,
@@ -274,7 +281,13 @@ export function NotificationIntelligenceSection({
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 p-3 text-xs space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[var(--text-primary)]">{d.label}</span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-[var(--text-primary)]">{d.label}</span>
+                        {(() => {
+                          const badge = getNotificationDomainStatus(d.domain);
+                          return badge ? <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge> : null;
+                        })()}
+                      </div>
                       <StatusBadge tone="neutral">{pct(d.openRate, d.posted)} open</StatusBadge>
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-[11px] text-[var(--text-secondary)]">
@@ -307,19 +320,117 @@ export function NotificationIntelligenceSection({
                     </tr>
                   </thead>
                   <tbody>
-                    {matchingData.byDomain.map((d) => (
-                      <tr key={d.domain} className="border-t border-[var(--border-subtle)]">
-                        <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">{d.label}</td>
-                        <td className="py-2 pr-3">{d.posted.toLocaleString("en-US")}</td>
-                        <td className="py-2 pr-3">{pct(d.openRate, d.posted)}</td>
-                        <td className="py-2 pr-3">{d.dismissed.toLocaleString("en-US")}</td>
-                        <td className="py-2">{d.suppressed.toLocaleString("en-US")}</td>
-                      </tr>
-                    ))}
+                    {matchingData.byDomain.map((d) => {
+                      const domainBadge = getNotificationDomainStatus(d.domain);
+                      return (
+                        <tr key={d.domain} className="border-t border-[var(--border-subtle)]">
+                          <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">
+                            <span className="inline-flex flex-wrap items-center gap-1.5">
+                              <span>{d.label}</span>
+                              {domainBadge && (
+                                <StatusBadge tone={domainBadge.tone}>{domainBadge.label}</StatusBadge>
+                              )}
+                            </span>
+                          </td>
+                          <td className="py-2 pr-3">{d.posted.toLocaleString("en-US")}</td>
+                          <td className="py-2 pr-3">{pct(d.openRate, d.posted)}</td>
+                          <td className="py-2 pr-3">{d.dismissed.toLocaleString("en-US")}</td>
+                          <td className="py-2">{d.suppressed.toLocaleString("en-US")}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             </div>
+
+            {matchingData.byCategory.length > 0 && (
+              <div>
+                <h3 className="mb-2.5 text-xs font-semibold text-[var(--text-primary)]">
+                  Delivery by category
+                </h3>
+                {/* Mobile stacked cards (<640px) */}
+                <div className="space-y-2 sm:hidden">
+                  {matchingData.byCategory.map((c) => (
+                    <div
+                      key={c.category}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 p-3 text-xs space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            {formatNotificationCategoryLabel(c.category)}
+                          </span>
+                          {(() => {
+                            const badge = getNotificationCategoryStatus(c.category);
+                            return badge ? <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge> : null;
+                          })()}
+                        </div>
+                        <StatusBadge tone="neutral">{pct(c.openRate, c.posted)} open</StatusBadge>
+                      </div>
+                      <p className="text-[11px] text-[var(--text-tertiary)]">{c.domain}</p>
+                      <div className="grid grid-cols-3 gap-2 text-[11px] text-[var(--text-secondary)]">
+                        <div>
+                          <span className="text-[var(--text-tertiary)] block">Delivered</span>
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            {c.posted.toLocaleString("en-US")}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[var(--text-tertiary)] block">Dismissed</span>
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            {c.dismissed.toLocaleString("en-US")}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[var(--text-tertiary)] block">Held back</span>
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            {c.suppressed.toLocaleString("en-US")}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {/* Desktop/tablet table (sm+) */}
+                <div className="hidden sm:block overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="text-left text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
+                        <th className="py-2 pr-3 font-medium">Category</th>
+                        <th className="py-2 pr-3 font-medium">Domain</th>
+                        <th className="py-2 pr-3 font-medium">Delivered</th>
+                        <th className="py-2 pr-3 font-medium">Open rate</th>
+                        <th className="py-2 pr-3 font-medium">Dismissed</th>
+                        <th className="py-2 font-medium">Held back</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {matchingData.byCategory.map((c) => {
+                        const catBadge = getNotificationCategoryStatus(c.category);
+                        return (
+                          <tr key={c.category} className="border-t border-[var(--border-subtle)]">
+                            <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">
+                              <span className="inline-flex flex-wrap items-center gap-1.5">
+                                <span>{formatNotificationCategoryLabel(c.category)}</span>
+                                {catBadge && (
+                                  <StatusBadge tone={catBadge.tone}>{catBadge.label}</StatusBadge>
+                                )}
+                              </span>
+                            </td>
+                            <td className="py-2 pr-3 text-[var(--text-secondary)]">{c.domain}</td>
+                            <td className="py-2 pr-3">{c.posted.toLocaleString("en-US")}</td>
+                            <td className="py-2 pr-3">{pct(c.openRate, c.posted)}</td>
+                            <td className="py-2 pr-3">{c.dismissed.toLocaleString("en-US")}</td>
+                            <td className="py-2">{c.suppressed.toLocaleString("en-US")}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
             <div>
               <h3 className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
@@ -328,14 +439,56 @@ export function NotificationIntelligenceSection({
               {matchingData.suppressionBreakdown.length === 0 ? (
                 <p className="text-xs text-[var(--text-secondary)]">No suppressions recorded.</p>
               ) : (
-                <div className="flex flex-wrap gap-2">
-                  {matchingData.suppressionBreakdown.map((s) => (
-                    <StatusBadge key={s.reason}>
-                      {SUPPRESSION_LABELS[s.reason] ?? s.reason}: {s.count.toLocaleString("en-US")}
-                    </StatusBadge>
-                  ))}
+                <div className="space-y-3">
+                  {groupNotificationSuppressions(
+                    matchingData.suppressionBreakdown,
+                    matchingData.suppressionGroups
+                  ).map((grp) => {
+                    const meta = SUPPRESSION_GROUP_META.find((m) => m.group === grp.group);
+                    return (
+                      <div
+                        key={grp.group}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-3 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-semibold text-[var(--text-primary)]">
+                              {grp.label}
+                            </span>
+                            {meta?.description && (
+                              <p className="text-[11px] text-[var(--text-tertiary)]">
+                                {meta.description}
+                              </p>
+                            )}
+                          </div>
+                          <StatusBadge tone={meta?.tone ?? "neutral"}>
+                            {grp.count.toLocaleString("en-US")}
+                          </StatusBadge>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {grp.reasons.map((s) => (
+                            <StatusBadge key={s.reason}>
+                              {SUPPRESSION_LABELS[s.reason] ?? s.reason}: {s.count.toLocaleString("en-US")}
+                            </StatusBadge>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
+            </div>
+
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 px-3 py-2.5 text-[11px] leading-relaxed text-[var(--text-secondary)] space-y-1">
+              <p className="font-semibold text-[var(--text-primary)]">
+                Measurement, delivery &amp; policy scope
+              </p>
+              <p>
+                Notifications are dispatched 100% locally on Android (no server-side FCM push).{" "}
+                &ldquo;Delivered&rdquo; counts client-reported local OS posts, not verified user attention.{" "}
+                Collections notifications are not yet implemented, Helpful Tips are off by default (opt-in),{" "}
+                and published policy fields apply on Android builds that parse them (older APKs fall back to built-in defaults).
+              </p>
             </div>
           </div>
         )}
@@ -436,11 +589,11 @@ export function NotificationIntelligenceSection({
             </FormField>
 
             <FormField
-              label="Same-title cooldown (seconds)"
+              label="Movies & TV nudge cooldown (seconds)"
               htmlFor="field-notifications.moviesNudgeCooldownSeconds"
               error={fieldErrors["notifications.moviesNudgeCooldownSeconds"]}
-              tooltip="Prevents nudging a user about the same movie or series again before this cooldown expires."
-              helperText={`Currently ${formatDurationHuman(cfg.moviesNudgeCooldownSeconds)} per title (3,600–2,592,000s).`}
+              tooltip="Cooldown enforced across Movies & TV nudges on-device before another proactive Movies & TV notification can post."
+              helperText={`Applies across Movies & TV nudges on-device; currently ${formatDurationHuman(cfg.moviesNudgeCooldownSeconds)} (3,600–2,592,000s).`}
             >
               <input
                 id="field-notifications.moviesNudgeCooldownSeconds"

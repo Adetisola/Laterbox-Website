@@ -766,6 +766,23 @@ export interface NotificationOutcomeStats {
   openRate: number;
 }
 
+export interface NotificationSuppressionGroup {
+  group: "policy_suppression" | "preference_or_flag" | "timing_deferral" | "delivery_blocker" | "other" | string;
+  label: string;
+  count: number;
+  reasons: Array<{ reason: string; count: number }>;
+}
+
+export interface NotificationTelemetryCapabilities {
+  deliveryMechanism?: string;
+  pushProviderConfigured?: boolean;
+  evaluatedEmitted?: boolean;
+  scheduledEmitted?: boolean;
+  tier1RemindersReportedOnPost?: boolean;
+  collectionsImplemented?: boolean;
+  postedSemantics?: string;
+}
+
 export interface NotificationsAdminOverview {
   range: NotificationsRange;
   windowSemantics?: string;
@@ -794,6 +811,8 @@ export interface NotificationsAdminOverview {
   byCategory: Array<NotificationOutcomeStats & { category: string; domain: string; actioned: number; dismissalRate: number }>;
   byTier: Array<NotificationOutcomeStats & { tier: number; actioned?: number }>;
   suppressionBreakdown: Array<{ reason: string; count: number }>;
+  suppressionGroups?: NotificationSuppressionGroup[];
+  telemetryCapabilities?: NotificationTelemetryCapabilities;
   hourlyPerformance: Array<{ hour: number; posted: number; opened: number; actioned?: number; dismissed: number; suppressed?: number; openRate: number }>;
   trend: Array<{ date: string; posted: number; opened: number; dismissed: number; actioned: number; suppressed: number }>;
   globalPaused: boolean;
@@ -941,6 +960,16 @@ export interface TrafficSummary {
   serverErrorRequests: number;
   errorRequests: number;
   errorRatePercent: number;
+  serverErrorRatePercent?: number;
+  clientErrorRatePercent?: number;
+  unclassifiedRequests?: number;
+  unclassifiedErrorRequests?: number;
+  knownServiceRequests?: number;
+  knownServiceClientErrorRequests?: number;
+  knownServiceServerErrorRequests?: number;
+  knownServiceErrorRequests?: number;
+  knownServiceErrorRatePercent?: number;
+  knownServiceServerErrorRatePercent?: number;
   excludedInternalRequests: number;
 }
 

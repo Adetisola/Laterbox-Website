@@ -11,6 +11,7 @@ import {
   formatLatencyMs,
   getTrafficFreshnessMeta,
   getTrafficServiceColor,
+  summarizeTrafficErrors,
 } from "../control-centre/traffic.ts";
 import type { TrafficOverview } from "../control-centre/types.ts";
 
@@ -102,4 +103,94 @@ test("getTrafficFreshnessMeta differentiates loading, stale, remote unavailable,
     getTrafficFreshnessMeta({ ...base, summary: { ...base.summary, totalRequests: 0 } }).label,
     "Quiet window"
   );
+});
+
+test("summarizeTrafficErrors separates 5xx, 4xx, and unclassified probes with server fields or fallback", () => {
+  const base: TrafficOverview = {
+    generatedAt: "2026-12-20T12:00:00Z",
+    lastUpdatedAt: "2026-12-20T12:00:00Z",
+    environment: "production",
+    localEnvironment: "production",
+    range: "24h",
+    bucketSeconds: 300,
+    windowStartAt: "2026-12-19T12:00:00Z",
+    windowEndAt: "2026-12-20T12:00:00Z",
+    trackingStartedAt: "2026-12-19T23:50:39Z",
+    hasPreTrackingGap: true,
+    isStale: false,
+    dataAvailable: true,
+    storageMode: "firestore_hybrid",
+    retentionDays: 30,
+    summary: {
+      totalRequests: 1793,
+      requestsLastMinute: 1,
+      avgRequestsPerMinute5m: 2.59,
+      successfulRequests: 851,
+      successRatePercent: 47.46,
+      clientErrorRequests: 750,
+      serverErrorRequests: 192,
+      errorRequests: 942,
+      errorRatePercent: 52.54,
+      excludedInternalRequests: 3506,
+    },
+    statusBreakdown: { "2xx": 758, "3xx": 93, "4xx": 750, "5xx": 192 },
+    services: [
+      {
+        serviceId: "experience_intelligence",
+        label: "Experience Intelligence",
+        description: "",
+        requests: 544,
+        sharePercent: 30.3,
+        successCount: 224,
+        errorCount: 320,
+        clientErrorCount: 128,
+        serverErrorCount: 192,
+        errorRatePercent: 58.82,
+        avgLatencyMs: 1946.9,
+        p95LatencyMs: 10000,
+      },
+      {
+        serviceId: "other_unclassified",
+        label: "Other / Unclassified",
+        description: "",
+        requests: 446,
+        sharePercent: 24.9,
+        successCount: 0,
+        errorCount: 446,
+        clientErrorCount: 446,
+        serverErrorCount: 0,
+        errorRatePercent: 100,
+        avgLatencyMs: 7.5,
+        p95LatencyMs: 25,
+      },
+    ],
+    excludedBreakdown: [],
+    trend: [],
+    coverageNote: "",
+    downloadsNote: "",
+  };
+
+  // Fallback derivation when server additive fields are omitted
+  const derived = summarizeTrafficErrors(base);
+  assert.equal(derived.totalErrorRatePercent, 52.54);
+  assert.equal(derived.serverErrorRatePercent, 10.71);
+  assert.equal(derived.clientErrorRatePercent, 41.83);
+  assert.equal(derived.unclassifiedErrorRequests, 446);
+  assert.equal(derived.knownServiceRequests, 1347);
+  assert.equal(derived.knownServiceErrorRequests, 496);
+  assert.equal(derived.knownServiceErrorRatePercent, 36.82);
+  assert.equal(derived.knownServiceServerErrorRatePercent, 14.25);
+  assert.equal(derived.hasUnclassifiedNoise, true);
+
+  // Server-provided values take precedence
+  const withServerFields = summarizeTrafficErrors({
+    ...base,
+    summary: {
+      ...base.summary,
+      serverErrorRatePercent: 9.5,
+      knownServiceErrorRatePercent: 31.2,
+    },
+  });
+  assert.equal(withServerFields.serverErrorRatePercent, 9.5);
+  assert.equal(withServerFields.knownServiceErrorRatePercent, 31.2);
 });

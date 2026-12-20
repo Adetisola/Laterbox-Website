@@ -120,3 +120,51 @@ export function getTrafficFreshnessMeta(data: TrafficOverview | null | undefined
   }
   return { tone: "success", label: "Live · 15s refresh" };
 }
+
+export interface TrafficErrorSummary {
+  totalErrorRatePercent: number;
+  serverErrorRatePercent: number;
+  clientErrorRatePercent: number;
+  unclassifiedRequests: number;
+  unclassifiedErrorRequests: number;
+  knownServiceRequests: number;
+  knownServiceErrorRequests: number;
+  knownServiceErrorRatePercent: number;
+  knownServiceServerErrorRatePercent: number;
+  hasUnclassifiedNoise: boolean;
+}
+
+function round1Pct(num: number, den: number): number {
+  if (den <= 0) return 0;
+  return Math.round((num / den) * 10000) / 100;
+}
+
+export function summarizeTrafficErrors(data: TrafficOverview): TrafficErrorSummary {
+  const s = data.summary;
+  const total = s.totalRequests;
+  const unclassifiedSvc = data.services.find((svc) => svc.serviceId === "other_unclassified");
+  const unclassifiedRequests = s.unclassifiedRequests ?? unclassifiedSvc?.requests ?? 0;
+  const unclassifiedErrorRequests = s.unclassifiedErrorRequests ?? unclassifiedSvc?.errorCount ?? 0;
+  const unclassifiedServerErrors = unclassifiedSvc?.serverErrorCount ?? 0;
+
+  const knownServiceRequests = s.knownServiceRequests ?? Math.max(0, total - unclassifiedRequests);
+  const knownServiceErrorRequests =
+    s.knownServiceErrorRequests ?? Math.max(0, s.errorRequests - unclassifiedErrorRequests);
+  const knownServiceServerErrors =
+    s.knownServiceServerErrorRequests ?? Math.max(0, s.serverErrorRequests - unclassifiedServerErrors);
+
+  return {
+    totalErrorRatePercent: s.errorRatePercent,
+    serverErrorRatePercent: s.serverErrorRatePercent ?? round1Pct(s.serverErrorRequests, total),
+    clientErrorRatePercent: s.clientErrorRatePercent ?? round1Pct(s.clientErrorRequests, total),
+    unclassifiedRequests,
+    unclassifiedErrorRequests,
+    knownServiceRequests,
+    knownServiceErrorRequests,
+    knownServiceErrorRatePercent:
+      s.knownServiceErrorRatePercent ?? round1Pct(knownServiceErrorRequests, knownServiceRequests),
+    knownServiceServerErrorRatePercent:
+      s.knownServiceServerErrorRatePercent ?? round1Pct(knownServiceServerErrors, knownServiceRequests),
+    hasUnclassifiedNoise: unclassifiedErrorRequests > 0 && knownServiceRequests > 0,
+  };
+}
