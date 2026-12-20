@@ -95,12 +95,15 @@ async function handleProxy(
       err instanceof Error &&
       (err.name === "TimeoutError" || err.name === "AbortError");
     if (isTimeout) {
+      const timeoutMsg =
+        method === "GET" || method === "HEAD"
+          ? "The Control Plane backend timed out while loading this data. Please try again in a moment."
+          : "The Control Plane backend timed out before responding. If you were publishing or rolling back, reload the workspace to confirm whether the change succeeded before retrying.";
       return NextResponse.json(
         {
           detail: {
             code: "gateway_timeout",
-            message:
-              "The Control Plane backend timed out before responding. If you were publishing or rolling back, reload the workspace to confirm whether the change succeeded before retrying.",
+            message: timeoutMsg,
           },
         },
         { status: 504 }

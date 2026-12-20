@@ -306,6 +306,8 @@ export function ControlCentreShell({
   const [releasesLoading, setReleasesLoading] = useState(false);
   const [releasesError, setReleasesError] = useState<string | null>(null);
   const [usingStaleWorkspace, setUsingStaleWorkspace] = useState(false);
+  const [workspaceReadyUid, setWorkspaceReadyUid] = useState<string | null>(null);
+  const workspaceReady = Boolean(principal && workspaceReadyUid === principal.uid);
 
   const [pendingLeaveTarget, setPendingLeaveTarget] = useState<
     | { type: "section"; section: AdminSectionId }
@@ -739,42 +741,27 @@ export function ControlCentreShell({
       staleWorkspaceKeyRef.current = staleKey;
       setPrincipal(me);
 
-      const [ovRes, catRes, pubRes, revRes, audRes, relRes] = await Promise.allSettled([
+      // Wave 1: Load core workspace state first so UI renders immediately without competing with secondary lists/releases.
+      const [ovRes, catRes, pubRes] = await Promise.allSettled([
         adminFetch<AdminOverview>("overview"),
         adminFetch<CapabilitiesCatalog>("capabilities"),
         adminFetch<PublishedConfigRecord>("published"),
-        adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30"),
-        adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50"),
-        adminFetch<ReleaseCatalogueResponse>("releases"),
       ]);
 
-      const settled = [ovRes, catRes, pubRes, revRes, audRes];
-      const firstAuthFailure = settled.find(
+      const wave1Settled = [ovRes, catRes, pubRes];
+      const wave1AuthFailure = wave1Settled.find(
         (r): r is PromiseRejectedResult =>
           r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
       );
-      if (firstAuthFailure) {
-        setAuthError(normalizeThrownError(firstAuthFailure.reason).message);
+      if (wave1AuthFailure) {
+        setAuthError(normalizeThrownError(wave1AuthFailure.reason).message);
+        setWorkspaceReadyUid(null);
         setPrincipal(null);
         return;
       }
 
       if (catRes.status === "fulfilled") {
         setCatalog(catRes.value);
-      }
-      if (relRes.status === "fulfilled" && Array.isArray(relRes.value.releases)) {
-        setReleases(relRes.value.releases);
-        setReleasesError(null);
-      } else if (relRes.status === "rejected") {
-        setReleasesError(
-          normalizeThrownError(relRes.reason, "Failed loading GitHub Android release metadata.").message
-        );
-      }
-      if (revRes.status === "fulfilled") {
-        setRevisions(revRes.value.revisions || []);
-      }
-      if (audRes.status === "fulfilled") {
-        setAuditEvents(audRes.value.events || []);
       }
 
       let ovValue = ovRes.status === "fulfilled" ? ovRes.value : null;
@@ -821,7 +808,44 @@ export function ControlCentreShell({
         setPublished(pubValue);
         setDraftConfig(structuredClone(pubValue.config));
       }
+      setCheckingAuth(false);
+      setLoadingWorkspace(false);
+      setWorkspaceReadyUid(me.uid);
 
+      // Wave 2: Load history, audit log, and release catalogue after core workspace resolves.
+      const [revRes, audRes, relRes] = await Promise.allSettled([
+        adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30"),
+        adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50"),
+        adminFetch<ReleaseCatalogueResponse>("releases"),
+      ]);
+
+      const wave2AuthFailure = [revRes, audRes].find(
+        (r): r is PromiseRejectedResult =>
+          r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
+      );
+      if (wave2AuthFailure) {
+        setAuthError(normalizeThrownError(wave2AuthFailure.reason).message);
+        setWorkspaceReadyUid(null);
+        setPrincipal(null);
+        return;
+      }
+
+      if (relRes.status === "fulfilled" && Array.isArray(relRes.value.releases)) {
+        setReleases(relRes.value.releases);
+        setReleasesError(null);
+      } else if (relRes.status === "rejected") {
+        setReleasesError(
+          normalizeThrownError(relRes.reason, "Failed loading GitHub Android release metadata.").message
+        );
+      }
+      if (revRes.status === "fulfilled") {
+        setRevisions(revRes.value.revisions || []);
+      }
+      if (audRes.status === "fulfilled") {
+        setAuditEvents(audRes.value.events || []);
+      }
+
+      const settled = [ovRes, catRes, pubRes, revRes, audRes];
       const firstFailure = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
       if (firstFailure) {
         const normalized = normalizeThrownError(firstFailure.reason, "Some Control Centre data could not be loaded.");
@@ -845,6 +869,7 @@ export function ControlCentreShell({
       const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
       if (normalized.isAuthError) {
         setAuthError(normalized.message);
+        setWorkspaceReadyUid(null);
         setPrincipal(null);
       } else {
         setBannerMessage({
@@ -869,7 +894,7 @@ export function ControlCentreShell({
 
   // Fetch Live Analytics on Overview, Analytics, and Version Policy; poll every 300s on Overview & Analytics
   useEffect(() => {
-    if (!principal) return;
+    if (!principal || !workspaceReady) return;
     if (activeSection !== "overview" && activeSection !== "analytics" && activeSection !== "version") return;
     const initialTimer = window.setTimeout(() => {
       void loadAnalytics(analyticsRange, false);
@@ -902,11 +927,11 @@ export function ControlCentreShell({
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [principal, activeSection, analyticsRange, loadAnalytics]);
+  }, [principal, workspaceReady, activeSection, analyticsRange, loadAnalytics]);
 
   // Fetch daily installation history on Overview & Analytics (aligned to same 660s poll interval)
   useEffect(() => {
-    if (!principal) return;
+    if (!principal || !workspaceReady) return;
     if (activeSection !== "overview" && activeSection !== "analytics") return;
     const initialTimer = window.setTimeout(() => {
       void loadAnalyticsInstalls(installsRange, false);
@@ -922,11 +947,11 @@ export function ControlCentreShell({
       window.clearTimeout(initialTimer);
       window.clearInterval(intervalId);
     };
-  }, [principal, activeSection, installsRange, loadAnalyticsInstalls]);
+  }, [principal, workspaceReady, activeSection, installsRange, loadAnalyticsInstalls]);
 
   // Fetch & poll Backend Traffic ONLY while viewing the Traffic tab & document is visible (15s interval)
   useEffect(() => {
-    if (!principal || activeSection !== "traffic") return;
+    if (!principal || !workspaceReady || activeSection !== "traffic") return;
     const initialTimer = window.setTimeout(() => {
       void loadTraffic(trafficRange, trafficEnv, { silent: false, force: true });
     }, 0);
@@ -954,11 +979,11 @@ export function ControlCentreShell({
       trafficAbortRef.current?.abort();
       trafficInFlightRef.current = false;
     };
-  }, [principal, activeSection, trafficRange, trafficEnv, loadTraffic]);
+  }, [principal, workspaceReady, activeSection, trafficRange, trafficEnv, loadTraffic]);
 
   // Fetch & poll System Status on Overview (24h summary) and System Status page (selected range), 300s interval
   useEffect(() => {
-    if (!principal) return;
+    if (!principal || !workspaceReady) return;
     if (activeSection !== "overview" && activeSection !== "status") return;
     const effectiveRange: StatusRange = activeSection === "status" ? statusRange : "24h";
     const initialTimer = window.setTimeout(() => {
@@ -986,11 +1011,11 @@ export function ControlCentreShell({
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [principal, activeSection, statusRange, loadSystemStatus]);
+  }, [principal, workspaceReady, activeSection, statusRange, loadSystemStatus]);
 
   // Fetch & poll EI 3.0 & Model Gateway telemetry on Overview and Intelligence tabs
   useEffect(() => {
-    if (!principal || (activeSection !== "intelligence" && activeSection !== "overview")) return;
+    if (!principal || !workspaceReady || (activeSection !== "intelligence" && activeSection !== "overview")) return;
     const initialTimer = window.setTimeout(() => {
       lastEiFetchAtRef.current = Date.now();
       void loadEiOverview(false);
@@ -1019,15 +1044,15 @@ export function ControlCentreShell({
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [principal, activeSection, loadEiOverview]);
+  }, [principal, workspaceReady, activeSection, loadEiOverview]);
 
   useEffect(() => {
-    if (!principal || activeSection !== "notifications") return;
+    if (!principal || !workspaceReady || activeSection !== "notifications") return;
     const timer = window.setTimeout(() => {
       void loadNotifications(notifRange, false);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [principal, activeSection, notifRange, loadNotifications]);
+  }, [principal, workspaceReady, activeSection, notifRange, loadNotifications]);
 
   // Close mobile drawer on Escape and lock body scroll while open
   useEffect(() => {
@@ -1486,6 +1511,7 @@ export function ControlCentreShell({
       } else {
         setAuthError(null);
       }
+      setWorkspaceReadyUid(null);
       setPrincipal(null);
     } finally {
       setSigningOut(false);

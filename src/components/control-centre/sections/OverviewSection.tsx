@@ -279,7 +279,9 @@ export function OverviewSection({
                     : "—"}
                 </p>
                 <p className="mt-1.5 text-[11px] text-[var(--text-secondary)] truncate">
-                  {!analyticsData
+                  {analyticsError && !analyticsData
+                    ? "Installation registry unavailable"
+                    : !analyticsData
                     ? "Loading installation registry"
                     : lifetimeInstallsExact
                     ? (() => {
