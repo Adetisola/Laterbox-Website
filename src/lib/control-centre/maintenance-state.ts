@@ -96,14 +96,14 @@ export const APP_SURFACE_OPTIONS: Array<{
   label: string;
   shortLabel: string;
 }> = [
-  { id: "home", label: "Home", shortLabel: "Home" },
-  { id: "inbox", label: "Inbox", shortLabel: "Inbox" },
-  { id: "movies", label: "Movies & TV", shortLabel: "Movies & TV" },
-  { id: "profile", label: "Profile", shortLabel: "Profile" },
+  { id: "home", label: "Home Tab", shortLabel: "Home" },
+  { id: "inbox", label: "Inbox Tab", shortLabel: "Inbox" },
+  { id: "movies", label: "Watch Tab", shortLabel: "Watch" },
+  { id: "profile", label: "Profile Tab", shortLabel: "Profile" },
   { id: "downloads", label: "Downloads", shortLabel: "Downloads" },
   { id: "collections", label: "Collections", shortLabel: "Collections" },
   { id: "archive", label: "Archive", shortLabel: "Archive" },
-  { id: "assistant", label: "Assistant screen", shortLabel: "Assistant" },
+  { id: "assistant", label: "Assistant", shortLabel: "Assistant" },
 ];
 
 export function getSurfaceLabel(surface: UiSurface): string {
@@ -309,7 +309,7 @@ export const MAINTENANCE_MODE_DESCRIPTIONS: Record<
     summary: "All streaming providers, AI Assistant, and online services operate normally.",
     impact: [
       "Top app bar stays clear unless 'Display announcement banner' is turned on.",
-      "Movies & TV streaming and Laterbox Assistant run according to your active feature controls.",
+      "Watch Tab streaming and Laterbox Assistant run according to your active feature controls.",
     ],
   },
   partial: {

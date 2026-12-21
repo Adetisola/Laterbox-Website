@@ -355,8 +355,8 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
     <div className="space-y-6">
       {/* 1. Hero Carousel Card */}
       <SectionCard
-        title="Hero Carousel (Movies & TV)"
-        description="Configure the Movies & TV rotating spotlight carousel. Default trending catalogue banners are always preserved; any enabled custom slides you add here are appended to the same rotating carousel at the selected rotation speed."
+        title="Hero Carousel (Watch Tab)"
+        description="Configure the Watch Tab rotating spotlight carousel. Default trending catalogue banners are always preserved; any enabled custom slides you add here are appended to the same rotating carousel at the selected rotation speed."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={hero.visible ? "success" : "neutral"}>
@@ -417,7 +417,7 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
             </p>
             {!hero.visible ? (
               <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-secondary)]/30 p-4 text-xs text-[var(--text-secondary)]">
-                Hero Carousel is currently hidden on Movies & TV (active Android builds vCode 62+).
+                Hero Carousel is currently hidden on the Watch Tab (active Android builds vCode 62+).
               </div>
             ) : firstActiveSlide ? (
               <div className="relative overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 min-h-[156px] flex items-end p-5 text-white">
@@ -456,7 +456,7 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
               <div className="rounded-xl border border-[var(--border-subtle)] bg-gradient-to-r from-slate-900 to-slate-800 p-4 text-xs text-white/90">
                 <p className="font-semibold">Default Trending Catalogue Carousel</p>
                 <p className="text-white/75 mt-1">
-                  No custom slides added yet. The Movies & TV Hero Carousel rotates featured movies and series from the catalogue every {Math.round(hero.autoAdvanceMs / 1000)} seconds; any custom slides you add append to this carousel.
+                  No custom slides added yet. The Watch Tab Hero Carousel rotates featured movies and series from the catalogue every {Math.round(hero.autoAdvanceMs / 1000)} seconds; any custom slides you add append to this carousel.
                 </p>
               </div>
             )}
@@ -766,7 +766,7 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
       {/* 2. Single Featured Card */}
       <SectionCard
         title="Featured Card (Max 1)"
-        description="Highlight one special collection, feature, or web link on Movies & TV. Only one Featured Card can be active at a time so the home screen stays uncluttered."
+        description="Highlight one special collection, feature, or web link on the Watch Tab. Only one Featured Card can be active at a time so the screen stays uncluttered."
         actions={
           featured ? (
             <div className="flex flex-wrap items-center gap-2">
@@ -801,7 +801,7 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
       >
         {!featured ? (
           <p className="text-xs text-[var(--text-secondary)]">
-            No Featured Card is currently shown on Movies & TV. Click &ldquo;+ Add Featured Card&rdquo; above if you want to highlight one call-to-action card.
+            No Featured Card is currently shown on the Watch Tab. Click &ldquo;+ Add Featured Card&rdquo; above if you want to highlight one call-to-action card.
           </p>
         ) : (
           <div className="space-y-4">
@@ -911,7 +911,7 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
             <span className="font-semibold">
               {legacyBlocks.length} legacy layout block(s)
             </span>{" "}
-            from an earlier configuration version are still stored in this config. Removing them keeps Movies & TV clean.
+            from an earlier configuration version are still stored in this config. Removing them keeps the Watch Tab clean.
           </div>
           <button
             type="button"
