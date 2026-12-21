@@ -2,9 +2,11 @@ export type MaintenanceMode = "none" | "partial" | "full";
 export type BannerTone = "success" | "info" | "warning" | "critical";
 export type AnnouncementSeverity = "info" | "warning" | "critical";
 export type UiSurface =
+  | "home"
   | "inbox"
-  | "collections"
   | "movies"
+  | "profile"
+  | "collections"
   | "downloads"
   | "archive"
   | "assistant";
