@@ -515,9 +515,9 @@ export function NotificationIntelligenceSection({
               id="field-notifications.moviesTvNotificationsEnabled"
               checked={cfg.moviesTvNotificationsEnabled}
               onChange={(checked) => patch({ moviesTvNotificationsEnabled: checked })}
-              label="Movies & TV nudges"
+              label="Watch Tab nudges"
               description="Allow proactive watch-next and new-release nudges."
-              tooltip="Disable if you want only Inbox/Collection digests without Movies & TV nudges."
+              tooltip="Disable if you want only Inbox/Collection digests without Watch Tab nudges."
             />
             <ToggleSwitch
               id="field-notifications.timingPersonalizationEnabled"
@@ -589,11 +589,11 @@ export function NotificationIntelligenceSection({
             </FormField>
 
             <FormField
-              label="Movies & TV nudge cooldown (seconds)"
+              label="Watch Tab nudge cooldown (seconds)"
               htmlFor="field-notifications.moviesNudgeCooldownSeconds"
               error={fieldErrors["notifications.moviesNudgeCooldownSeconds"]}
-              tooltip="Cooldown enforced across Movies & TV nudges on-device before another proactive Movies & TV notification can post."
-              helperText={`Applies across Movies & TV nudges on-device; currently ${formatDurationHuman(cfg.moviesNudgeCooldownSeconds)} (3,600–2,592,000s).`}
+              tooltip="Cooldown enforced across Watch Tab nudges on-device before another proactive Watch Tab notification can post."
+              helperText={`Applies across Watch Tab nudges on-device; currently ${formatDurationHuman(cfg.moviesNudgeCooldownSeconds)} (3,600–2,592,000s).`}
             >
               <input
                 id="field-notifications.moviesNudgeCooldownSeconds"

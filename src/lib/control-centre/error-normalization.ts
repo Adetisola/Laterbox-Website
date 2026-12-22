@@ -246,7 +246,7 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
     const fieldLabel = subLabelMap[subField] ? `${indexLabel} → ${subLabelMap[subField]}` : indexLabel;
     const fixHint =
       subField === "actionDestination"
-        ? "Use an allowlisted app screen (movies, downloads, collections, inbox, archive, assistant, settings) or a valid https:// URL."
+        ? "Use an allowlisted app screen (home, inbox, movies, profile, downloads, collections, archive, assistant, settings) or a valid https:// URL."
         : subField === "minVersionCode"
         ? "Ensure Minimum Version Code does not exceed Maximum Version Code."
         : subField === "starts_at" || subField === "ends_at"
@@ -408,7 +408,7 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
       return {
         field,
         section: "ui",
-        sectionLabel: "Home Layout",
+        sectionLabel: "Watch Tab Layout",
         fieldLabel: slideMap[slideSub] ? `${slideLabel} → ${slideMap[slideSub]}` : slideLabel,
         message: msg,
         fixHint: "Add an uploaded graphic or heading and use an allowlisted screen or https:// URL.",
@@ -416,7 +416,7 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
     }
 
     const match = field.match(/^ui\.components\[(\d+)\]\.?(.+)?$/);
-    const compLabel = match ? `Home Block #${Number(match[1]) + 1}` : "Home Layout";
+    const compLabel = match ? `Watch Tab Block #${Number(match[1]) + 1}` : "Watch Tab Layout";
     const subField = match?.[2] || "";
     const subLabelMap: Record<string, string> = {
       id: "ID",
@@ -435,11 +435,11 @@ export function describeValidationIssue(err: ValidationErrorItem): DescribedVali
         ? "Choose an allowlisted screen name or a valid https:// URL."
         : subField === "title"
         ? "Provide a non-empty plain-text heading."
-        : "Check Home Layout settings and keep at most one Featured Card active.";
+        : "Check Watch Tab Layout settings and keep at most one Featured Card active.";
     return {
       field,
       section: "ui",
-      sectionLabel: "Home Layout",
+      sectionLabel: "Watch Tab Layout",
       fieldLabel,
       message: msg,
       fixHint,

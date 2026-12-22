@@ -16,7 +16,7 @@ export interface FriendlyChangeItem {
     | "Festive Experience"
     | "Maintenance"
     | "Announcements"
-    | "Home Layout"
+    | "Watch Tab Layout"
     | "App Version"
     | "Analytics"
     | "Intelligence"
@@ -236,7 +236,7 @@ export function summarizePendingConfigChanges(
     }
   }
 
-  // 4. Home Layout changes
+  // 4. Watch Tab Layout changes
   if (JSON.stringify(published.ui) !== JSON.stringify(draft.ui)) {
     const heroComp = draft.ui.components.find((c) => c.type === "hero_carousel");
     const slideCount = heroComp?.slides?.filter((s) => s.enabled).length ?? 0;
@@ -244,8 +244,8 @@ export function summarizePendingConfigChanges(
       (c) => c.type === "featured_callout_card" && c.visible
     );
     items.push({
-      category: "Home Layout",
-      title: "Movies & TV Home Layout updated",
+      category: "Watch Tab Layout",
+      title: "Watch Tab Layout updated",
       effect: `Hero Carousel ${heroComp?.visible === false ? "hidden" : `active (default trending + ${slideCount} appended custom slide${slideCount === 1 ? "" : "s"})`}; Featured Card ${hasFeatured ? "visible" : "hidden"}.`,
       tone: "neutral",
     });

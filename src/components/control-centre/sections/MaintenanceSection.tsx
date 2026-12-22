@@ -582,7 +582,7 @@ export function MaintenanceSection({
               No active screen notices
             </p>
             <p className="text-xs text-[var(--text-secondary)]">
-              Add a notice to share helpful tips or targeted updates on Inbox, Collections, Movies & TV, Downloads, Archive, or Assistant.
+              Add a notice to share helpful tips or targeted updates on Home, Inbox, Watch Tab, Profile, Downloads, Collections, Archive, or Assistant.
             </p>
           </div>
         ) : (

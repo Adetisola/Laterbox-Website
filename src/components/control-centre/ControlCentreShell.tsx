@@ -190,8 +190,8 @@ const NAV_GROUPS: Array<{
       },
       {
         id: "ui",
-        label: "Home Layout",
-        description: "Manage the Hero Carousel and Featured Card on the Movies & TV home screen.",
+        label: "Watch Tab Layout",
+        description: "Manage the Hero Carousel and Featured Card on the Watch Tab.",
         icon: Layout01Icon,
       },
       {

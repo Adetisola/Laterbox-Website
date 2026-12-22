@@ -28,7 +28,7 @@ interface UiConfigurationSectionProps {
 const DESTINATION_LABELS: Array<{ value: string; label: string }> = [
   ...APP_SURFACE_OPTIONS.map((s) => ({
     value: s.id,
-    label: s.label.endsWith("screen") ? s.label : `${s.label} screen`,
+    label: s.label.endsWith("Tab") || s.label.endsWith("screen") ? s.label : `${s.label} screen`,
   })),
   { value: "settings", label: "Settings screen" },
 ];

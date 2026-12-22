@@ -30,7 +30,7 @@ export interface FeaturePresentation {
 
 const FEATURE_PRESENTATION_MAP: Record<string, FeaturePresentation> = {
   movies_tv_enabled: {
-    displayName: "Movies & TV Discovery Hub",
+    displayName: "Watch Tab",
     category: "Navigation & Discovery",
   },
   provider_moviebox_enabled: {
@@ -130,7 +130,7 @@ export function assessUiComponentCompatibility(
           ? `Requires vCode ${effectiveMin}+`
           : `Supported (vCode ${effectiveMin}+)`,
       explanation:
-        "Controls visibility, custom slide graphics, captions, action buttons, and auto-advance timing for the Movies & TV Hero Carousel.",
+        "Controls visibility, custom slide graphics, captions, action buttons, and auto-advance timing for the Watch Tab Hero Carousel.",
     };
   }
 
