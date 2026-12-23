@@ -250,6 +250,178 @@ test("Posted to OS prefers postedToOs and falls back to delivered then posted", 
   assert.equal(resolvePostedToOsCount({}), 0);
 });
 
+test("normalizeWatchRetentionOverview parses exact Laterbox-API backend payload shape", () => {
+  const apiFixture = {
+    days: 30,
+    generatedAt: "2026-12-23T06:55:00Z",
+    northStar: {
+      date: "2026-12-23",
+      weeklyQualifiedReturnWatchers: 14,
+      eligibleInstallations: 40,
+      returnWatcherRate: 0.35,
+      rate: 0.35,
+      suppressed: false,
+      minCohortSize: 10,
+      trend: [],
+      qualifiedWatchPolicy: {
+        qualifiedWatchMinMs: 120000,
+        qualifiedWatchMaxMs: 600000,
+        qualifiedWatchRatio: 0.25,
+        minCohortSize: 10,
+      },
+    },
+    cohorts: {
+      installationCohorts: {
+        d1: { dayOffset: 1, cohortSize: 20, retained: 9, rate: 0.45, suppressed: false, minCohortSize: 10 },
+        rows: [
+          {
+            cohortDay: "2026-12-10",
+            cohortSize: 20,
+            suppressed: false,
+            minCohortSize: 10,
+            d1: { suppressed: false, minCohortSize: 10, mature: true, retained: 9, rate: 0.45 },
+            d7: { suppressed: true, minCohortSize: 10, rate: null, mature: false },
+          },
+          {
+            cohortDay: "2026-12-11",
+            cohortSize: null,
+            suppressed: true,
+            minCohortSize: 10,
+            d1: { suppressed: true, minCohortSize: 10, rate: null },
+          },
+        ],
+      },
+      firstQualifiedWatchCohorts: {
+        rows: [],
+      },
+    },
+    watchFunnel: {
+      impression: 200,
+      open: 80,
+      playbackStart: 50,
+      firstFrame: 46,
+      meaningfulWatch: 38,
+      qualifiedWatch: 30,
+      completion: 15,
+      abandoned: 5,
+      returnDay: 14,
+      returnDaySuppressed: false,
+      byEntryPoint: [
+        {
+          entryPoint: "tonights_three",
+          impression: 100,
+          open: 45,
+          playbackStart: 30,
+          firstFrame: 28,
+          meaningfulWatch: 24,
+          qualifiedWatch: 20,
+          completion: 10,
+          abandoned: 2,
+        },
+      ],
+    },
+    playbackQuality: {
+      streamResolve: { count: 40, p50Ms: 380, p95Ms: 1100, avgMs: 490 },
+      playerPrepare: { count: 40, p50Ms: 220, p95Ms: 650, avgMs: 280 },
+      firstFrame: { count: 40, p50Ms: 910, p95Ms: 2200, avgMs: 1050 },
+      rebufferMs: { count: 12, p50Ms: 450, p95Ms: 1200, avgMs: 520 },
+      rebufferCount: 12,
+      successRate: 0.92,
+      successRateSuppressed: false,
+      failureCategories: [{ category: "network_timeout", count: 3 }],
+      earlyExitCount: 5,
+      fallbackAttempts: 8,
+      fallbackSuccesses: 6,
+      failedResumeCount: 2,
+      coldVsWarm: {
+        cold: { count: 25, p50Ms: 1200, p95Ms: 2600 },
+        warm: { count: 15, p50Ms: 480, p95Ms: 950 },
+      },
+      byApiLevel: [
+        { apiLevel: 31, suppressed: false, minCohortSize: 10, sampleCount: 18, firstFrameP50Ms: 950, firstFrameP95Ms: 2100, failureRate: 0.05 },
+        { apiLevel: 34, suppressed: true, minCohortSize: 10, rate: null },
+      ],
+      byAppVersion: [
+        { versionCode: 1096, suppressed: false, minCohortSize: 10, sampleCount: 22, firstFrameP50Ms: 880, firstFrameP95Ms: 1900, failureRate: 0.04 },
+      ],
+    },
+    recommendationQuality: {
+      impressions: 120,
+      opens: 30,
+      selected: 20,
+      playbackStarts: 50,
+      firstFrames: 46,
+      meaningfulWatches: 38,
+      qualifiedWatches: 30,
+      completions: 15,
+      watchlistAdds: 12,
+      dismissals: 8,
+      likes: 9,
+      dislikes: 2,
+      reactionCounts: { likes: 9, dislikes: 2, total: 11 },
+      repeatExposure: 4,
+      byStrategy: [{ strategy: "tonights_three", impressions: 40, opens: 16, dismissals: 2 }],
+      byRailPosition: [{ rail: "tonights_three", positionBucket: 1, impressions: 40, opens: 16, dismissals: 2 }],
+    },
+    experiments: {
+      experiments: [
+        {
+          id: "nbw_v1",
+          name: "Next Best Watch v1",
+          enabled: false,
+          rolloutPercent: 0,
+          primaryMetric: "weekly_qualified_return_watchers",
+          guardrails: ["abandonRate"],
+          minSampleSize: 100,
+          status: "insufficient_sample",
+          arms: [
+            { arm: "control", suppressed: false, minCohortSize: 10, sampleSize: 12, qualifiedReturnWatchers: 3, rate: 0.25 },
+            { arm: "treatment", suppressed: true, minCohortSize: 10, sampleSize: null, rate: null },
+          ],
+        },
+      ],
+    },
+    dataQuality: {
+      storageBackend: "sqlite",
+      ttlPolicyConfirmed: false,
+      lastPrunedAtMs: 1798000000000,
+      minCohortSize: 10,
+      snapshotFreshnessSec: 0,
+      stale: false,
+      notes: ["Cohorts below 10 suppressed."],
+    },
+  };
+
+  const normalized = normalizeWatchRetentionOverview(apiFixture);
+  assert.equal(normalized.range, "30d");
+  assert.equal(normalized.northStar?.qualifiedWatchPolicy, "2m–10m · 25% runtime · min cohort 10");
+  assert.equal(normalized.cohorts.installationCohorts[0].cohortStartDate, "2026-12-10");
+  assert.equal(normalized.cohorts.installationCohorts[0].d1?.rate, 0.45);
+  assert.equal(normalized.cohorts.installationCohorts[1].d1?.suppressed, true);
+  assert.equal(normalized.watchFunnel?.stages.length, 8);
+  assert.equal(normalized.watchFunnel?.stages[0].count, 200);
+  assert.equal(normalized.watchFunnel?.stages[7].count, 14);
+  assert.equal(normalized.watchFunnel?.byEntryPoint[0].entryPoint, "tonights_three");
+  assert.equal(normalized.watchFunnel?.byEntryPoint[0].stages[0].count, 100);
+  assert.equal(normalized.playbackQuality?.streamResolveMs?.p95Ms, 1100);
+  assert.equal(normalized.playbackQuality?.playerPrepareMs?.p50Ms, 220);
+  assert.equal(normalized.playbackQuality?.playerFirstFrameMs?.p50Ms, 910);
+  assert.equal(normalized.playbackQuality?.fallbackStats?.successRate, 0.75);
+  assert.equal(normalized.playbackQuality?.failedResumes, 2);
+  assert.equal(normalized.playbackQuality?.coldVsWarm?.cold?.playerFirstFrameP50Ms, 1200);
+  assert.equal(normalized.playbackQuality?.byApiLevel[0].label, "API 31");
+  assert.equal(normalized.playbackQuality?.byApiLevel[0].successRate, 0.95);
+  assert.equal(normalized.playbackQuality?.byApiLevel[1].suppressed, true);
+  assert.equal(normalized.playbackQuality?.byAppVersion[0].label, "vCode 1096");
+  assert.equal(normalized.recommendationQuality?.byStrategy[0].ctr, 0.4);
+  assert.equal(normalized.recommendationQuality?.byRailPosition[0].railId, "tonights_three");
+  assert.equal(normalized.experiments?.items[0].id, "nbw_v1");
+  assert.equal(normalized.experiments?.items[0].guardrails[0].name, "abandonRate");
+  assert.equal(normalized.experiments?.items[0].arms[0].primaryRate, 0.25);
+  assert.equal(normalized.experiments?.items[0].arms[1].suppressed, true);
+  assert.equal(normalized.dataQuality.storageBackendLabel, "SQLite WAL");
+});
+
 test("experiment confidence badge distinguishes Insufficient sample, Directional, and Ready", () => {
   assert.deepEqual(getExperimentConfidenceBadge(45, 100), {
     label: "Insufficient sample",
