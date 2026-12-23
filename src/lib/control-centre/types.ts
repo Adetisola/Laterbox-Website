@@ -310,6 +310,9 @@ export interface AdminOverview {
     moviesTvNotificationsEnabled: boolean;
     defaultDailyTier3Cap?: number;
     minTier3SpacingSeconds?: number;
+    dailyTier3Cap?: number;
+    dailyMoviesTvCap?: number;
+    dailyInboxCap?: number;
   };
   enabledFeatureCount: number;
   totalFeatureCount: number;
@@ -678,6 +681,19 @@ export interface EiV3CatalogSyncState {
   embeddedCount?: number;
 }
 
+export interface EiV3ReactionCounts {
+  likes?: number;
+  dislikes?: number;
+  titleLikes?: number;
+  titleDislikes?: number;
+  episodeLikes?: number;
+  episodeDislikes?: number;
+  dismissals?: number;
+  hides?: number;
+  total?: number;
+  scopesWithReactions?: number;
+}
+
 export interface EiV3OperationalStats {
   storageBackend?: string;
   statsScope?: string;
@@ -695,6 +711,7 @@ export interface EiV3OperationalStats {
   eventLogScopes?: number;
   regionalCoverage?: EiV3RegionalCoverage;
   aggregateQuality?: EiV3AggregateQuality;
+  reactionCounts?: EiV3ReactionCounts;
 }
 
 export interface EiCatalogStatusResponse {
@@ -751,6 +768,12 @@ export interface NotificationIntelligenceControlConfig {
   moviesTvNotificationsEnabled: boolean;
   defaultDailyTier3Cap: number;
   minTier3SpacingSeconds: number;
+  dailyTier3Cap?: number;
+  dailyMoviesTvCap?: number;
+  dailyInboxCap?: number;
+  minMoviesTvSpacingSeconds?: number;
+  minInboxSpacingSeconds?: number;
+  globalAntiBurstSpacingSeconds?: number;
   moviesNudgeCooldownSeconds: number;
   fatigueCooldownMultiplier: number;
   minRelevanceThreshold: number;
@@ -762,6 +785,8 @@ export type NotificationsRange = "24h" | "4d" | "7d" | "30d";
 
 export interface NotificationOutcomeStats {
   posted: number;
+  postedToOs?: number;
+  delivered?: number;
   opened: number;
   dismissed: number;
   suppressed: number;
@@ -797,6 +822,8 @@ export interface NotificationsAdminOverview {
     evaluated: number;
     scheduled: number;
     posted: number;
+    postedToOs?: number;
+    delivered?: number;
     opened: number;
     dismissed: number;
     actioned: number;
@@ -1039,4 +1066,298 @@ export interface TrafficOverview {
     lastCloudError?: string | null;
     lastLocalError?: string | null;
   };
+}
+
+export type WatchRetentionRange = "7d" | "14d" | "30d" | "90d";
+
+export interface WatchRetentionTrendPoint {
+  date: string;
+  weeklyQualifiedReturnWatchers: number | null;
+  eligibleInstallations: number | null;
+  returnWatcherRate: number | null;
+  suppressed: boolean;
+}
+
+export interface WatchRetentionNorthStar {
+  weeklyQualifiedReturnWatchers: number | null;
+  eligibleInstallations: number | null;
+  returnWatcherRate: number | null;
+  trend: WatchRetentionTrendPoint[];
+  qualifiedWatchPolicy: string | null;
+  suppressed: boolean;
+  minCohortSize: number;
+}
+
+export interface WatchRetentionCohortCell {
+  count: number | null;
+  rate: number | null;
+  suppressed: boolean;
+  minCohortSize: number;
+}
+
+export interface WatchRetentionCohortRow {
+  cohortStartDate: string;
+  cohortSize: number;
+  d1: WatchRetentionCohortCell | null;
+  d7: WatchRetentionCohortCell | null;
+  d14: WatchRetentionCohortCell | null;
+  d30: WatchRetentionCohortCell | null;
+}
+
+export interface WatchRetentionCohorts {
+  installationCohorts: WatchRetentionCohortRow[];
+  firstQualifiedWatchCohorts: WatchRetentionCohortRow[];
+}
+
+export interface WatchRetentionFunnelStage {
+  id: string;
+  label: string;
+  count: number | null;
+  conversionFromPrevious: number | null;
+  conversionFromStart: number | null;
+  suppressed?: boolean;
+}
+
+export interface WatchRetentionFunnelEntryPoint {
+  entryPoint: string;
+  label: string;
+  stages: WatchRetentionFunnelStage[];
+}
+
+export interface WatchRetentionFunnel {
+  stages: WatchRetentionFunnelStage[];
+  byEntryPoint: WatchRetentionFunnelEntryPoint[];
+}
+
+export interface WatchRetentionLatencyPair {
+  p50Ms: number | null;
+  p95Ms: number | null;
+  sampleCount: number;
+  suppressed: boolean;
+}
+
+export interface WatchRetentionFailureCategory {
+  category: string;
+  label: string;
+  count: number;
+  shareRate: number | null;
+}
+
+export interface WatchRetentionRebuffering {
+  sessionsWithRebuffer: number | null;
+  rebufferRate: number | null;
+  avgRebufferEventsPerSession: number | null;
+  avgRebufferDurationMs: number | null;
+}
+
+export interface WatchRetentionFallbackStats {
+  attempts: number | null;
+  successes: number | null;
+  successRate: number | null;
+}
+
+export interface WatchRetentionColdVsWarmBucket {
+  sampleCount: number;
+  suppressed: boolean;
+  streamResolveP50Ms: number | null;
+  playerFirstFrameP50Ms: number | null;
+  successRate: number | null;
+}
+
+export interface WatchRetentionColdVsWarm {
+  cold: WatchRetentionColdVsWarmBucket | null;
+  warm: WatchRetentionColdVsWarmBucket | null;
+}
+
+export interface WatchRetentionBreakdownItem {
+  key: string;
+  label: string;
+  sampleCount: number;
+  suppressed: boolean;
+  successRate: number | null;
+  firstFrameP50Ms: number | null;
+  firstFrameP95Ms: number | null;
+  earlyExitRate: number | null;
+}
+
+export interface WatchRetentionPlaybackQuality {
+  streamResolveMs: WatchRetentionLatencyPair | null;
+  playerPrepareMs: WatchRetentionLatencyPair | null;
+  playerFirstFrameMs: WatchRetentionLatencyPair | null;
+  successRate: number | null;
+  totalAttempts: number | null;
+  failureCategories: WatchRetentionFailureCategory[];
+  rebuffering: WatchRetentionRebuffering | null;
+  earlyExitRate: number | null;
+  fallbackStats: WatchRetentionFallbackStats | null;
+  failedResumes: number | null;
+  coldVsWarm: WatchRetentionColdVsWarm | null;
+  byApiLevel: WatchRetentionBreakdownItem[];
+  byAppVersion: WatchRetentionBreakdownItem[];
+}
+
+export interface WatchRetentionReactionCounts {
+  likes: number;
+  dislikes: number;
+  dismissals: number;
+  hides: number;
+  total: number;
+}
+
+export interface WatchRetentionStrategyRow {
+  strategy: string;
+  label: string;
+  impressions: number;
+  opens: number;
+  playbackStarts: number;
+  qualifiedWatches: number;
+  completions: number;
+  ctr: number | null;
+  qualifiedWatchRate: number | null;
+  suppressed: boolean;
+}
+
+export interface WatchRetentionRailRow {
+  railId: string;
+  label: string;
+  position: number | null;
+  impressions: number;
+  opens: number;
+  playbackStarts: number;
+  qualifiedWatches: number;
+  ctr: number | null;
+  qualifiedWatchRate: number | null;
+  suppressed: boolean;
+}
+
+export interface WatchRetentionRecommendationQuality {
+  impressions: number | null;
+  opens: number | null;
+  playbackStarts: number | null;
+  firstFrames: number | null;
+  meaningfulWatches: number | null;
+  qualifiedWatches: number | null;
+  completions: number | null;
+  watchlistAdds: number | null;
+  dismissals: number | null;
+  likes: number | null;
+  dislikes: number | null;
+  reactionCounts: WatchRetentionReactionCounts | null;
+  repeatExposureRate: number | null;
+  byStrategy: WatchRetentionStrategyRow[];
+  byRailPosition: WatchRetentionRailRow[];
+}
+
+export interface WatchRetentionNotificationCategoryRow {
+  category: string;
+  label: string;
+  postedToOs: number;
+  opened: number;
+  actioned: number;
+  dismissed: number;
+  attributedQualifiedWatches: number | null;
+  openRate: number | null;
+  suppressed: boolean;
+}
+
+export interface WatchRetentionNotificationPolicyRow {
+  policyVersion: string;
+  postedToOs: number;
+  opened: number;
+  dismissed: number;
+  suppressedCount: number;
+  attributedQualifiedWatches: number | null;
+  openRate: number | null;
+}
+
+export interface WatchRetentionNotificationEffectiveness {
+  evaluated: number | null;
+  eligible: number | null;
+  suppressed: number | null;
+  suppressedByReason: Array<{ reason: string; count: number }>;
+  deferred: number | null;
+  scheduled: number | null;
+  postedToOs: number | null;
+  opened: number | null;
+  actioned: number | null;
+  dismissed: number | null;
+  attributedPlaybackStarts: number | null;
+  attributedQualifiedWatches: number | null;
+  returnWatchingAfterNotif: number | null;
+  byCategory: WatchRetentionNotificationCategoryRow[];
+  byPolicyVersion: WatchRetentionNotificationPolicyRow[];
+  attentionNote: string;
+}
+
+export interface WatchRetentionWatchlistAndFollowing {
+  adds: number | null;
+  removes: number | null;
+  watchlistToPlay: number | null;
+  watchlistToPlayRate: number | null;
+  inferredFollows: number | null;
+  explicitFollows: number | null;
+  unfollows: number | null;
+  releaseRadarOpens: number | null;
+  releaseRadarConversions: number | null;
+  releaseRadarConversionRate: number | null;
+}
+
+export interface WatchRetentionExperimentGuardrail {
+  name: string;
+  value: number | null;
+  threshold: number | null;
+  status: "healthy" | "warning" | "breached" | "unknown" | string;
+}
+
+export interface WatchRetentionExperimentArm {
+  arm: string;
+  label: string;
+  sampleSize: number;
+  isHoldout: boolean;
+  primaryRate: number | null;
+  deltaVsHoldout: number | null;
+  suppressed: boolean;
+}
+
+export interface WatchRetentionExperimentItem {
+  id: string;
+  name: string;
+  enabled: boolean;
+  status: string;
+  policyVersion: string;
+  minSampleSize: number;
+  totalSampleSize: number;
+  primaryMetric: string;
+  guardrails: WatchRetentionExperimentGuardrail[];
+  arms: WatchRetentionExperimentArm[];
+}
+
+export interface WatchRetentionExperimentsResponse {
+  generatedAt: string | null;
+  items: WatchRetentionExperimentItem[];
+}
+
+export interface WatchRetentionDataQuality {
+  storageBackend: string | null;
+  storageBackendLabel: string;
+  ttlPolicyConfirmed: boolean | null;
+  lastPrunedAtMs: number | null;
+  minCohortSize: number;
+  snapshotFreshnessSec: number | null;
+  stale: boolean;
+  notes: string[];
+}
+
+export interface WatchRetentionOverview {
+  range: WatchRetentionRange;
+  generatedAt: string | null;
+  northStar: WatchRetentionNorthStar | null;
+  cohorts: WatchRetentionCohorts;
+  watchFunnel: WatchRetentionFunnel | null;
+  playbackQuality: WatchRetentionPlaybackQuality | null;
+  recommendationQuality: WatchRetentionRecommendationQuality | null;
+  notificationEffectiveness: WatchRetentionNotificationEffectiveness | null;
+  watchlistAndFollowing: WatchRetentionWatchlistAndFollowing | null;
+  experiments: { items: WatchRetentionExperimentItem[] } | null;
+  dataQuality: WatchRetentionDataQuality;
 }

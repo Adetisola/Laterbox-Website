@@ -20,6 +20,7 @@ import {
 import { LaterboxSelect } from "@/components/control-centre/ui/LaterboxPickers";
 import {
   formatGatewayPercent,
+  formatStorageBackendLabel,
   normalizeEiV3Stats,
 } from "@/lib/control-centre/ei-metrics";
 
@@ -502,7 +503,7 @@ export function ExperienceIntelligenceSection({
                   EI 3.0 Cloud Repository
                 </span>
                 <StatusBadge tone="accent">
-                  {eiV3Norm.storageBackend || eiStats?.storageBackend || "—"}
+                  {formatStorageBackendLabel(eiV3Norm.storageBackend || eiStats?.storageBackend)}
                 </StatusBadge>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -549,7 +550,7 @@ export function ExperienceIntelligenceSection({
           </div>
         )}
 
-        {(eiV3Stats?.regionalCoverage || eiV3Stats?.aggregateQuality) && (
+        {(eiV3Stats?.regionalCoverage || eiV3Stats?.aggregateQuality || eiV3Norm.reactionCounts) && (
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             {eiV3Stats?.regionalCoverage && (
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 space-y-2.5">
@@ -621,6 +622,50 @@ export function ExperienceIntelligenceSection({
                       {formatNumber(eiV3Stats.aggregateQuality.dismissals)}
                     </p>
                     <p className="text-[11px] text-[var(--text-secondary)]">Dismissals</p>
+                  </div>
+                </div>
+              </div>
+            )}
+            {eiV3Norm.reactionCounts && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Durable User Reactions (EI 3.0)
+                  </span>
+                  <StatusBadge tone="info">
+                    {formatNumber(eiV3Norm.reactionCounts.total)} total
+                  </StatusBadge>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div>
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      {formatNumber(eiV3Norm.reactionCounts.likes)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      Likes ({formatNumber(eiV3Norm.reactionCounts.titleLikes)}T /{" "}
+                      {formatNumber(eiV3Norm.reactionCounts.episodeLikes)}E)
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      {formatNumber(eiV3Norm.reactionCounts.dislikes)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      Dislikes ({formatNumber(eiV3Norm.reactionCounts.titleDislikes)}T /{" "}
+                      {formatNumber(eiV3Norm.reactionCounts.episodeDislikes)}E)
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      {formatNumber(eiV3Norm.reactionCounts.dismissals)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">Dismissals</p>
+                  </div>
+                  <div>
+                    <p className="text-base font-semibold text-[var(--text-primary)]">
+                      {formatNumber(eiV3Norm.reactionCounts.scopesWithReactions)}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">Active scopes</p>
                   </div>
                 </div>
               </div>

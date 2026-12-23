@@ -3,6 +3,19 @@ import type {
   EiV3OperationalStats,
 } from "./types.ts";
 
+export interface NormalizedEiReactionCounts {
+  likes: number;
+  dislikes: number;
+  titleLikes: number;
+  titleDislikes: number;
+  episodeLikes: number;
+  episodeDislikes: number;
+  dismissals: number;
+  hides: number;
+  total: number;
+  scopesWithReactions: number;
+}
+
 export interface NormalizedEiV3Stats {
   totalCatalogRecords: number;
   embeddedRecords: number;
@@ -17,6 +30,61 @@ export interface NormalizedEiV3Stats {
   lastError: string | null;
   telemetryScope: string | null;
   storageBackend: string | null;
+  storageBackendLabel: string;
+  reactionCounts: NormalizedEiReactionCounts | null;
+}
+
+export function formatStorageBackendLabel(raw: string | null | undefined): string {
+  const key = (raw ?? "").trim().toLowerCase();
+  if (!key) return "Unknown";
+  if (key === "sqlite" || key === "sqlite_wal" || key === "sqlite_local") {
+    return "SQLite WAL";
+  }
+  if (key === "firestore" || key === "firestore_remote" || key === "firestore_hybrid") {
+    return "Firestore";
+  }
+  if (key === "in_memory" || key === "in-memory" || key === "memory") {
+    return "In-Memory";
+  }
+  return (raw ?? "").trim();
+}
+
+export function normalizeEiReactionCounts(
+  raw: Record<string, unknown> | null | undefined
+): NormalizedEiReactionCounts | null {
+  if (!raw || typeof raw !== "object") return null;
+  const num = (v: unknown): number =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+
+  const titleLikes = num(raw.titleLikes);
+  const titleDislikes = num(raw.titleDislikes);
+  const episodeLikes = num(raw.episodeLikes);
+  const episodeDislikes = num(raw.episodeDislikes);
+  const explicitLikes = typeof raw.likes === "number" && Number.isFinite(raw.likes) ? num(raw.likes) : null;
+  const explicitDislikes = typeof raw.dislikes === "number" && Number.isFinite(raw.dislikes) ? num(raw.dislikes) : null;
+  const likes = explicitLikes ?? titleLikes + episodeLikes;
+  const dislikes = explicitDislikes ?? titleDislikes + episodeDislikes;
+  const dismissals = num(raw.dismissals);
+  const hides = num(raw.hides);
+  const computedTotal = likes + dislikes + dismissals + hides;
+  const total =
+    typeof raw.total === "number" && Number.isFinite(raw.total) && raw.total >= 0
+      ? Math.floor(raw.total)
+      : computedTotal;
+  const scopesWithReactions = num(raw.scopesWithReactions);
+
+  return {
+    likes,
+    dislikes,
+    titleLikes,
+    titleDislikes,
+    episodeLikes,
+    episodeDislikes,
+    dismissals,
+    hides,
+    total,
+    scopesWithReactions,
+  };
 }
 
 function firstFiniteNumber(...candidates: Array<number | null | undefined>): number {
@@ -120,6 +188,10 @@ export function normalizeEiV3Stats(
     lastError,
     telemetryScope: v3Stats?.telemetryScope ?? v3Stats?.statsScope ?? null,
     storageBackend: v3Stats?.storageBackend ?? null,
+    storageBackendLabel: formatStorageBackendLabel(v3Stats?.storageBackend),
+    reactionCounts: normalizeEiReactionCounts(
+      v3Stats?.reactionCounts as Record<string, unknown> | null | undefined
+    ),
   };
 }
 

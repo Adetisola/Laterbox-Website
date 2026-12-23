@@ -353,6 +353,12 @@ export function summarizePendingConfigChanges(
         !prevN ||
         prevN.defaultDailyTier3Cap !== nextN.defaultDailyTier3Cap ||
         prevN.minTier3SpacingSeconds !== nextN.minTier3SpacingSeconds ||
+        prevN.dailyTier3Cap !== nextN.dailyTier3Cap ||
+        prevN.dailyMoviesTvCap !== nextN.dailyMoviesTvCap ||
+        prevN.dailyInboxCap !== nextN.dailyInboxCap ||
+        prevN.minMoviesTvSpacingSeconds !== nextN.minMoviesTvSpacingSeconds ||
+        prevN.minInboxSpacingSeconds !== nextN.minInboxSpacingSeconds ||
+        prevN.globalAntiBurstSpacingSeconds !== nextN.globalAntiBurstSpacingSeconds ||
         prevN.moviesNudgeCooldownSeconds !== nextN.moviesNudgeCooldownSeconds ||
         prevN.fatigueCooldownMultiplier !== nextN.fatigueCooldownMultiplier ||
         prevN.minRelevanceThreshold !== nextN.minRelevanceThreshold ||
@@ -361,10 +367,12 @@ export function summarizePendingConfigChanges(
         prevN.moviesTvNotificationsEnabled !== nextN.moviesTvNotificationsEnabled ||
         JSON.stringify(prevN.categoryWeights) !== JSON.stringify(nextN.categoryWeights);
       if (otherNotifChanged) {
+        const capLabel =
+          nextN.dailyTier3Cap !== undefined ? `${nextN.dailyTier3Cap}` : `${nextN.defaultDailyTier3Cap}`;
         items.push({
           category: "Notifications",
           title: "Notification Intelligence policy updated",
-          effect: `Daily proactive cap ${nextN.defaultDailyTier3Cap} · Min spacing ${formatDurationSecondsShort(nextN.minTier3SpacingSeconds)} · Relevance threshold ${nextN.minRelevanceThreshold.toFixed(2)} · Timing personalisation ${nextN.timingPersonalizationEnabled ? "on" : "off"}.`,
+          effect: `Daily proactive cap ${capLabel} · Min spacing ${formatDurationSecondsShort(nextN.minTier3SpacingSeconds)} · Relevance threshold ${nextN.minRelevanceThreshold.toFixed(2)} · Timing personalisation ${nextN.timingPersonalizationEnabled ? "on" : "off"}.`,
           tone: "neutral",
         });
       }

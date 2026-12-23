@@ -3,11 +3,13 @@
 import React from "react";
 import { formatDateTime } from "@/lib/control-centre/format-datetime";
 import {
+  POSTED_TO_OS_TOOLTIP,
   SUPPRESSION_GROUP_META,
   formatNotificationCategoryLabel,
   getNotificationCategoryStatus,
   getNotificationDomainStatus,
   groupNotificationSuppressions,
+  resolvePostedToOsCount,
 } from "@/lib/control-centre/notifications";
 import type {
   ConfigPayload,
@@ -46,6 +48,12 @@ export const DEFAULT_NOTIFICATION_CONFIG: NotificationIntelligenceControlConfig 
   moviesTvNotificationsEnabled: true,
   defaultDailyTier3Cap: 2,
   minTier3SpacingSeconds: 21600,
+  dailyTier3Cap: 4,
+  dailyMoviesTvCap: 3,
+  dailyInboxCap: 2,
+  minMoviesTvSpacingSeconds: 14400,
+  minInboxSpacingSeconds: 21600,
+  globalAntiBurstSpacingSeconds: 7200,
   moviesNudgeCooldownSeconds: 64800,
   fatigueCooldownMultiplier: 1.5,
   minRelevanceThreshold: 0.45,
@@ -188,18 +196,18 @@ export function NotificationIntelligenceSection({
         <AlertBanner
           tone="warning"
           title="Showing cached notification snapshot"
-          message="Firestore quota limits were reached on the last fetch. Metrics shown reflect the most recent cached snapshot."
+          message="The backend served a cached snapshot while refreshing or throttling upstream storage. Metrics shown reflect the most recent available snapshot."
         />
       )}
 
       <SectionCard
-        title="Delivery & Engagement"
+        title="OS Posting & Engagement"
         description={
           matchingData
             ? `Privacy-safe aggregate outcomes · Updated ${formatDateTime(matchingData.generatedAt)}`
             : "Privacy-safe aggregate outcomes for proactive notifications. No notification text or user identifiers are stored."
         }
-        tooltip="Tracks how often proactive digests and discovery nudges are delivered, opened, dismissed, or held back by anti-fatigue rules."
+        tooltip="Tracks how often proactive digests and discovery nudges are posted to the Android OS, opened, dismissed, or held back by anti-fatigue rules."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <div
@@ -248,19 +256,19 @@ export function NotificationIntelligenceSection({
           <div className="space-y-5">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Metric
-                label="Delivered"
-                value={matchingData.totals.posted.toLocaleString("en-US")}
-                tooltip="Total proactive notifications posted to user devices during this window."
+                label="Posted to OS"
+                value={resolvePostedToOsCount(matchingData.totals).toLocaleString("en-US")}
+                tooltip={POSTED_TO_OS_TOOLTIP}
               />
               <Metric
                 label="Open rate"
-                value={pct(matchingData.totals.openRate, matchingData.totals.posted)}
-                tooltip="Percentage of delivered proactive notifications that users tapped to open (or engaged positively)."
+                value={pct(matchingData.totals.openRate, resolvePostedToOsCount(matchingData.totals))}
+                tooltip="Percentage of proactive notifications posted to OS that users tapped to open (or engaged positively)."
               />
               <Metric
                 label="Dismissal rate"
-                value={pct(matchingData.totals.dismissalRate, matchingData.totals.posted)}
-                tooltip="Percentage of delivered notifications swiped away without opening. High dismissal triggers fatigue cooldown."
+                value={pct(matchingData.totals.dismissalRate, resolvePostedToOsCount(matchingData.totals))}
+                tooltip="Percentage of notifications posted to OS that were swiped away without opening. High dismissal triggers fatigue cooldown."
               />
               <Metric
                 label="Suppressed"
@@ -271,11 +279,13 @@ export function NotificationIntelligenceSection({
 
             <div>
               <h3 className="mb-2.5 text-xs font-semibold text-[var(--text-primary)]">
-                Delivery by domain
+                Posted to OS by domain
               </h3>
               {/* Mobile stacked cards (<640px) */}
               <div className="space-y-2 sm:hidden">
-                {matchingData.byDomain.map((d) => (
+                {matchingData.byDomain.map((d) => {
+                  const postedCount = resolvePostedToOsCount(d);
+                  return (
                   <div
                     key={d.domain}
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 p-3 text-xs space-y-1.5"
@@ -288,12 +298,12 @@ export function NotificationIntelligenceSection({
                           return badge ? <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge> : null;
                         })()}
                       </div>
-                      <StatusBadge tone="neutral">{pct(d.openRate, d.posted)} open</StatusBadge>
+                      <StatusBadge tone="neutral">{pct(d.openRate, postedCount)} open</StatusBadge>
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-[11px] text-[var(--text-secondary)]">
                       <div>
-                        <span className="text-[var(--text-tertiary)] block">Delivered</span>
-                        <span className="font-semibold text-[var(--text-primary)]">{d.posted.toLocaleString("en-US")}</span>
+                        <span className="text-[var(--text-tertiary)] block">Posted to OS</span>
+                        <span className="font-semibold text-[var(--text-primary)]">{postedCount.toLocaleString("en-US")}</span>
                       </div>
                       <div>
                         <span className="text-[var(--text-tertiary)] block">Dismissed</span>
@@ -305,7 +315,8 @@ export function NotificationIntelligenceSection({
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
               {/* Desktop/tablet table (sm+) */}
               <div className="hidden sm:block overflow-x-auto">
@@ -313,7 +324,7 @@ export function NotificationIntelligenceSection({
                   <thead>
                     <tr className="text-left text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
                       <th className="py-2 pr-3 font-medium">Domain</th>
-                      <th className="py-2 pr-3 font-medium">Delivered</th>
+                      <th className="py-2 pr-3 font-medium">Posted to OS</th>
                       <th className="py-2 pr-3 font-medium">Open rate</th>
                       <th className="py-2 pr-3 font-medium">Dismissed</th>
                       <th className="py-2 font-medium">Suppressed</th>
@@ -322,6 +333,7 @@ export function NotificationIntelligenceSection({
                   <tbody>
                     {matchingData.byDomain.map((d) => {
                       const domainBadge = getNotificationDomainStatus(d.domain);
+                      const postedCount = resolvePostedToOsCount(d);
                       return (
                         <tr key={d.domain} className="border-t border-[var(--border-subtle)]">
                           <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">
@@ -332,8 +344,8 @@ export function NotificationIntelligenceSection({
                               )}
                             </span>
                           </td>
-                          <td className="py-2 pr-3">{d.posted.toLocaleString("en-US")}</td>
-                          <td className="py-2 pr-3">{pct(d.openRate, d.posted)}</td>
+                          <td className="py-2 pr-3">{postedCount.toLocaleString("en-US")}</td>
+                          <td className="py-2 pr-3">{pct(d.openRate, postedCount)}</td>
                           <td className="py-2 pr-3">{d.dismissed.toLocaleString("en-US")}</td>
                           <td className="py-2">{d.suppressed.toLocaleString("en-US")}</td>
                         </tr>
@@ -347,11 +359,13 @@ export function NotificationIntelligenceSection({
             {matchingData.byCategory.length > 0 && (
               <div>
                 <h3 className="mb-2.5 text-xs font-semibold text-[var(--text-primary)]">
-                  Delivery by category
+                  Posted to OS by category
                 </h3>
                 {/* Mobile stacked cards (<640px) */}
                 <div className="space-y-2 sm:hidden">
-                  {matchingData.byCategory.map((c) => (
+                  {matchingData.byCategory.map((c) => {
+                    const postedCount = resolvePostedToOsCount(c);
+                    return (
                     <div
                       key={c.category}
                       className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 p-3 text-xs space-y-1.5"
@@ -366,14 +380,14 @@ export function NotificationIntelligenceSection({
                             return badge ? <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge> : null;
                           })()}
                         </div>
-                        <StatusBadge tone="neutral">{pct(c.openRate, c.posted)} open</StatusBadge>
+                        <StatusBadge tone="neutral">{pct(c.openRate, postedCount)} open</StatusBadge>
                       </div>
                       <p className="text-[11px] text-[var(--text-tertiary)]">{c.domain}</p>
                       <div className="grid grid-cols-3 gap-2 text-[11px] text-[var(--text-secondary)]">
                         <div>
-                          <span className="text-[var(--text-tertiary)] block">Delivered</span>
+                          <span className="text-[var(--text-tertiary)] block">Posted to OS</span>
                           <span className="font-semibold text-[var(--text-primary)]">
-                            {c.posted.toLocaleString("en-US")}
+                            {postedCount.toLocaleString("en-US")}
                           </span>
                         </div>
                         <div>
@@ -390,7 +404,8 @@ export function NotificationIntelligenceSection({
                         </div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
                 {/* Desktop/tablet table (sm+) */}
                 <div className="hidden sm:block overflow-x-auto">
@@ -399,7 +414,7 @@ export function NotificationIntelligenceSection({
                       <tr className="text-left text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
                         <th className="py-2 pr-3 font-medium">Category</th>
                         <th className="py-2 pr-3 font-medium">Domain</th>
-                        <th className="py-2 pr-3 font-medium">Delivered</th>
+                        <th className="py-2 pr-3 font-medium">Posted to OS</th>
                         <th className="py-2 pr-3 font-medium">Open rate</th>
                         <th className="py-2 pr-3 font-medium">Dismissed</th>
                         <th className="py-2 font-medium">Held back</th>
@@ -408,6 +423,7 @@ export function NotificationIntelligenceSection({
                     <tbody>
                       {matchingData.byCategory.map((c) => {
                         const catBadge = getNotificationCategoryStatus(c.category);
+                        const postedCount = resolvePostedToOsCount(c);
                         return (
                           <tr key={c.category} className="border-t border-[var(--border-subtle)]">
                             <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">
@@ -419,8 +435,8 @@ export function NotificationIntelligenceSection({
                               </span>
                             </td>
                             <td className="py-2 pr-3 text-[var(--text-secondary)]">{c.domain}</td>
-                            <td className="py-2 pr-3">{c.posted.toLocaleString("en-US")}</td>
-                            <td className="py-2 pr-3">{pct(c.openRate, c.posted)}</td>
+                            <td className="py-2 pr-3">{postedCount.toLocaleString("en-US")}</td>
+                            <td className="py-2 pr-3">{pct(c.openRate, postedCount)}</td>
                             <td className="py-2 pr-3">{c.dismissed.toLocaleString("en-US")}</td>
                             <td className="py-2">{c.suppressed.toLocaleString("en-US")}</td>
                           </tr>
@@ -485,9 +501,11 @@ export function NotificationIntelligenceSection({
               </p>
               <p>
                 Notifications are dispatched 100% locally on Android (no server-side FCM push).{" "}
-                &ldquo;Delivered&rdquo; counts client-reported local OS posts, not verified user attention.{" "}
-                Collections notifications are not yet implemented, Helpful Tips are off by default (opt-in),{" "}
-                and published policy fields apply on Android builds that parse them (older APKs fall back to built-in defaults).
+                &ldquo;Posted to OS&rdquo; counts client-reported local handoffs to Android
+                NotificationManager, not verified user attention or views. Collections notifications
+                are not yet implemented, Helpful Tips are off by default (opt-in), and published
+                policy ceiling fields apply on Android builds that parse them (older APKs fall back
+                to built-in defaults).
               </p>
             </div>
           </div>
@@ -549,10 +567,147 @@ export function NotificationIntelligenceSection({
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 pt-2">
             <FormField
-              label="Daily proactive cap (0–10)"
+              label="Daily Tier-3 cap (ceiling, 0–10)"
+              htmlFor="field-notifications.dailyTier3Cap"
+              error={fieldErrors["notifications.dailyTier3Cap"]}
+              tooltip="Aligned server ceiling for total proactive Tier-3 notifications per device per day."
+              helperText="Applies on updated Android builds alongside category caps."
+            >
+              <input
+                id="field-notifications.dailyTier3Cap"
+                type="number"
+                min={0}
+                max={10}
+                className={`${inputClassName(Boolean(fieldErrors["notifications.dailyTier3Cap"]))} font-mono-meta`}
+                value={cfg.dailyTier3Cap ?? cfg.defaultDailyTier3Cap}
+                onChange={(e) =>
+                  patch({
+                    dailyTier3Cap: num(e.target.value, cfg.dailyTier3Cap ?? cfg.defaultDailyTier3Cap),
+                  })
+                }
+              />
+            </FormField>
+
+            <FormField
+              label="Daily Movies & TV cap (0–10)"
+              htmlFor="field-notifications.dailyMoviesTvCap"
+              error={fieldErrors["notifications.dailyMoviesTvCap"]}
+              tooltip="Maximum Watch Tab proactive nudges allowed per device per day."
+              helperText="Prevents discovery nudges from crowding out Inbox digests."
+            >
+              <input
+                id="field-notifications.dailyMoviesTvCap"
+                type="number"
+                min={0}
+                max={10}
+                className={`${inputClassName(Boolean(fieldErrors["notifications.dailyMoviesTvCap"]))} font-mono-meta`}
+                value={cfg.dailyMoviesTvCap ?? 1}
+                onChange={(e) =>
+                  patch({ dailyMoviesTvCap: num(e.target.value, cfg.dailyMoviesTvCap ?? 1) })
+                }
+              />
+            </FormField>
+
+            <FormField
+              label="Daily Inbox cap (0–10)"
+              htmlFor="field-notifications.dailyInboxCap"
+              error={fieldErrors["notifications.dailyInboxCap"]}
+              tooltip="Maximum Inbox digest and helpful-tip notifications allowed per device per day."
+              helperText="Recommended: 1 per day."
+            >
+              <input
+                id="field-notifications.dailyInboxCap"
+                type="number"
+                min={0}
+                max={10}
+                className={`${inputClassName(Boolean(fieldErrors["notifications.dailyInboxCap"]))} font-mono-meta`}
+                value={cfg.dailyInboxCap ?? 1}
+                onChange={(e) =>
+                  patch({ dailyInboxCap: num(e.target.value, cfg.dailyInboxCap ?? 1) })
+                }
+              />
+            </FormField>
+
+            <FormField
+              label="Min Movies & TV spacing (seconds)"
+              htmlFor="field-notifications.minMoviesTvSpacingSeconds"
+              error={fieldErrors["notifications.minMoviesTvSpacingSeconds"]}
+              tooltip="Minimum wait time between two Watch Tab proactive notifications."
+              helperText={`Currently ${formatDurationHuman(cfg.minMoviesTvSpacingSeconds ?? 64800)} (300–2,592,000s).`}
+            >
+              <input
+                id="field-notifications.minMoviesTvSpacingSeconds"
+                type="number"
+                min={300}
+                max={2592000}
+                className={`${inputClassName(Boolean(fieldErrors["notifications.minMoviesTvSpacingSeconds"]))} font-mono-meta`}
+                value={cfg.minMoviesTvSpacingSeconds ?? 64800}
+                onChange={(e) =>
+                  patch({
+                    minMoviesTvSpacingSeconds: num(
+                      e.target.value,
+                      cfg.minMoviesTvSpacingSeconds ?? 64800
+                    ),
+                  })
+                }
+              />
+            </FormField>
+
+            <FormField
+              label="Min Inbox spacing (seconds)"
+              htmlFor="field-notifications.minInboxSpacingSeconds"
+              error={fieldErrors["notifications.minInboxSpacingSeconds"]}
+              tooltip="Minimum wait time between two Inbox proactive notifications."
+              helperText={`Currently ${formatDurationHuman(cfg.minInboxSpacingSeconds ?? 43200)} (300–2,592,000s).`}
+            >
+              <input
+                id="field-notifications.minInboxSpacingSeconds"
+                type="number"
+                min={300}
+                max={2592000}
+                className={`${inputClassName(Boolean(fieldErrors["notifications.minInboxSpacingSeconds"]))} font-mono-meta`}
+                value={cfg.minInboxSpacingSeconds ?? 43200}
+                onChange={(e) =>
+                  patch({
+                    minInboxSpacingSeconds: num(
+                      e.target.value,
+                      cfg.minInboxSpacingSeconds ?? 43200
+                    ),
+                  })
+                }
+              />
+            </FormField>
+
+            <FormField
+              label="Global anti-burst spacing (seconds)"
+              htmlFor="field-notifications.globalAntiBurstSpacingSeconds"
+              error={fieldErrors["notifications.globalAntiBurstSpacingSeconds"]}
+              tooltip="Minimum gap enforced between any two proactive notifications across all categories."
+              helperText={`Currently ${formatDurationHuman(cfg.globalAntiBurstSpacingSeconds ?? 10800)} (300–604,800s).`}
+            >
+              <input
+                id="field-notifications.globalAntiBurstSpacingSeconds"
+                type="number"
+                min={300}
+                max={604800}
+                className={`${inputClassName(Boolean(fieldErrors["notifications.globalAntiBurstSpacingSeconds"]))} font-mono-meta`}
+                value={cfg.globalAntiBurstSpacingSeconds ?? 10800}
+                onChange={(e) =>
+                  patch({
+                    globalAntiBurstSpacingSeconds: num(
+                      e.target.value,
+                      cfg.globalAntiBurstSpacingSeconds ?? 10800
+                    ),
+                  })
+                }
+              />
+            </FormField>
+
+            <FormField
+              label="Default daily proactive cap (legacy, 0–10)"
               htmlFor="field-notifications.defaultDailyTier3Cap"
               error={fieldErrors["notifications.defaultDailyTier3Cap"]}
-              tooltip="Maximum number of proactive Tier-3 notifications a device can show per day."
+              tooltip="Legacy fallback cap for older Android builds that do not yet read dailyTier3Cap."
               helperText="Recommended: 1–3 per day to avoid notification fatigue."
             >
               <input
@@ -569,10 +724,10 @@ export function NotificationIntelligenceSection({
             </FormField>
 
             <FormField
-              label="Minimum spacing (seconds)"
+              label="Minimum spacing (legacy, seconds)"
               htmlFor="field-notifications.minTier3SpacingSeconds"
               error={fieldErrors["notifications.minTier3SpacingSeconds"]}
-              tooltip="Minimum wait time between any two proactive notifications on the same device."
+              tooltip="Minimum wait time between any two proactive notifications on older Android builds."
               helperText={`Currently ${formatDurationHuman(cfg.minTier3SpacingSeconds)} between nudges (300–604,800s).`}
             >
               <input

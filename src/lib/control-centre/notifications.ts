@@ -49,6 +49,23 @@ export function getNotificationCategoryStatus(category: string): NotificationCap
   }
 }
 
+export const POSTED_TO_OS_TOOLTIP =
+  "Count of proactive notifications handed off to Android NotificationManager (POSTED_TO_OS). Does not prove the user saw, expanded, or paid attention to the notification.";
+
+export function resolvePostedToOsCount(entry: {
+  postedToOs?: number | null;
+  delivered?: number | null;
+  posted?: number | null;
+}): number {
+  const candidates = [entry.postedToOs, entry.delivered, entry.posted];
+  for (const val of candidates) {
+    if (typeof val === "number" && Number.isFinite(val)) {
+      return val;
+    }
+  }
+  return 0;
+}
+
 export function formatNotificationCategoryLabel(category: string): string {
   const mapped = NOTIFICATION_CATEGORY_LABELS[category];
   if (mapped) return mapped;

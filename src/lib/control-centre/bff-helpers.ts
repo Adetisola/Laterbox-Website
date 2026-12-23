@@ -6,6 +6,8 @@ const ALLOWED_PROXY_PATHS: ReadonlyArray<RegExp> = [
   /^releases$/,
   /^analytics\/overview$/,
   /^analytics\/installs$/,
+  /^analytics\/watch-retention$/,
+  /^analytics\/experiments$/,
   /^traffic\/overview$/,
   /^status\/overview$/,
   /^status\/refresh$/,

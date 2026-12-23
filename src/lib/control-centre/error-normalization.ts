@@ -5,6 +5,7 @@ export type AdminSectionId =
   | "status"
   | "traffic"
   | "analytics"
+  | "watch-retention"
   | "intelligence"
   | "notifications"
   | "application"

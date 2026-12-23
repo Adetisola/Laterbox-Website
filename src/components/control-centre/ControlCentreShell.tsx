@@ -15,6 +15,7 @@ import {
   Logout01Icon,
   Menu01Icon,
   Notification01Icon,
+  PlayCircle02Icon,
   Settings01Icon,
   Shield01Icon,
   SignalFull02Icon,
@@ -40,6 +41,7 @@ import { OverviewSection } from "@/components/control-centre/sections/OverviewSe
 import { SystemStatusSection } from "@/components/control-centre/sections/SystemStatusSection";
 import { TrafficSection } from "@/components/control-centre/sections/TrafficSection";
 import { AnalyticsSection } from "@/components/control-centre/sections/AnalyticsSection";
+import { WatchRetentionSection } from "@/components/control-centre/sections/WatchRetentionSection";
 import { ExperienceIntelligenceSection } from "@/components/control-centre/sections/ExperienceIntelligenceSection";
 import { NotificationIntelligenceSection } from "@/components/control-centre/sections/NotificationIntelligenceSection";
 import { ApplicationConfigSection } from "@/components/control-centre/sections/ApplicationConfigSection";
@@ -95,7 +97,14 @@ import type {
   TrafficOverview,
   TrafficRange,
   ValidationErrorItem,
+  WatchRetentionExperimentItem,
+  WatchRetentionOverview,
+  WatchRetentionRange,
 } from "@/lib/control-centre/types";
+import {
+  normalizeExperimentsResponse,
+  normalizeWatchRetentionOverview,
+} from "@/lib/control-centre/watch-retention";
 import { formatCatalogSyncActionMessage } from "@/lib/control-centre/ei-metrics";
 import { formatDate } from "@/lib/control-centre/format-datetime";
 import { shouldAutoRefreshStatus } from "@/lib/control-centre/system-status";
@@ -152,6 +161,12 @@ const NAV_GROUPS: Array<{
         label: "Analytics & Data",
         description: "Built-in usage trends, reliability metrics, and collection controls.",
         icon: ChartBarLineIcon,
+      },
+      {
+        id: "watch-retention",
+        label: "Watch & Retention",
+        description: "Qualified return watchers, cohorts, watch funnel, playback speed, and experiments.",
+        icon: PlayCircle02Icon,
       },
       {
         id: "intelligence",
@@ -365,6 +380,12 @@ export function ControlCentreShell({
   const [notifLoading, setNotifLoading] = useState(false);
   const [notifError, setNotifError] = useState<string | null>(null);
 
+  const [watchRetentionRange, setWatchRetentionRange] = useState<WatchRetentionRange>("30d");
+  const [watchRetentionData, setWatchRetentionData] = useState<WatchRetentionOverview | null>(null);
+  const [watchRetentionExperiments, setWatchRetentionExperiments] = useState<WatchRetentionExperimentItem[] | null>(null);
+  const [watchRetentionLoading, setWatchRetentionLoading] = useState(false);
+  const [watchRetentionError, setWatchRetentionError] = useState<string | null>(null);
+
   const dirty = useMemo(
     () => Boolean(published && draftConfig && !areConfigsEqual(published.config, draftConfig)),
     [published, draftConfig]
@@ -391,6 +412,9 @@ export function ControlCentreShell({
   const statusAbortRef = useRef<AbortController | null>(null);
   const notifReqSeqRef = useRef<number>(0);
   const notifAbortRef = useRef<AbortController | null>(null);
+  const watchRetentionReqSeqRef = useRef<number>(0);
+  const watchRetentionAbortRef = useRef<AbortController | null>(null);
+  const lastWatchRetentionFetchAtRef = useRef<number>(0);
   const eiReqSeqRef = useRef<number>(0);
   const eiAbortRef = useRef<AbortController | null>(null);
 
@@ -648,6 +672,60 @@ export function ControlCentreShell({
         }
       } finally {
         if (seq === notifReqSeqRef.current && !silent) setNotifLoading(false);
+      }
+    },
+    [principal]
+  );
+
+  const loadWatchRetention = useCallback(
+    async (range: WatchRetentionRange, silent = false, forceRefresh = false) => {
+      if (!principal) return;
+      if (watchRetentionAbortRef.current) {
+        watchRetentionAbortRef.current.abort();
+      }
+      const seq = ++watchRetentionReqSeqRef.current;
+      const controller = new AbortController();
+      watchRetentionAbortRef.current = controller;
+      if (!silent) setWatchRetentionLoading(true);
+      try {
+        const refreshParam = forceRefresh ? "&refresh=1" : "";
+        const expRefreshParam = forceRefresh ? "?refresh=1" : "";
+        const [wrRaw, expRaw] = await Promise.all([
+          adminFetch<unknown>(
+            `analytics/watch-retention?range=${encodeURIComponent(range)}${refreshParam}`,
+            { signal: controller.signal }
+          ),
+          adminFetch<unknown>(`analytics/experiments${expRefreshParam}`, {
+            signal: controller.signal,
+          }).catch(() => null),
+        ]);
+        if (seq !== watchRetentionReqSeqRef.current) return;
+        lastWatchRetentionFetchAtRef.current = Date.now();
+        const normalized = normalizeWatchRetentionOverview(wrRaw, range);
+        setWatchRetentionData(normalized);
+        if (expRaw != null) {
+          setWatchRetentionExperiments(normalizeExperimentsResponse(expRaw).items);
+        } else {
+          setWatchRetentionExperiments(normalized.experiments?.items ?? null);
+        }
+        setWatchRetentionError(null);
+      } catch (err) {
+        if (seq !== watchRetentionReqSeqRef.current) return;
+        if (err instanceof Error && err.name === "AbortError") return;
+        const normalized = normalizeThrownError(
+          err,
+          "Failed loading Watch & Retention metrics."
+        );
+        if (normalized.isAuthError) {
+          setAuthError(normalized.message);
+          setPrincipal(null);
+        } else {
+          setWatchRetentionError(normalized.message);
+        }
+      } finally {
+        if (seq === watchRetentionReqSeqRef.current && !silent) {
+          setWatchRetentionLoading(false);
+        }
       }
     },
     [principal]
@@ -1053,6 +1131,36 @@ export function ControlCentreShell({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [principal, workspaceReady, activeSection, notifRange, loadNotifications]);
+
+  // Fetch & poll Watch & Retention metrics aligned to Analytics' 660s cadence
+  useEffect(() => {
+    if (!principal || !workspaceReady || activeSection !== "watch-retention") return;
+    const initialTimer = window.setTimeout(() => {
+      void loadWatchRetention(watchRetentionRange, false);
+    }, 0);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadWatchRetention(watchRetentionRange, true);
+      }
+    }, ANALYTICS_POLL_INTERVAL_MS);
+
+    const onVisibility = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastWatchRetentionFetchAtRef.current >= ANALYTICS_POLL_INTERVAL_MS
+      ) {
+        void loadWatchRetention(watchRetentionRange, true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [principal, workspaceReady, activeSection, watchRetentionRange, loadWatchRetention]);
 
   // Close mobile drawer on Escape and lock body scroll while open
   useEffect(() => {
@@ -1970,6 +2078,18 @@ export function ControlCentreShell({
                   draftConfig={draftConfig}
                   publishedConfig={published?.config ?? null}
                   onChange={updateDraft}
+                />
+              )}
+
+              {activeSection === "watch-retention" && (
+                <WatchRetentionSection
+                  data={watchRetentionData}
+                  experiments={watchRetentionExperiments}
+                  range={watchRetentionRange}
+                  loading={watchRetentionLoading}
+                  error={watchRetentionError}
+                  onRangeChange={(next) => setWatchRetentionRange(next)}
+                  onRefresh={() => void loadWatchRetention(watchRetentionRange, false, true)}
                 />
               )}
 
