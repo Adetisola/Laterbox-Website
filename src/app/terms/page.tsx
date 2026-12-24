@@ -25,7 +25,7 @@ export default function TermsPage() {
               Terms &amp; Conditions
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-              Last updated: November 28, 2026
+              Last updated: December 24, 2026
             </p>
             <p className="mt-4 text-base leading-relaxed text-[var(--text-secondary)]">
               By downloading, accessing, or using Laterbox (the Android application, optional user
@@ -87,17 +87,20 @@ export default function TermsPage() {
               remains accessible on-device.
             </p>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-              Laterbox operates built-in pseudonymous operational analytics and hybrid Experience
-              Intelligence as described in our{" "}
+              Laterbox operates built-in pseudonymous operational analytics and always-on Cloud
+              Personalization powered by Experience Intelligence 3.0 as described in our{" "}
               <Link
                 href="/privacy"
                 className="text-[var(--accent-primary)] underline underline-offset-4"
               >
                 Privacy Policy
               </Link>
-              . Cloud AI services, streaming catalogues, synchronization, and remote configuration
-              may occasionally be rate-limited, paused during maintenance, or modified without prior
-              notice.
+              . Prior explicit Cloud Personalization opt-out preferences from earlier versions are
+              retired on upgrade as Cloud Personalization is now a permanent core feature; you may
+              still independently disable sharing your preferences with Laterbox Assistant and
+              delete synced cloud personalization data anytime in Settings. Cloud AI services,
+              streaming catalogues, synchronization, and remote configuration may occasionally be
+              rate-limited, paused during maintenance, or modified without prior notice.
             </p>
           </section>
 
