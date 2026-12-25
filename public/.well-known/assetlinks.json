@@ -10,5 +10,17 @@
         "67:38:8D:12:F9:6D:7B:15:17:9E:F0:23:54:84:2F:AA:BF:AF:F9:44:A4:9C:46:6A:D3:F5:39:D2:A2:06:3E:32"
       ]
     }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.laterbox.app.debug",
+      "sha256_cert_fingerprints": [
+        "68:63:56:87:51:E2:0E:EA:D8:57:6F:69:2B:0B:89:10:26:58:1E:F7:FA:59:AC:58:8A:11:2F:01:3B:13:67:56"
+      ]
+    }
   }
 ]
