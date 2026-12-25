@@ -181,3 +181,41 @@ export function isFirebaseNetworkAuthError(err: unknown): boolean {
     msg.includes("ERR_NAME_NOT_RESOLVED")
   );
 }
+
+export async function readRequestTextWithByteLimit(
+  req: Request,
+  maxBytes: number
+): Promise<{ ok: true; text: string } | { ok: false }> {
+  const rawContentLen = req.headers.get("content-length");
+  if (rawContentLen) {
+    const contentLen = Number(rawContentLen);
+    if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+      return { ok: false };
+    }
+  }
+
+  if (!req.body) {
+    return { ok: true, text: "" };
+  }
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { ok: false };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return { ok: true, text: Buffer.concat(chunks, totalBytes).toString("utf8") };
+}

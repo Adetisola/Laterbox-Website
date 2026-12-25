@@ -492,7 +492,12 @@ export async function fetchLatestReleaseTagFallback(): Promise<{
     const location = resp.headers.get("location") || "";
     const match = /\/releases\/tag\/([^/?#]+)/i.exec(location);
     if (!match) return null;
-    const tagName = decodeURIComponent(match[1]).trim();
+    let tagName = "";
+    try {
+      tagName = decodeURIComponent(match[1]).trim();
+    } catch {
+      return null;
+    }
     const version = cleanVersion(tagName);
     if (!tagName || !version) return null;
     return {

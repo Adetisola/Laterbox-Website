@@ -8,6 +8,7 @@ import {
   isFirebaseNetworkAuthError,
   isSameOriginMutationAllowed,
   mapFirebaseSignInRestError,
+  readRequestTextWithByteLimit,
   resolveAllowedAdminProxyPath,
   resolveUpstreamAdminPath,
 } from "../control-centre/bff-helpers.ts";
@@ -94,4 +95,54 @@ test("notifications overview is proxied to the admin config route", () => {
     "/config/v1/admin/notifications/overview"
   );
   assert.equal(resolveAllowedAdminProxyPath(["notifications", "events"]), null);
+});
+
+test("readRequestTextWithByteLimit accepts valid chunked UTF-8 bodies within limit", async () => {
+  const encoder = new TextEncoder();
+  const payload = JSON.stringify({ hello: "world", emoji: "🎬" });
+  const bytes = encoder.encode(payload);
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, 10));
+      controller.enqueue(bytes.slice(10));
+      controller.close();
+    },
+  });
+  const req = new Request("https://admin.laterbox.xyz/api/admin/draft", {
+    method: "POST",
+    body: stream,
+    // @ts-expect-error Node fetch requires duplex for streaming request bodies
+    duplex: "half",
+  });
+  const result = await readRequestTextWithByteLimit(req, 512 * 1024);
+  assert.deepEqual(result, { ok: true, text: payload });
+});
+
+test("readRequestTextWithByteLimit rejects oversized chunked stream and cancels early", async () => {
+  let chunksPulled = 0;
+  let wasCancelled = false;
+  const chunk = new Uint8Array(256 * 1024).fill(0x61);
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunksPulled += 1;
+      if (chunksPulled <= 10) {
+        controller.enqueue(chunk);
+      } else {
+        controller.close();
+      }
+    },
+    cancel() {
+      wasCancelled = true;
+    },
+  });
+  const req = new Request("https://admin.laterbox.xyz/api/admin/draft", {
+    method: "POST",
+    body: stream,
+    // @ts-expect-error Node fetch requires duplex for streaming request bodies
+    duplex: "half",
+  });
+  const result = await readRequestTextWithByteLimit(req, 512 * 1024);
+  assert.deepEqual(result, { ok: false });
+  assert.equal(wasCancelled, true);
+  assert.ok(chunksPulled <= 4, `Expected early cancellation, pulled ${chunksPulled} chunks`);
 });

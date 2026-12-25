@@ -4,6 +4,7 @@ import {
   extractSessionCookie,
   getBackendApiBaseUrl,
   isSameOriginMutationAllowed,
+  readRequestTextWithByteLimit,
   resolveAllowedAdminProxyPath,
   resolveUpstreamAdminPath,
 } from "@/lib/control-centre/bff-helpers";
@@ -55,21 +56,15 @@ async function handleProxy(
   let body: string | undefined;
   if (method === "POST" || method === "PUT" || method === "PATCH") {
     headers["Content-Type"] = "application/json";
-    const contentLen = Number(req.headers.get("content-length") || "0");
     const MAX_PROXY_BODY_BYTES = 512 * 1024;
-    if (Number.isFinite(contentLen) && contentLen > MAX_PROXY_BODY_BYTES) {
+    const readResult = await readRequestTextWithByteLimit(req, MAX_PROXY_BODY_BYTES);
+    if (!readResult.ok) {
       return NextResponse.json(
         { detail: "Request payload exceeds the 512 KB proxy limit." },
         { status: 413 }
       );
     }
-    body = await req.text();
-    if (Buffer.byteLength(body, "utf8") > MAX_PROXY_BODY_BYTES) {
-      return NextResponse.json(
-        { detail: "Request payload exceeds the 512 KB proxy limit." },
-        { status: 413 }
-      );
-    }
+    body = readResult.text;
   }
 
   try {
