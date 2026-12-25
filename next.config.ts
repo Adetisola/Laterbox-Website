@@ -7,6 +7,10 @@ const nextConfig: NextConfig = {
       "./node_modules/sharp/**/*",
       "./node_modules/@img/**/*",
     ],
+    "/api/share-poster/watch-party/[token]": [
+      "./node_modules/sharp/**/*",
+      "./node_modules/@img/**/*",
+    ],
   },
   images: {
     formats: ["image/avif", "image/webp"],

@@ -9,13 +9,16 @@ import {
   buildWatchPartyCanonicalUrl,
   buildWatchPartyDebugDeepLink,
   buildWatchPartyEpisodeLabel,
+  buildWatchPartyPosterProxyUrl,
   getWatchPartyStateLabel,
   type WatchPartyPreview,
+  type WatchPartyPreviewFetchResult,
   type WatchPartyState,
 } from "@/lib/watch-party";
 
 interface WatchPartyInviteViewProps {
   preview: WatchPartyPreview | null;
+  fetchStatus?: WatchPartyPreviewFetchResult["status"];
   token: string | null;
   siteBaseUrl: string;
   latestRelease: LaterboxRelease | null;
@@ -44,6 +47,7 @@ const STATE_GUIDANCE: Record<WatchPartyState, string> = {
 
 export function WatchPartyInviteView({
   preview,
+  fetchStatus,
   token,
   siteBaseUrl,
   latestRelease,
@@ -55,6 +59,14 @@ export function WatchPartyInviteView({
     : "/installing";
 
   if (!preview || !token) {
+    const status = fetchStatus ?? "not_found";
+    const isTransientError = status === "error" && Boolean(token);
+    const isExpired = status === "expired";
+    const androidIntentUrl = token
+      ? buildWatchPartyAndroidIntentUrl(token, siteBaseUrl)
+      : null;
+    const debugDeepLink = token ? buildWatchPartyDebugDeepLink(token) : null;
+
     return (
       <div className="flex min-h-screen flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]">
         <SiteHeader primaryDownloadUrl={downloadHref} />
@@ -62,23 +74,38 @@ export function WatchPartyInviteView({
         <main className="hero-ambient-wash mx-auto flex w-full max-w-3xl flex-1 items-center px-4 pb-12 pt-24 sm:px-6 sm:pb-16 sm:pt-28">
           <div className="surface-folio w-full rounded-[24px] p-6 sm:p-8">
             <span className="surface-recessed inline-flex items-center rounded-full px-3 py-0.5 font-mono-meta text-xs font-medium text-[var(--text-secondary)]">
-              Unavailable
+              {isTransientError ? "Preview unavailable" : isExpired ? "Expired" : "Unavailable"}
             </span>
 
             <h1 className="font-editorial mt-3 text-2xl font-medium tracking-tight text-[var(--text-primary)] sm:text-3xl">
-              This Watch Party invite isn&apos;t available.
+              {isTransientError
+                ? "We couldn't load this party preview right now."
+                : isExpired
+                ? "This Watch Party invite has expired."
+                : "This Watch Party invite isn't available."}
             </h1>
 
             <p className="mt-3 max-w-xl text-sm leading-relaxed text-[var(--text-secondary)]">
-              The link may have expired, been cancelled, or contain a typo. Ask the host
-              for a fresh invite link, or download Laterbox on Android to start your own
-              screening.
+              {isTransientError
+                ? "You can still open this invite directly in Laterbox on Android to check its status and join."
+                : isExpired
+                ? "Ask the host for a fresh invite link, or download Laterbox on Android to start your own screening."
+                : "The link may have expired, been cancelled, or contain a typo. Ask the host for a fresh invite link, or download Laterbox on Android to start your own screening."}
             </p>
 
             <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              {isTransientError && androidIntentUrl ? (
+                <a
+                  href={androidIntentUrl}
+                  className="btn-paper-primary inline-flex min-h-[44px] items-center justify-center px-6 py-2.5 text-sm font-medium"
+                >
+                  Open in Laterbox
+                </a>
+              ) : null}
+
               <a
                 href={downloadHref}
-                className="btn-paper-primary inline-flex min-h-[44px] items-center justify-center px-6 py-2.5 text-sm font-medium"
+                className={`${isTransientError ? "btn-paper-secondary" : "btn-paper-primary"} inline-flex min-h-[44px] items-center justify-center px-6 py-2.5 text-sm font-medium`}
               >
                 Download Laterbox ({versionLabel})
               </a>
@@ -90,6 +117,17 @@ export function WatchPartyInviteView({
                 Go to Laterbox
               </Link>
             </div>
+
+            {isTransientError && debugDeepLink ? (
+              <div className="mt-4">
+                <a
+                  href={debugDeepLink}
+                  className="font-mono-meta text-xs text-[var(--text-tertiary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:text-[var(--text-secondary)]"
+                >
+                  Open in Laterbox Debug
+                </a>
+              </div>
+            ) : null}
           </div>
         </main>
 
@@ -119,9 +157,10 @@ export function WatchPartyInviteView({
               <div className="surface-recessed shrink-0 overflow-hidden rounded-2xl sm:w-44">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={preview.poster_url}
-                  alt={preview.content_title}
-                  referrerPolicy="no-referrer"
+                  src={buildWatchPartyPosterProxyUrl(siteBaseUrl, token, {
+                    posterUrl: preview.poster_url,
+                  })}
+                  alt={`${preview.content_title} poster`}
                   className="aspect-[2/3] w-36 object-cover sm:w-44"
                 />
               </div>

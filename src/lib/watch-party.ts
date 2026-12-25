@@ -1,5 +1,9 @@
 import type { Metadata } from "next";
-import { isPublicHttpsImageUrl, safeImageUrl } from "./shared-title.ts";
+import {
+  computePosterCacheVersion,
+  isPublicHttpsImageUrl,
+  safeImageUrl,
+} from "./shared-title.ts";
 
 export type WatchPartyState =
   | "SCHEDULED"
@@ -199,30 +203,43 @@ export function parseWatchPartyPreview(
   };
 }
 
-export async function fetchWatchPartyPreview(
-  token: string
-): Promise<WatchPartyPreview | null> {
-  const validToken = validateWatchPartyToken(token);
-  if (!validToken) return null;
+export type WatchPartyPreviewFetchResult =
+  | { status: "ok"; preview: WatchPartyPreview; sourceEnv: "production" | "staging" }
+  | { status: "not_found" }
+  | { status: "expired" }
+  | { status: "error" };
 
-  const apiBase = (process.env.LATERBOX_MOVIEBOX_API_URL || "")
-    .trim()
-    .replace(/\/+$/, "");
-  if (!apiBase.startsWith("https://") && !apiBase.startsWith("http://")) {
-    return null;
+export function buildWatchPartyPosterProxyUrl(
+  siteBaseUrl: string,
+  token: string,
+  options?: { posterUrl?: string | null; fallback?: boolean }
+): string {
+  const origin = normalizeOrigin(siteBaseUrl);
+  const baseUrl = `${origin}/api/share-poster/watch-party/${encodeURIComponent(token)}`;
+  const search = new URLSearchParams({ v: "2" });
+  if (options?.fallback || !options?.posterUrl || !isPublicHttpsImageUrl(options.posterUrl)) {
+    search.set("fallback", "1");
+  } else {
+    search.set("p", computePosterCacheVersion(options.posterUrl));
   }
+  return `${baseUrl}?${search.toString()}`;
+}
 
+function normalizeApiBase(raw: string | undefined): string | null {
+  const cleaned = (raw || "").trim().replace(/\/+$/, "");
+  if (cleaned.startsWith("https://") || cleaned.startsWith("http://")) {
+    return cleaned;
+  }
+  return null;
+}
+
+async function fetchWatchPartyFromOrigin(
+  apiBase: string,
+  validToken: string,
+  headers: Record<string, string>,
+  sourceEnv: "production" | "staging"
+): Promise<WatchPartyPreviewFetchResult> {
   try {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    const shareKey = (
-      process.env.LATERBOX_SHARE_METADATA_KEY ||
-      process.env.LATERBOX_MOVIEBOX_API_KEY ||
-      ""
-    ).trim();
-    if (shareKey) {
-      headers["X-Laterbox-Share-Key"] = shareKey;
-    }
-
     const res = await fetch(
       `${apiBase}/share/v1/watch-party/${encodeURIComponent(validToken)}`,
       {
@@ -231,26 +248,144 @@ export async function fetchWatchPartyPreview(
         signal: AbortSignal.timeout(4500),
       }
     );
-    if (!res.ok) return null;
+    if (res.status === 404) return { status: "not_found" };
+    if (res.status === 410) return { status: "expired" };
+    if (!res.ok) return { status: "error" };
 
     const raw = (await res.json()) as unknown;
-    return parseWatchPartyPreview(raw, validToken);
+    const parsed = parseWatchPartyPreview(raw, validToken);
+    if (!parsed) return { status: "error" };
+    if (parsed.state === "EXPIRED") return { status: "expired" };
+    return { status: "ok", preview: parsed, sourceEnv };
   } catch {
-    return null;
+    return { status: "error" };
   }
+}
+
+export async function fetchWatchPartyPreviewResult(
+  token: string
+): Promise<WatchPartyPreviewFetchResult> {
+  const validToken = validateWatchPartyToken(token);
+  if (!validToken) return { status: "not_found" };
+
+  const primaryBase =
+    normalizeApiBase(process.env.LATERBOX_MOVIEBOX_API_URL) ??
+    (process.env.NODE_ENV === "production" ? "https://api.laterbox.xyz" : null);
+  if (!primaryBase) {
+    return { status: "error" };
+  }
+
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const shareKey = (
+    process.env.LATERBOX_SHARE_METADATA_KEY ||
+    process.env.LATERBOX_MOVIEBOX_API_KEY ||
+    ""
+  ).trim();
+  if (shareKey) {
+    headers["X-Laterbox-Share-Key"] = shareKey;
+  }
+
+  const primaryResult = await fetchWatchPartyFromOrigin(
+    primaryBase,
+    validToken,
+    headers,
+    "production"
+  );
+  if (primaryResult.status !== "not_found") {
+    return primaryResult;
+  }
+
+  const stagingBase = normalizeApiBase(process.env.LATERBOX_STAGING_API_URL);
+  if (!stagingBase || stagingBase === primaryBase) {
+    return { status: "not_found" };
+  }
+
+  return fetchWatchPartyFromOrigin(stagingBase, validToken, headers, "staging");
+}
+
+export async function fetchWatchPartyPreview(
+  token: string
+): Promise<WatchPartyPreview | null> {
+  const result = await fetchWatchPartyPreviewResult(token);
+  return result.status === "ok" ? result.preview : null;
 }
 
 export function buildWatchPartyNextMetadata(
   preview: WatchPartyPreview | null,
   token: string | null,
-  siteBaseUrl = DEFAULT_SITE_ORIGIN
+  siteBaseUrl = DEFAULT_SITE_ORIGIN,
+  fetchStatus?: WatchPartyPreviewFetchResult["status"]
 ): Metadata {
   const validToken = token ? validateWatchPartyToken(token) : null;
+  const origin = normalizeOrigin(siteBaseUrl);
   const canonicalUrl = validToken
-    ? buildWatchPartyCanonicalUrl(validToken, siteBaseUrl)
+    ? buildWatchPartyCanonicalUrl(validToken, origin)
     : undefined;
 
   if (!preview) {
+    const resolvedStatus = fetchStatus ?? "not_found";
+    const fallbackImageUrl = validToken
+      ? buildWatchPartyPosterProxyUrl(origin, validToken, { fallback: true })
+      : `${origin}/api/share-poster/movie/catalogue/laterbox?v=2&fallback=1`;
+    const fallbackImage = {
+      url: fallbackImageUrl,
+      secureUrl: fallbackImageUrl,
+      type: "image/jpeg",
+      alt: "Laterbox Watch Party",
+    };
+
+    if (resolvedStatus === "error") {
+      const title = "Watch Party | Laterbox";
+      const description =
+        "Open this invite in Laterbox on Android to check and join this Watch Party.";
+      return {
+        title: { absolute: title },
+        description,
+        robots: { index: false, follow: false },
+        alternates: canonicalUrl ? { canonical: canonicalUrl } : undefined,
+        openGraph: {
+          title,
+          description,
+          type: "website",
+          url: canonicalUrl,
+          siteName: "Laterbox",
+          images: [fallbackImage],
+        },
+        twitter: {
+          card: "summary",
+          title,
+          description,
+          images: [fallbackImage],
+        },
+      };
+    }
+
+    if (resolvedStatus === "expired") {
+      const title = "Watch Party Expired | Laterbox";
+      const description =
+        "This Laterbox Watch Party invitation has expired. Ask the host for a new link or start your own screening in Laterbox.";
+      return {
+        title: { absolute: title },
+        description,
+        robots: { index: false, follow: false },
+        alternates: canonicalUrl ? { canonical: canonicalUrl } : undefined,
+        openGraph: {
+          title,
+          description,
+          type: "website",
+          url: canonicalUrl,
+          siteName: "Laterbox",
+          images: [fallbackImage],
+        },
+        twitter: {
+          card: "summary",
+          title,
+          description,
+          images: [fallbackImage],
+        },
+      };
+    }
+
     const title = "Watch Party Unavailable | Laterbox";
     const description =
       "This Laterbox Watch Party invite is invalid, expired, or no longer available.";
@@ -265,11 +400,13 @@ export function buildWatchPartyNextMetadata(
         type: "website",
         url: canonicalUrl,
         siteName: "Laterbox",
+        images: [fallbackImage],
       },
       twitter: {
         card: "summary",
         title,
         description,
+        images: [fallbackImage],
       },
     };
   }
@@ -285,9 +422,17 @@ export function buildWatchPartyNextMetadata(
   const hasPoster = Boolean(
     preview.poster_url && isPublicHttpsImageUrl(preview.poster_url)
   );
-  const posterImage = hasPoster && preview.poster_url
-    ? [{ url: preview.poster_url, alt: `${preview.content_title} poster` }]
-    : undefined;
+  const imageToken = validToken ?? preview.invite_token;
+  const socialImageUrl = buildWatchPartyPosterProxyUrl(origin, imageToken, {
+    posterUrl: preview.poster_url,
+    fallback: !hasPoster,
+  });
+  const ogImage = {
+    url: socialImageUrl,
+    secureUrl: socialImageUrl,
+    type: "image/jpeg",
+    alt: hasPoster ? `${preview.content_title} poster` : "Laterbox Watch Party",
+  };
 
   return {
     title: { absolute: title },
@@ -300,13 +445,13 @@ export function buildWatchPartyNextMetadata(
       type: "website",
       url: canonicalUrl,
       siteName: "Laterbox",
-      images: posterImage,
+      images: [ogImage],
     },
     twitter: {
       card: hasPoster ? "summary_large_image" : "summary",
       title,
       description,
-      images: posterImage,
+      images: [ogImage],
     },
   };
 }

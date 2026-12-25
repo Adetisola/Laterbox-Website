@@ -4,8 +4,9 @@ import { WatchPartyInviteView } from "@/components/WatchPartyInviteView";
 import { fetchLatestRelease, getSiteBaseUrl } from "@/lib/releases";
 import {
   buildWatchPartyNextMetadata,
-  fetchWatchPartyPreview,
+  fetchWatchPartyPreviewResult,
   validateWatchPartyToken,
+  type WatchPartyPreviewFetchResult,
 } from "@/lib/watch-party";
 
 export const dynamic = "force-dynamic";
@@ -14,8 +15,9 @@ interface WatchPartyPageProps {
   params: Promise<{ token: string }>;
 }
 
-const getCachedWatchPartyPreview = cache(async (validToken: string) =>
-  fetchWatchPartyPreview(validToken)
+const getCachedWatchPartyResult = cache(
+  async (validToken: string): Promise<WatchPartyPreviewFetchResult> =>
+    fetchWatchPartyPreviewResult(validToken)
 );
 
 export async function generateMetadata({
@@ -26,11 +28,16 @@ export async function generateMetadata({
   const siteBaseUrl = getSiteBaseUrl();
 
   if (!validToken) {
-    return buildWatchPartyNextMetadata(null, null, siteBaseUrl);
+    return buildWatchPartyNextMetadata(null, null, siteBaseUrl, "not_found");
   }
 
-  const preview = await getCachedWatchPartyPreview(validToken);
-  return buildWatchPartyNextMetadata(preview, validToken, siteBaseUrl);
+  const result = await getCachedWatchPartyResult(validToken);
+  return buildWatchPartyNextMetadata(
+    result.status === "ok" ? result.preview : null,
+    validToken,
+    siteBaseUrl,
+    result.status
+  );
 }
 
 export default async function WatchPartyPage({ params }: WatchPartyPageProps) {
@@ -38,8 +45,10 @@ export default async function WatchPartyPage({ params }: WatchPartyPageProps) {
   const validToken = validateWatchPartyToken(token);
   const siteBaseUrl = getSiteBaseUrl();
 
-  const [preview, releaseResult] = await Promise.all([
-    validToken ? getCachedWatchPartyPreview(validToken) : Promise.resolve(null),
+  const [result, releaseResult] = await Promise.all([
+    validToken
+      ? getCachedWatchPartyResult(validToken)
+      : Promise.resolve<WatchPartyPreviewFetchResult>({ status: "not_found" }),
     fetchLatestRelease(),
   ]);
 
@@ -47,7 +56,8 @@ export default async function WatchPartyPage({ params }: WatchPartyPageProps) {
 
   return (
     <WatchPartyInviteView
-      preview={preview}
+      preview={result.status === "ok" ? result.preview : null}
+      fetchStatus={result.status}
       token={validToken}
       siteBaseUrl={siteBaseUrl}
       latestRelease={latestRelease}

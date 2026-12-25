@@ -6,7 +6,9 @@ import {
   buildWatchPartyDebugDeepLink,
   buildWatchPartyEpisodeLabel,
   buildWatchPartyNextMetadata,
+  buildWatchPartyPosterProxyUrl,
   fetchWatchPartyPreview,
+  fetchWatchPartyPreviewResult,
   parseWatchPartyPreview,
   validateWatchPartyToken,
   type WatchPartyPreview,
@@ -178,8 +180,9 @@ test("parseWatchPartyPreview strictly whitelists fields and drops unsafe values"
   );
 });
 
-test("buildWatchPartyNextMetadata produces clean OpenGraph/Twitter tags without passcodes", () => {
-  const preview = makePreview({
+test("buildWatchPartyNextMetadata produces clean OpenGraph/Twitter tags with proxied OG poster URLs and no passcodes", () => {
+  const scheduled = makePreview({
+    state: "SCHEDULED",
     content_type: "episode",
     content_title: "Dark",
     season_number: 2,
@@ -187,7 +190,7 @@ test("buildWatchPartyNextMetadata produces clean OpenGraph/Twitter tags without 
     requires_passcode: true,
   });
 
-  const meta = buildWatchPartyNextMetadata(preview, VALID_TOKEN, SITE_ORIGIN);
+  const meta = buildWatchPartyNextMetadata(scheduled, VALID_TOKEN, SITE_ORIGIN);
   const serialized = JSON.stringify(meta).toLowerCase();
 
   assert.equal(serialized.includes("passcode"), false);
@@ -196,68 +199,153 @@ test("buildWatchPartyNextMetadata produces clean OpenGraph/Twitter tags without 
   assert.deepEqual(meta.robots, { index: false, follow: false });
   assert.equal(meta.twitter && "card" in meta.twitter ? meta.twitter.card : null, "summary_large_image");
   assert.ok(String(meta.description).includes("Dark (S2 · E4)"));
+  assert.ok(String(meta.title && typeof meta.title === "object" && "absolute" in meta.title ? meta.title.absolute : "").includes("Friday Sci-Fi Night"));
 
-  const missingMeta = buildWatchPartyNextMetadata(null, VALID_TOKEN, SITE_ORIGIN);
+  const expectedProxyUrl = buildWatchPartyPosterProxyUrl(SITE_ORIGIN, VALID_TOKEN, {
+    posterUrl: scheduled.poster_url,
+  });
+  assert.ok(expectedProxyUrl.startsWith(`${SITE_ORIGIN}/api/share-poster/watch-party/${VALID_TOKEN}?v=2&p=`));
+  const ogImages = meta.openGraph?.images;
+  assert.ok(Array.isArray(ogImages) && ogImages.length === 1);
+  assert.equal((ogImages[0] as { url: string }).url, expectedProxyUrl);
+  assert.equal((ogImages[0] as { alt: string }).alt, "Dark poster");
+  const twImages = meta.twitter?.images;
+  assert.ok(Array.isArray(twImages) && twImages.length === 1);
+  assert.equal((twImages[0] as { url: string }).url, expectedProxyUrl);
+
+  // LIVE preview without poster falls back to proxy fallback=1 without marking unavailable
+  const liveNoPoster = makePreview({ state: "LIVE", poster_url: null });
+  const liveMeta = buildWatchPartyNextMetadata(liveNoPoster, VALID_TOKEN, SITE_ORIGIN);
+  assert.ok(String(liveMeta.title && typeof liveMeta.title === "object" && "absolute" in liveMeta.title ? liveMeta.title.absolute : "").includes("Live now"));
+  assert.equal(liveMeta.twitter && "card" in liveMeta.twitter ? liveMeta.twitter.card : null, "summary");
+  const liveImg = (liveMeta.openGraph?.images as Array<{ url: string }>)[0].url;
+  assert.equal(liveImg, `${SITE_ORIGIN}/api/share-poster/watch-party/${VALID_TOKEN}?v=2&fallback=1`);
+
+  // Error status does NOT claim invite is invalid or expired
+  const errorMeta = buildWatchPartyNextMetadata(null, VALID_TOKEN, SITE_ORIGIN, "error");
+  assert.equal(
+    String(errorMeta.title && typeof errorMeta.title === "object" && "absolute" in errorMeta.title ? errorMeta.title.absolute : ""),
+    "Watch Party | Laterbox"
+  );
+  assert.equal(String(errorMeta.description).toLowerCase().includes("invalid"), false);
+
+  // Expired status
+  const expiredMeta = buildWatchPartyNextMetadata(null, VALID_TOKEN, SITE_ORIGIN, "expired");
+  assert.equal(
+    String(expiredMeta.title && typeof expiredMeta.title === "object" && "absolute" in expiredMeta.title ? expiredMeta.title.absolute : ""),
+    "Watch Party Expired | Laterbox"
+  );
+
+  // Not found / unavailable status
+  const missingMeta = buildWatchPartyNextMetadata(null, VALID_TOKEN, SITE_ORIGIN, "not_found");
+  assert.equal(
+    String(missingMeta.title && typeof missingMeta.title === "object" && "absolute" in missingMeta.title ? missingMeta.title.absolute : ""),
+    "Watch Party Unavailable | Laterbox"
+  );
   assert.equal(missingMeta.twitter && "card" in missingMeta.twitter ? missingMeta.twitter.card : null, "summary");
   assert.deepEqual(missingMeta.robots, { index: false, follow: false });
 });
 
-test("fetchWatchPartyPreview sends share key header and fails gracefully to null", async () => {
+test("fetchWatchPartyPreviewResult handles prod-first, 404 staging fallback, 410 expired, and transient errors", async () => {
   const prevUrl = process.env.LATERBOX_MOVIEBOX_API_URL;
+  const prevStaging = process.env.LATERBOX_STAGING_API_URL;
   const prevKey = process.env.LATERBOX_SHARE_METADATA_KEY;
+  const prevNodeEnv = process.env.NODE_ENV;
   const prevFetch = globalThis.fetch;
 
-  let capturedUrl = "";
-  let capturedKey = "";
-  let capturedCache: RequestCache | undefined;
+  const calls: Array<{ url: string; key: string; cache: RequestCache | undefined }> = [];
 
   try {
-    // Missing base URL -> null without calling fetch
+    // Missing base URL in non-production -> error without calling fetch
     process.env.LATERBOX_MOVIEBOX_API_URL = "";
+    process.env.LATERBOX_STAGING_API_URL = "";
+    (process.env as Record<string, string | undefined>).NODE_ENV = "test";
+    assert.deepEqual(await fetchWatchPartyPreviewResult(VALID_TOKEN), { status: "error" });
     assert.equal(await fetchWatchPartyPreview(VALID_TOKEN), null);
 
-    // Invalid token -> null
+    // Invalid token -> not_found
     process.env.LATERBOX_MOVIEBOX_API_URL = "https://api.example.com/";
+    process.env.LATERBOX_STAGING_API_URL = "http://api-staging:8000";
     process.env.LATERBOX_SHARE_METADATA_KEY = "test-share-key";
-    assert.equal(await fetchWatchPartyPreview("bad/token"), null);
+    assert.deepEqual(await fetchWatchPartyPreviewResult("bad/token"), { status: "not_found" });
 
-    // Successful fetch
+    // Prod 200 -> returns ok from production and does NOT hit staging
+    calls.length = 0;
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      capturedUrl = String(input);
       const headers = new Headers(init?.headers);
-      capturedKey = headers.get("X-Laterbox-Share-Key") ?? "";
-      capturedCache = init?.cache;
+      calls.push({ url: String(input), key: headers.get("X-Laterbox-Share-Key") ?? "", cache: init?.cache });
       return new Response(
-        JSON.stringify({
-          ...makePreview(),
-          passcode: "MUST-NOT-LEAK",
-        }),
+        JSON.stringify({ ...makePreview(), passcode: "MUST-NOT-LEAK" }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       );
     }) as typeof fetch;
 
-    const preview = await fetchWatchPartyPreview(VALID_TOKEN);
-    assert.ok(preview);
-    assert.equal(
-      capturedUrl,
-      `https://api.example.com/share/v1/watch-party/${VALID_TOKEN}`
-    );
-    assert.equal(capturedKey, "test-share-key");
-    assert.equal(capturedCache, "no-store");
-    assert.equal("passcode" in preview, false);
+    const prodRes = await fetchWatchPartyPreviewResult(VALID_TOKEN);
+    assert.equal(prodRes.status, "ok");
+    if (prodRes.status === "ok") {
+      assert.equal(prodRes.sourceEnv, "production");
+      assert.equal("passcode" in prodRes.preview, false);
+    }
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, `https://api.example.com/share/v1/watch-party/${VALID_TOKEN}`);
+    assert.equal(calls[0].key, "test-share-key");
+    assert.equal(calls[0].cache, "no-store");
 
-    // Non-OK status -> null
+    // Prod 404 -> Staging 200 fallback
+    calls.length = 0;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      calls.push({ url: String(input), key: headers.get("X-Laterbox-Share-Key") ?? "", cache: init?.cache });
+      if (String(input).startsWith("https://api.example.com/")) {
+        return new Response("Not found", { status: 404 });
+      }
+      return new Response(
+        JSON.stringify(makePreview({ state: "LIVE", party_name: "Staging Watch Party" })),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    const stgRes = await fetchWatchPartyPreviewResult(VALID_TOKEN);
+    assert.equal(stgRes.status, "ok");
+    if (stgRes.status === "ok") {
+      assert.equal(stgRes.sourceEnv, "staging");
+      assert.equal(stgRes.preview.party_name, "Staging Watch Party");
+    }
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].url, `http://api-staging:8000/share/v1/watch-party/${VALID_TOKEN}`);
+
+    // Both 404 -> not_found
     globalThis.fetch = (async () => new Response("Not found", { status: 404 })) as typeof fetch;
-    assert.equal(await fetchWatchPartyPreview(VALID_TOKEN), null);
+    assert.deepEqual(await fetchWatchPartyPreviewResult(VALID_TOKEN), { status: "not_found" });
 
-    // Network error -> null
+    // Prod 410 -> expired (no staging call)
+    calls.length = 0;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      calls.push({ url: String(input), key: "", cache: undefined });
+      return new Response("Expired", { status: 410 });
+    }) as typeof fetch;
+    assert.deepEqual(await fetchWatchPartyPreviewResult(VALID_TOKEN), { status: "expired" });
+    assert.equal(calls.length, 1);
+
+    // Prod 500 -> error (does NOT fall back or claim invalid)
+    calls.length = 0;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      calls.push({ url: String(input), key: "", cache: undefined });
+      return new Response("Boom", { status: 500 });
+    }) as typeof fetch;
+    assert.deepEqual(await fetchWatchPartyPreviewResult(VALID_TOKEN), { status: "error" });
+    assert.equal(calls.length, 1);
+
+    // Network error -> error
     globalThis.fetch = (async () => {
       throw new Error("ECONNREFUSED");
     }) as typeof fetch;
-    assert.equal(await fetchWatchPartyPreview(VALID_TOKEN), null);
+    assert.deepEqual(await fetchWatchPartyPreviewResult(VALID_TOKEN), { status: "error" });
   } finally {
     globalThis.fetch = prevFetch;
     process.env.LATERBOX_MOVIEBOX_API_URL = prevUrl;
+    process.env.LATERBOX_STAGING_API_URL = prevStaging;
     process.env.LATERBOX_SHARE_METADATA_KEY = prevKey;
+    (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
   }
 });
