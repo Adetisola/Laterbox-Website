@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
       },
       body: JSON.stringify({ idToken, expiresHours }),
       cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
     });
 
     const payload = await upstream.json().catch(() => ({}));
@@ -126,6 +127,7 @@ export async function DELETE(req: NextRequest) {
           Accept: "application/json",
         },
         cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
       });
       if (upstream.ok) {
         revoked = true;

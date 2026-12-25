@@ -70,6 +70,7 @@ export async function POST(req: NextRequest) {
           returnSecureToken: true,
         }),
         cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
       }
     );
 
@@ -110,6 +111,7 @@ export async function POST(req: NextRequest) {
       },
       body: JSON.stringify({ idToken, expiresHours }),
       cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
     });
 
     const payload = await upstream.json().catch(() => ({}));

@@ -55,7 +55,21 @@ async function handleProxy(
   let body: string | undefined;
   if (method === "POST" || method === "PUT" || method === "PATCH") {
     headers["Content-Type"] = "application/json";
+    const contentLen = Number(req.headers.get("content-length") || "0");
+    const MAX_PROXY_BODY_BYTES = 512 * 1024;
+    if (Number.isFinite(contentLen) && contentLen > MAX_PROXY_BODY_BYTES) {
+      return NextResponse.json(
+        { detail: "Request payload exceeds the 512 KB proxy limit." },
+        { status: 413 }
+      );
+    }
     body = await req.text();
+    if (Buffer.byteLength(body, "utf8") > MAX_PROXY_BODY_BYTES) {
+      return NextResponse.json(
+        { detail: "Request payload exceeds the 512 KB proxy limit." },
+        { status: 413 }
+      );
+    }
   }
 
   try {
@@ -72,7 +86,12 @@ async function handleProxy(
     try {
       jsonBody = text ? JSON.parse(text) : {};
     } catch {
-      jsonBody = { detail: text || "Unexpected backend response." };
+      jsonBody = {
+        detail:
+          upstream.status >= 500
+            ? "The Control Plane backend returned an unexpected error."
+            : "Unexpected backend response.",
+      };
     }
 
     const res = NextResponse.json(jsonBody, {

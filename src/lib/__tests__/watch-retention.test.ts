@@ -15,6 +15,7 @@ import {
   getExperimentConfidenceBadge,
   normalizeExperimentsResponse,
   normalizeWatchRetentionOverview,
+  watchRetentionRangeToDays,
 } from "../control-centre/watch-retention.ts";
 
 test("BFF allowlist exposes analytics/watch-retention and analytics/experiments and maps upstream cleanly", () => {
@@ -442,4 +443,83 @@ test("experiment confidence badge distinguishes Insufficient sample, Directional
 
   const exps = normalizeExperimentsResponse({ items: [] });
   assert.deepEqual(exps.items, []);
+});
+
+test("normalizeWatchRetentionOverview aligns with backend contract edge cases (E-01..E-06)", () => {
+  assert.equal(watchRetentionRangeToDays("7d"), 7);
+  assert.equal(watchRetentionRangeToDays("14d"), 14);
+  assert.equal(watchRetentionRangeToDays("30d"), 30);
+  assert.equal(watchRetentionRangeToDays("90d"), 90);
+
+  const normalized = normalizeWatchRetentionOverview(
+    {
+      days: 14,
+      cohorts: {
+        installationCohorts: [
+          {
+            cohortDay: "2026-12-01",
+            cohortSize: 42,
+            suppressed: false,
+            d1: { retained: 14, rate: 1 / 3, suppressed: false, mature: true, minCohortSize: 10 },
+            d7: { retained: null, rate: null, suppressed: false, mature: false, minCohortSize: 10 },
+          },
+          {
+            cohortDay: "2026-12-02",
+            cohortSize: 5,
+            suppressed: true,
+            d1: { retained: 2, rate: 0.4, suppressed: true, mature: true, minCohortSize: 10 },
+          },
+        ],
+      },
+      playbackQuality: {
+        coldVsWarm: {
+          cold: { sampleCount: 25, suppressed: false, p50Ms: 850, successRate: 0.92 },
+        },
+      },
+      recommendationQuality: {
+        impressions: 200,
+        repeatExposure: 50,
+        reactionCounts: { like: 12, dislike: 3 },
+        byRailPosition: [
+          { railId: "tonights_three", positionBucket: "1-3", impressions: 40, opens: 10 },
+        ],
+      },
+      experiments: {
+        items: [
+          {
+            id: "exp_suppressed",
+            minSampleSize: 20,
+            arms: [
+              { arm: "control", sampleSize: 4, suppressed: true, primaryRate: 0.5 },
+              { arm: "treatment", sampleSize: 30, suppressed: false, primaryRate: 0.6 },
+            ],
+          },
+        ],
+      },
+    },
+    "30d"
+  );
+
+  assert.equal(normalized.range, "14d");
+  assert.equal(normalized.cohorts.installationCohorts[0].d1?.count, 14);
+  assert.equal(formatSuppressedCohortCell(normalized.cohorts.installationCohorts[0].d7), "Immature");
+  assert.equal(normalized.cohorts.installationCohorts[1].cohortSize, null);
+  assert.equal(normalized.playbackQuality?.coldVsWarm?.cold?.playerFirstFrameP50Ms, 850);
+  assert.equal(normalized.playbackQuality?.coldVsWarm?.cold?.streamResolveP50Ms, null);
+  assert.equal(normalized.recommendationQuality?.repeatExposureRate, 0.25);
+  assert.deepEqual(normalized.recommendationQuality?.reactionCounts, {
+    likes: 12,
+    dislikes: 3,
+    dismissals: 0,
+    hides: 0,
+    total: 15,
+  });
+  assert.equal(normalized.recommendationQuality?.byRailPosition[0].position, "1-3");
+  assert.equal(normalized.experiments?.items[0].arms[0].sampleSize, null);
+  assert.equal(normalized.experiments?.items[0].arms[0].primaryRate, null);
+
+  const emptyReactions = normalizeWatchRetentionOverview({
+    recommendationQuality: { reactionCounts: { unexpectedKey: 5 } },
+  });
+  assert.equal(emptyReactions.recommendationQuality?.reactionCounts, null);
 });

@@ -192,6 +192,9 @@ export interface ConfigPayload {
   analytics?: AnalyticsControlConfig;
   intelligence?: IntelligenceGatewayControlConfig;
   notifications?: NotificationIntelligenceControlConfig;
+  retention?: Record<string, unknown>;
+  experiments?: Record<string, unknown>;
+  seasonalCategoryRules?: Array<Record<string, unknown>>;
 }
 
 export interface PublishedConfigRecord {
@@ -1092,12 +1095,14 @@ export interface WatchRetentionCohortCell {
   count: number | null;
   rate: number | null;
   suppressed: boolean;
+  mature?: boolean;
   minCohortSize: number;
 }
 
 export interface WatchRetentionCohortRow {
   cohortStartDate: string;
-  cohortSize: number;
+  cohortSize: number | null;
+  suppressed?: boolean;
   d1: WatchRetentionCohortCell | null;
   d7: WatchRetentionCohortCell | null;
   d14: WatchRetentionCohortCell | null;
@@ -1209,9 +1214,9 @@ export interface WatchRetentionStrategyRow {
   label: string;
   impressions: number;
   opens: number;
-  playbackStarts: number;
-  qualifiedWatches: number;
-  completions: number;
+  playbackStarts: number | null;
+  qualifiedWatches: number | null;
+  completions: number | null;
   ctr: number | null;
   qualifiedWatchRate: number | null;
   suppressed: boolean;
@@ -1220,11 +1225,11 @@ export interface WatchRetentionStrategyRow {
 export interface WatchRetentionRailRow {
   railId: string;
   label: string;
-  position: number | null;
+  position: string | number | null;
   impressions: number;
   opens: number;
-  playbackStarts: number;
-  qualifiedWatches: number;
+  playbackStarts: number | null;
+  qualifiedWatches: number | null;
   ctr: number | null;
   qualifiedWatchRate: number | null;
   suppressed: boolean;
@@ -1312,7 +1317,7 @@ export interface WatchRetentionExperimentGuardrail {
 export interface WatchRetentionExperimentArm {
   arm: string;
   label: string;
-  sampleSize: number;
+  sampleSize: number | null;
   isHoldout: boolean;
   primaryRate: number | null;
   deltaVsHoldout: number | null;

@@ -187,7 +187,7 @@ export function ControlCentreAuthGate({
           </button>
 
           <p className="mt-6 text-[11px] text-[var(--text-tertiary)] leading-relaxed">
-            Protected by Vercel SSO, server-verified Firebase Admin custom claims, and an HttpOnly session cookie.
+            Protected by server-verified Firebase Admin custom claims and an HttpOnly session cookie.
           </p>
         </div>
       </div>

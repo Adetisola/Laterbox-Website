@@ -79,6 +79,7 @@ export async function POST(req: NextRequest) {
       },
       body: bytes,
       cache: "no-store",
+      signal: AbortSignal.timeout(45_000),
     });
 
     const text = await upstream.text();
@@ -86,7 +87,12 @@ export async function POST(req: NextRequest) {
     try {
       jsonBody = text ? JSON.parse(text) : {};
     } catch {
-      jsonBody = { detail: text || "Unexpected backend response." };
+      jsonBody = {
+        detail:
+          upstream.status >= 500
+            ? "The Control Plane backend returned an unexpected error."
+            : "Unexpected backend response.",
+      };
     }
 
     const res = NextResponse.json(jsonBody, {
@@ -128,21 +134,35 @@ export async function GET(req: NextRequest) {
   try {
     const upstream = await fetch(upstreamUrl, {
       method: "GET",
-      cache: "force-cache",
+      cache: "no-store",
+      signal: AbortSignal.timeout(45_000),
     });
     if (!upstream.ok) {
-      return NextResponse.json(
+      const res = NextResponse.json(
         { detail: "Hero graphic could not be loaded." },
         { status: upstream.status }
       );
+      if (upstream.status === 401) {
+        const proto = req.headers.get("x-forwarded-proto") || req.nextUrl.protocol;
+        res.headers.set(
+          "Set-Cookie",
+          buildClearSessionCookieHeader(proto.includes("https"))
+        );
+      }
+      return res;
     }
-    const contentType = upstream.headers.get("content-type") || "image/png";
+    const rawContentType = (upstream.headers.get("content-type") || "image/png")
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+    const allowedImageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
+    const contentType = allowedImageTypes.has(rawContentType) ? rawContentType : "application/octet-stream";
     const buffer = await upstream.arrayBuffer();
     return new NextResponse(buffer, {
       status: 200,
       headers: {
         "Content-Type": contentType,
-        "Cache-Control": "public, max-age=31536000, immutable",
+        "Cache-Control": "private, max-age=31536000, immutable",
         "X-Content-Type-Options": "nosniff",
       },
     });

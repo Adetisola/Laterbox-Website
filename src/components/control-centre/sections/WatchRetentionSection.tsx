@@ -140,7 +140,11 @@ function CohortTable({
                     {row.cohortStartDate}
                   </td>
                   <td className="py-2.5 pr-3 font-mono-meta text-[var(--text-secondary)]">
-                    {row.cohortSize.toLocaleString("en-US")}
+                    {row.suppressed || row.cohortSize == null ? (
+                      <StatusBadge tone="warning">Suppressed (&lt;{minCohortSize})</StatusBadge>
+                    ) : (
+                      row.cohortSize.toLocaleString("en-US")
+                    )}
                   </td>
                   <td className="py-2.5 pr-3">
                     <CohortCellBadge cell={row.d1} minCohortSize={minCohortSize} />
@@ -815,8 +819,12 @@ export function WatchRetentionSection({
                         <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">{s.label}</td>
                         <td className="py-2 pr-3 font-mono-meta">{s.impressions.toLocaleString("en-US")}</td>
                         <td className="py-2 pr-3 font-mono-meta">{s.opens.toLocaleString("en-US")}</td>
-                        <td className="py-2 pr-3 font-mono-meta">{s.playbackStarts.toLocaleString("en-US")}</td>
-                        <td className="py-2 pr-3 font-mono-meta">{s.qualifiedWatches.toLocaleString("en-US")}</td>
+                        <td className="py-2 pr-3 font-mono-meta">
+                          {s.playbackStarts != null ? s.playbackStarts.toLocaleString("en-US") : "—"}
+                        </td>
+                        <td className="py-2 pr-3 font-mono-meta">
+                          {s.qualifiedWatches != null ? s.qualifiedWatches.toLocaleString("en-US") : "—"}
+                        </td>
                         <td className="py-2 pr-3 font-mono-meta">
                           {s.suppressed ? (
                             <StatusBadge tone="warning">Suppressed (&lt;{minCohortSize})</StatusBadge>
@@ -859,11 +867,19 @@ export function WatchRetentionSection({
                       >
                         <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">{rl.label}</td>
                         <td className="py-2 pr-3 font-mono-meta text-[var(--text-secondary)]">
-                          {rl.position != null ? `#${rl.position}` : "—"}
+                          {rl.position != null
+                            ? typeof rl.position === "number"
+                              ? `#${rl.position}`
+                              : rl.position
+                            : "—"}
                         </td>
                         <td className="py-2 pr-3 font-mono-meta">{rl.impressions.toLocaleString("en-US")}</td>
-                        <td className="py-2 pr-3 font-mono-meta">{rl.playbackStarts.toLocaleString("en-US")}</td>
-                        <td className="py-2 pr-3 font-mono-meta">{rl.qualifiedWatches.toLocaleString("en-US")}</td>
+                        <td className="py-2 pr-3 font-mono-meta">
+                          {rl.playbackStarts != null ? rl.playbackStarts.toLocaleString("en-US") : "—"}
+                        </td>
+                        <td className="py-2 pr-3 font-mono-meta">
+                          {rl.qualifiedWatches != null ? rl.qualifiedWatches.toLocaleString("en-US") : "—"}
+                        </td>
                         <td className="py-2 pr-3 font-mono-meta">
                           {rl.suppressed ? (
                             <StatusBadge tone="warning">Suppressed (&lt;{minCohortSize})</StatusBadge>
@@ -1149,7 +1165,13 @@ export function WatchRetentionSection({
                                 </span>
                               </td>
                               <td className="py-2 pr-3 font-mono-meta">
-                                {arm.sampleSize.toLocaleString("en-US")}
+                                {arm.suppressed || arm.sampleSize == null ? (
+                                  <StatusBadge tone="warning">
+                                    Suppressed (&lt;{MIN_COHORT_SIZE_DEFAULT})
+                                  </StatusBadge>
+                                ) : (
+                                  arm.sampleSize.toLocaleString("en-US")
+                                )}
                               </td>
                               <td className="py-2 pr-3 font-mono-meta">
                                 {arm.suppressed ? (

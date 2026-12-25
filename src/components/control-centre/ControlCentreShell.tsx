@@ -104,6 +104,7 @@ import type {
 import {
   normalizeExperimentsResponse,
   normalizeWatchRetentionOverview,
+  watchRetentionRangeToDays,
 } from "@/lib/control-centre/watch-retention";
 import { formatCatalogSyncActionMessage } from "@/lib/control-centre/ei-metrics";
 import { formatDate } from "@/lib/control-centre/format-datetime";
@@ -688,14 +689,13 @@ export function ControlCentreShell({
       watchRetentionAbortRef.current = controller;
       if (!silent) setWatchRetentionLoading(true);
       try {
-        const refreshParam = forceRefresh ? "&refresh=1" : "";
-        const expRefreshParam = forceRefresh ? "?refresh=1" : "";
+        const days = watchRetentionRangeToDays(range);
         const [wrRaw, expRaw] = await Promise.all([
           adminFetch<unknown>(
-            `analytics/watch-retention?range=${encodeURIComponent(range)}${refreshParam}`,
+            `analytics/watch-retention?days=${days}`,
             { signal: controller.signal }
           ),
-          adminFetch<unknown>(`analytics/experiments${expRefreshParam}`, {
+          adminFetch<unknown>(`analytics/experiments?days=${days}`, {
             signal: controller.signal,
           }).catch(() => null),
         ]);
@@ -770,6 +770,35 @@ export function ControlCentreShell({
     [principal]
   );
 
+  const clearSessionAndWorkspace = useCallback((message: string | null = null) => {
+    analyticsAbortRef.current?.abort();
+    installsAbortRef.current?.abort();
+    statusAbortRef.current?.abort();
+    notifAbortRef.current?.abort();
+    watchRetentionAbortRef.current?.abort();
+    eiAbortRef.current?.abort();
+    try {
+      if (staleWorkspaceKeyRef.current) {
+        localStorage.removeItem(staleWorkspaceKeyRef.current);
+      }
+      localStorage.removeItem("laterbox-cc-stale-workspace-v1");
+    } catch {
+      // ignore storage cleanup errors
+    }
+    setOverview(null);
+    setPublished(null);
+    setDraftConfig(null);
+    setRevisions([]);
+    setAuditEvents([]);
+    setValidationResult(null);
+    setValidationErrors([]);
+    setBannerMessage(null);
+    setUsingStaleWorkspace(false);
+    setWorkspaceReadyUid(null);
+    setAuthError(message);
+    setPrincipal(null);
+  }, []);
+
   const handleTriggerCatalogSync = useCallback(async () => {
     if (!principal || catalogSyncing) return;
     setCatalogSyncing(true);
@@ -783,11 +812,15 @@ export function ControlCentreShell({
       await loadEiOverview(true, true);
     } catch (err) {
       const normalized = normalizeThrownError(err, "Catalog sync failed.");
+      if (normalized.isAuthError) {
+        clearSessionAndWorkspace(normalized.message);
+        return;
+      }
       setCatalogActionMessage(normalized.message);
     } finally {
       setCatalogSyncing(false);
     }
-  }, [principal, catalogSyncing, loadEiOverview]);
+  }, [principal, catalogSyncing, loadEiOverview, clearSessionAndWorkspace]);
 
   const handleMigrateCatalog = useCallback(async () => {
     if (!principal || catalogSyncing) return;
@@ -804,11 +837,15 @@ export function ControlCentreShell({
       await loadEiOverview(true);
     } catch (err) {
       const normalized = normalizeThrownError(err, "Catalog shard migration failed.");
+      if (normalized.isAuthError) {
+        clearSessionAndWorkspace(normalized.message);
+        return;
+      }
       setCatalogActionMessage(normalized.message);
     } finally {
       setCatalogSyncing(false);
     }
-  }, [principal, catalogSyncing, loadEiOverview]);
+  }, [principal, catalogSyncing, loadEiOverview, clearSessionAndWorkspace]);
 
   const loadWorkspace = useCallback(async (withSpinner = false) => {
     if (withSpinner) setLoadingWorkspace(true);
@@ -859,8 +896,13 @@ export function ControlCentreShell({
         try {
           const raw = localStorage.getItem(staleKey);
           if (raw) {
-            const parsed = JSON.parse(raw) as { overview?: AdminOverview; published?: PublishedConfigRecord };
+            const parsed = JSON.parse(raw) as { savedAt?: number; overview?: AdminOverview; published?: PublishedConfigRecord };
+            const isFresh =
+              typeof parsed.savedAt === "number" &&
+              Date.now() - parsed.savedAt >= 0 &&
+              Date.now() - parsed.savedAt <= 24 * 60 * 60 * 1000;
             const cachedMatchesLive =
+              isFresh &&
               parsed.overview &&
               parsed.published &&
               parsed.overview.publishedRevision === parsed.published.revision;
@@ -1239,11 +1281,10 @@ export function ControlCentreShell({
   function updateDraft(mutator: (prev: ConfigPayload) => ConfigPayload) {
     setDraftConfig((prev) => {
       if (!prev) return prev;
-      const next = mutator(structuredClone(prev));
-      setValidationResult(null);
-      setValidationErrors([]);
-      return next;
+      return mutator(structuredClone(prev));
     });
+    setValidationResult(null);
+    setValidationErrors([]);
   }
 
   function requestSectionChange(nextSection: AdminSectionId) {
@@ -1419,6 +1460,10 @@ export function ControlCentreShell({
       return result;
     } catch (err) {
       const normalized = normalizeThrownError(err, "Could not validate changes before publishing.");
+      if (normalized.isAuthError) {
+        clearSessionAndWorkspace(normalized.message);
+        return null;
+      }
       setBannerMessage({
         kind: "danger",
         title: "Validation check failed",
@@ -1519,6 +1564,10 @@ export function ControlCentreShell({
       });
     } catch (err) {
       const normalized = normalizeThrownError(err, "Could not publish your changes.");
+      if (normalized.isAuthError) {
+        clearSessionAndWorkspace(normalized.message);
+        return;
+      }
       if (normalized.isConflict) {
         const [latestPub, latestOv, revRes, audRes] = await Promise.all([
           adminFetch<PublishedConfigRecord>("published").catch(() => null),
@@ -1585,6 +1634,10 @@ export function ControlCentreShell({
       });
     } catch (err) {
       const normalized = normalizeThrownError(err, "Could not restore those settings.");
+      if (normalized.isAuthError) {
+        clearSessionAndWorkspace(normalized.message);
+        return;
+      }
       setBannerMessage({
         kind: "danger",
         title: "Restore failed",
@@ -1603,24 +1656,12 @@ export function ControlCentreShell({
         method: "DELETE",
       });
       const body = (await resp.json().catch(() => ({}))) as { revoked?: boolean; warning?: string };
-      try {
-        if (staleWorkspaceKeyRef.current) {
-          localStorage.removeItem(staleWorkspaceKeyRef.current);
-        }
-        localStorage.removeItem("laterbox-cc-stale-workspace-v1");
-      } catch {
-        // ignore storage cleanup errors
-      }
       await signOutFirebaseClient();
-      if (revokeTokens && body.revoked === false) {
-        setAuthError(
-          body.warning || "Signed out locally, but global session revocation did not complete on the backend."
-        );
-      } else {
-        setAuthError(null);
-      }
-      setWorkspaceReadyUid(null);
-      setPrincipal(null);
+      const message =
+        revokeTokens && body.revoked === false
+          ? body.warning || "Signed out locally, but global session revocation did not complete on the backend."
+          : null;
+      clearSessionAndWorkspace(message);
     } finally {
       setSigningOut(false);
     }

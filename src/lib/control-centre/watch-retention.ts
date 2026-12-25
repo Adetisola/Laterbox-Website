@@ -76,11 +76,26 @@ function normalizeRatePercent(rate: number): string {
   return `${pct.toFixed(1)}%`;
 }
 
+export function watchRetentionRangeToDays(range: WatchRetentionRange): number {
+  switch (range) {
+    case "7d":
+      return 7;
+    case "14d":
+      return 14;
+    case "90d":
+      return 90;
+    case "30d":
+    default:
+      return 30;
+  }
+}
+
 export function formatSuppressedCohortCell(
   cell: WatchRetentionCohortCell | null | undefined,
   minCohortSize = MIN_COHORT_SIZE_DEFAULT
 ): string {
   if (cell == null) return "N/A";
+  if (cell.mature === false) return "Immature";
   const effectiveMin =
     typeof cell.minCohortSize === "number" && cell.minCohortSize > 0
       ? cell.minCohortSize
@@ -101,7 +116,7 @@ export function isCohortCellSuppressed(
   cell: WatchRetentionCohortCell | null | undefined,
   minCohortSize = MIN_COHORT_SIZE_DEFAULT
 ): boolean {
-  if (cell == null) return false;
+  if (cell == null || cell.mature === false) return false;
   const effectiveMin =
     typeof cell.minCohortSize === "number" && cell.minCohortSize > 0
       ? cell.minCohortSize
@@ -153,10 +168,11 @@ function normalizeCohortCell(
   const obj = asRecord(raw);
   if (!obj) return null;
   const minCohortSize = Math.max(1, Math.floor(asNumber(obj.minCohortSize, defaultMin)));
-  const count = asNullableNumber(obj.count);
-  const suppressed = Boolean(obj.suppressed);
-  const rate = suppressed ? null : asNullableNumber(obj.rate);
-  return { count, rate, suppressed, minCohortSize };
+  const count = asNullableNumber(obj.retained ?? obj.count);
+  const mature = typeof obj.mature === "boolean" ? obj.mature : undefined;
+  const suppressed = mature === false ? false : Boolean(obj.suppressed);
+  const rate = suppressed || mature === false ? null : asNullableNumber(obj.rate);
+  return { count, rate, suppressed, mature, minCohortSize };
 }
 
 function normalizeCohortRows(raw: unknown, defaultMin: number): WatchRetentionCohortRow[] {
@@ -169,10 +185,12 @@ function normalizeCohortRows(raw: unknown, defaultMin: number): WatchRetentionCo
     if (!obj) continue;
     const cohortStartDate = asString(obj.cohortStartDate || obj.cohortDay);
     if (!cohortStartDate) continue;
-    const rawSize = asNullableNumber(obj.cohortSize);
+    const suppressed = Boolean(obj.suppressed);
+    const rawSize = suppressed ? null : asNullableNumber(obj.cohortSize);
     rows.push({
       cohortStartDate,
-      cohortSize: rawSize != null ? Math.max(0, Math.floor(rawSize)) : 0,
+      cohortSize: rawSize != null ? Math.max(0, Math.floor(rawSize)) : null,
+      suppressed,
       d1: normalizeCohortCell(obj.d1, defaultMin),
       d7: normalizeCohortCell(obj.d7, defaultMin),
       d14: normalizeCohortCell(obj.d14, defaultMin),
@@ -388,7 +406,7 @@ function normalizeColdVsWarmBucket(
   return {
     sampleCount,
     suppressed,
-    streamResolveP50Ms: suppressed ? null : asNullableNumber(obj.streamResolveP50Ms ?? obj.p50Ms),
+    streamResolveP50Ms: suppressed ? null : asNullableNumber(obj.streamResolveP50Ms),
     playerFirstFrameP50Ms: suppressed ? null : asNullableNumber(obj.playerFirstFrameP50Ms ?? obj.p50Ms),
     successRate: suppressed ? null : asNullableNumber(obj.successRate),
   };
@@ -481,20 +499,38 @@ function normalizePlaybackQuality(
 function normalizeReactionCounts(raw: unknown): WatchRetentionReactionCounts | null {
   const obj = asRecord(raw);
   if (!obj) return null;
+  const hasAnyKnownKey =
+    "likes" in obj ||
+    "like" in obj ||
+    "titleLikes" in obj ||
+    "episodeLikes" in obj ||
+    "dislikes" in obj ||
+    "dislike" in obj ||
+    "titleDislikes" in obj ||
+    "episodeDislikes" in obj ||
+    "dismissals" in obj ||
+    "not_interested" in obj ||
+    "already_watched" in obj ||
+    "hides" in obj;
+  if (!hasAnyKnownKey) return null;
   const likes =
     asNullableNumber(obj.likes) ??
+    asNullableNumber(obj.like) ??
     asNumber(obj.titleLikes, 0) + asNumber(obj.episodeLikes, 0);
   const dislikes =
     asNullableNumber(obj.dislikes) ??
+    asNullableNumber(obj.dislike) ??
     asNumber(obj.titleDislikes, 0) + asNumber(obj.episodeDislikes, 0);
-  const dismissals = Math.max(0, Math.floor(asNumber(obj.dismissals, 0)));
+  const dismissals =
+    asNullableNumber(obj.dismissals) ??
+    (asNumber(obj.not_interested, 0) + asNumber(obj.already_watched, 0));
   const hides = Math.max(0, Math.floor(asNumber(obj.hides, 0)));
   const total =
     asNullableNumber(obj.total) ?? likes + dislikes + dismissals + hides;
   return {
     likes: Math.max(0, Math.floor(likes)),
     dislikes: Math.max(0, Math.floor(dislikes)),
-    dismissals,
+    dismissals: Math.max(0, Math.floor(dismissals)),
     hides,
     total: Math.max(0, Math.floor(total)),
   };
@@ -521,9 +557,9 @@ function normalizeRecommendationQuality(
       label: asString(st.label) || humanizeSlug(strategy),
       impressions,
       opens,
-      playbackStarts: Math.max(0, Math.floor(asNumber(st.playbackStarts, 0))),
-      qualifiedWatches: Math.max(0, Math.floor(asNumber(st.qualifiedWatches, 0))),
-      completions: Math.max(0, Math.floor(asNumber(st.completions, 0))),
+      playbackStarts: asNullableNumber(st.playbackStarts),
+      qualifiedWatches: asNullableNumber(st.qualifiedWatches),
+      completions: asNullableNumber(st.completions),
       ctr: suppressed ? null : (asNullableNumber(st.ctr) ?? (impressions > 0 ? opens / impressions : null)),
       qualifiedWatchRate: suppressed ? null : asNullableNumber(st.qualifiedWatchRate),
       suppressed,
@@ -539,23 +575,39 @@ function normalizeRecommendationQuality(
     const impressions = Math.max(0, Math.floor(asNumber(rl.impressions, 0)));
     const opens = Math.max(0, Math.floor(asNumber(rl.opens, 0)));
     const suppressed = Boolean(rl.suppressed) || (impressions > 0 && impressions < minCohortSize);
-    const posBucket = asNullableNumber(rl.position ?? rl.positionBucket);
+    const rawPos = rl.position ?? rl.positionBucket;
+    const posBucket: string | number | null =
+      typeof rawPos === "number" && Number.isFinite(rawPos)
+        ? rawPos
+        : typeof rawPos === "string" && rawPos.trim().length > 0
+          ? rawPos.trim()
+          : null;
     byRailPosition.push({
       railId,
       label: asString(rl.label) || humanizeSlug(railId),
       position: posBucket,
       impressions,
       opens,
-      playbackStarts: Math.max(0, Math.floor(asNumber(rl.playbackStarts, 0))),
-      qualifiedWatches: Math.max(0, Math.floor(asNumber(rl.qualifiedWatches, 0))),
+      playbackStarts: asNullableNumber(rl.playbackStarts),
+      qualifiedWatches: asNullableNumber(rl.qualifiedWatches),
       ctr: suppressed ? null : (asNullableNumber(rl.ctr) ?? (impressions > 0 ? opens / impressions : null)),
       qualifiedWatchRate: suppressed ? null : asNullableNumber(rl.qualifiedWatchRate),
       suppressed,
     });
   }
 
+  const totalImpressions = asNullableNumber(obj.impressions);
+  const rawRepeatRate = asNullableNumber(obj.repeatExposureRate);
+  const rawRepeatCount = asNullableNumber(obj.repeatExposure);
+  const repeatExposureRate =
+    rawRepeatRate != null
+      ? rawRepeatRate
+      : rawRepeatCount != null && totalImpressions != null && totalImpressions > 0
+        ? rawRepeatCount / totalImpressions
+        : null;
+
   return {
-    impressions: asNullableNumber(obj.impressions),
+    impressions: totalImpressions,
     opens: asNullableNumber(obj.opens),
     playbackStarts: asNullableNumber(obj.playbackStarts),
     firstFrames: asNullableNumber(obj.firstFrames),
@@ -567,7 +619,7 @@ function normalizeRecommendationQuality(
     likes: asNullableNumber(obj.likes),
     dislikes: asNullableNumber(obj.dislikes),
     reactionCounts: normalizeReactionCounts(obj.reactionCounts),
-    repeatExposureRate: asNullableNumber(obj.repeatExposureRate ?? obj.repeatExposure),
+    repeatExposureRate,
     byStrategy,
     byRailPosition,
   };
@@ -706,8 +758,9 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
       if (!armObj) continue;
       const arm = asString(armObj.arm || armObj.id || armObj.name);
       if (!arm) continue;
-      const sampleSize = Math.max(0, Math.floor(asNumber(armObj.sampleSize ?? armObj.sampleCount ?? armObj.n, 0)));
-      const suppressed = Boolean(armObj.suppressed) || (sampleSize > 0 && sampleSize < MIN_COHORT_SIZE_DEFAULT);
+      const rawSample = asNullableNumber(armObj.sampleSize ?? armObj.sampleCount ?? armObj.n);
+      const suppressed = Boolean(armObj.suppressed) || (rawSample != null && rawSample > 0 && rawSample < MIN_COHORT_SIZE_DEFAULT);
+      const sampleSize = suppressed ? null : rawSample != null ? Math.max(0, Math.floor(rawSample)) : null;
       arms.push({
         arm,
         label: asString(armObj.label) || humanizeSlug(arm),
@@ -744,7 +797,7 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
 
     const totalSampleSize =
       asNullableNumber(exp.totalSampleSize) ??
-      arms.reduce((acc, a) => acc + a.sampleSize, 0);
+      arms.reduce((acc, a) => acc + (a.sampleSize ?? 0), 0);
 
     items.push({
       id,
