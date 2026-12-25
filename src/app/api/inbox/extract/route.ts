@@ -1,4 +1,3 @@
-import dns from "node:dns/promises";
 import { NextRequest, NextResponse } from "next/server";
 import {
   callUpstreamInboxResolver,
@@ -9,7 +8,7 @@ import {
   inferPlatformAndType,
   validatePublicWebUrl,
 } from "@/lib/inbox-utils";
-import { isPrivateOrLocalIpLiteral } from "@/lib/shared-title";
+import { fetchPinnedPublicUrl } from "@/lib/pinned-public-fetch";
 import {
   authenticateWebGuestRequest,
   GuestAuthError,
@@ -19,61 +18,6 @@ export const runtime = "nodejs";
 
 const MAX_HTML_BYTES = 1_500_000;
 const MAX_REDIRECT_HOPS = 5;
-
-async function hostnameResolvesToPublicIp(hostname: string): Promise<boolean> {
-  const cleanHost =
-    hostname.startsWith("[") && hostname.endsWith("]")
-      ? hostname.slice(1, -1)
-      : hostname;
-  if (isPrivateOrLocalIpLiteral(cleanHost)) return false;
-  try {
-    const records = await dns.lookup(cleanHost, { all: true, verbatim: true });
-    if (!records || records.length === 0) return false;
-    return records.every((rec) => !isPrivateOrLocalIpLiteral(rec.address));
-  } catch {
-    return false;
-  }
-}
-
-async function fetchPublicWebPage(
-  initialUrl: URL
-): Promise<{ res: Response; finalUrl: URL } | null> {
-  let currentUrl = initialUrl;
-
-  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
-    const revalidated = validatePublicWebUrl(currentUrl.toString());
-    if (!revalidated) return null;
-    if (!(await hostnameResolvesToPublicIp(revalidated.hostname))) return null;
-
-    const res = await fetch(revalidated.toString(), {
-      headers: {
-        "User-Agent": "LaterboxWeb/1.0 (+https://laterbox.xyz)",
-        Accept: "text/html,application/xhtml+xml",
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(5000),
-    });
-
-    if (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get("location");
-      if (!location) return null;
-      let nextUrl: URL;
-      try {
-        nextUrl = new URL(location, revalidated);
-      } catch {
-        return null;
-      }
-      const nextValidated = validatePublicWebUrl(nextUrl.toString());
-      if (!nextValidated) return null;
-      currentUrl = nextValidated;
-      continue;
-    }
-
-    return { res, finalUrl: revalidated };
-  }
-
-  return null;
-}
 
 export async function POST(request: NextRequest) {
   let guestSession = null;
@@ -142,17 +86,30 @@ export async function POST(request: NextRequest) {
   const fallbackMeta = inferPlatformAndType(validated);
 
   try {
-    const fetched = await fetchPublicWebPage(validated);
+    const fetched = await fetchPinnedPublicUrl(validated, {
+      validateUrl: validatePublicWebUrl,
+      headers: {
+        "User-Agent": "LaterboxWeb/1.0 (+https://laterbox.xyz)",
+        Accept: "text/html,application/xhtml+xml",
+      },
+      maxRedirects: MAX_REDIRECT_HOPS,
+      timeoutMs: 5000,
+      maxBytes: MAX_HTML_BYTES,
+      truncateAtMaxBytes: true,
+    });
     if (!fetched) {
       return NextResponse.json(
         { error: "Unable to safely fetch that URL." },
         { status: 400 }
       );
     }
-    const { res, finalUrl } = fetched;
+    const { status, headers: responseHeaders, body: rawBody, finalUrl } = fetched;
 
-    const contentType = res.headers.get("content-type") || "";
-    if (!res.ok || !contentType.toLowerCase().includes("html")) {
+    const rawContentType = responseHeaders["content-type"];
+    const contentType = Array.isArray(rawContentType)
+      ? rawContentType[0] || ""
+      : rawContentType || "";
+    if (status < 200 || status >= 300 || !contentType.toLowerCase().includes("html")) {
       return NextResponse.json({
         ok: true,
         extracted: {
@@ -172,18 +129,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const reader = res.body?.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    if (reader) {
-      while (total < MAX_HTML_BYTES) {
-        const { done, value } = await reader.read();
-        if (done || !value) break;
-        chunks.push(value);
-        total += value.byteLength;
-      }
-    }
-    const html = Buffer.concat(chunks).toString("utf8");
+    const html = Buffer.from(rawBody).toString("utf8");
     const extracted = extractMetadataAndReaderFromHtml(html, finalUrl);
 
     return NextResponse.json({ ok: true, extracted });
