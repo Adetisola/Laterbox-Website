@@ -419,6 +419,35 @@ export function ControlCentreShell({
   const eiReqSeqRef = useRef<number>(0);
   const eiAbortRef = useRef<AbortController | null>(null);
 
+  const clearSessionAndWorkspace = useCallback((message: string | null = null) => {
+    analyticsAbortRef.current?.abort();
+    installsAbortRef.current?.abort();
+    statusAbortRef.current?.abort();
+    notifAbortRef.current?.abort();
+    watchRetentionAbortRef.current?.abort();
+    eiAbortRef.current?.abort();
+    try {
+      if (staleWorkspaceKeyRef.current) {
+        localStorage.removeItem(staleWorkspaceKeyRef.current);
+      }
+      localStorage.removeItem("laterbox-cc-stale-workspace-v1");
+    } catch {
+      // ignore storage cleanup errors
+    }
+    setOverview(null);
+    setPublished(null);
+    setDraftConfig(null);
+    setRevisions([]);
+    setAuditEvents([]);
+    setValidationResult(null);
+    setValidationErrors([]);
+    setBannerMessage(null);
+    setUsingStaleWorkspace(false);
+    setWorkspaceReadyUid(null);
+    setAuthError(message);
+    setPrincipal(null);
+  }, []);
+
   const triggerStatusRefresh = useCallback(
     async (range: StatusRange, force = false, silent = false) => {
       if (!principal || statusAutoRefreshInFlightRef.current) return;
@@ -445,7 +474,7 @@ export function ControlCentreShell({
       } catch (err) {
         const normalized = normalizeThrownError(err, "Failed refreshing system status.");
         if (normalized.isAuthError) {
-          setPrincipal(null);
+          clearSessionAndWorkspace(normalized.message);
         } else if (!silent) {
           setStatusError(normalized.message);
         }
@@ -454,7 +483,7 @@ export function ControlCentreShell({
         if (!silent) setStatusRefreshing(false);
       }
     },
-    [principal]
+    [principal, clearSessionAndWorkspace]
   );
 
   const handleSendTestWhatsAppAlert = useCallback(async () => {
@@ -470,14 +499,14 @@ export function ControlCentreShell({
     } catch (err) {
       const normalized = normalizeThrownError(err, "Failed sending test WhatsApp alert.");
       if (normalized.isAuthError) {
-        setPrincipal(null);
+        clearSessionAndWorkspace(normalized.message);
       } else {
         setTestAlertResult({ ok: false, message: normalized.message });
       }
     } finally {
       setSendingTestAlert(false);
     }
-  }, [principal, sendingTestAlert]);
+  }, [principal, sendingTestAlert, clearSessionAndWorkspace]);
 
   const loadSystemStatus = useCallback(
     async (range: StatusRange, silent = false, allowAutoRefresh = true) => {
@@ -506,8 +535,7 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading system status.");
         if (normalized.isAuthError) {
-          setAuthError(normalized.message);
-          setPrincipal(null);
+          clearSessionAndWorkspace(normalized.message);
         } else {
           setStatusError(normalized.message);
         }
@@ -515,7 +543,7 @@ export function ControlCentreShell({
         if (seq === statusReqSeqRef.current && !silent) setStatusLoading(false);
       }
     },
-    [principal, triggerStatusRefresh]
+    [principal, triggerStatusRefresh, clearSessionAndWorkspace]
   );
 
   const loadAnalytics = useCallback(
@@ -543,8 +571,7 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading analytics overview.");
         if (normalized.isAuthError) {
-          setAuthError(normalized.message);
-          setPrincipal(null);
+          clearSessionAndWorkspace(normalized.message);
         } else {
           setAnalyticsError(normalized.message);
         }
@@ -552,7 +579,7 @@ export function ControlCentreShell({
         if (seq === analyticsReqSeqRef.current && !silent) setAnalyticsLoading(false);
       }
     },
-    [principal]
+    [principal, clearSessionAndWorkspace]
   );
 
   const loadAnalyticsInstalls = useCallback(
@@ -583,8 +610,7 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading daily installation history.");
         if (normalized.isAuthError) {
-          setAuthError(normalized.message);
-          setPrincipal(null);
+          clearSessionAndWorkspace(normalized.message);
         } else {
           setInstallsError(normalized.message);
         }
@@ -592,7 +618,7 @@ export function ControlCentreShell({
         if (seq === installsReqSeqRef.current && !silent) setInstallsLoading(false);
       }
     },
-    [principal]
+    [principal, clearSessionAndWorkspace]
   );
 
   const loadTraffic = useCallback(
@@ -627,8 +653,7 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading backend traffic overview.");
         if (normalized.isAuthError) {
-          setAuthError(normalized.message);
-          setPrincipal(null);
+          clearSessionAndWorkspace(normalized.message);
         } else {
           setTrafficError(normalized.message);
         }
@@ -639,7 +664,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principal]
+    [principal, clearSessionAndWorkspace]
   );
 
   const loadNotifications = useCallback(
@@ -666,8 +691,7 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading notification metrics.");
         if (normalized.isAuthError) {
-          setAuthError(normalized.message);
-          setPrincipal(null);
+          clearSessionAndWorkspace(normalized.message);
         } else {
           setNotifError(normalized.message);
         }
@@ -675,7 +699,7 @@ export function ControlCentreShell({
         if (seq === notifReqSeqRef.current && !silent) setNotifLoading(false);
       }
     },
-    [principal]
+    [principal, clearSessionAndWorkspace]
   );
 
   const loadWatchRetention = useCallback(
@@ -717,8 +741,7 @@ export function ControlCentreShell({
           "Failed loading Watch & Retention metrics."
         );
         if (normalized.isAuthError) {
-          setAuthError(normalized.message);
-          setPrincipal(null);
+          clearSessionAndWorkspace(normalized.message);
         } else {
           setWatchRetentionError(normalized.message);
         }
@@ -728,7 +751,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principal]
+    [principal, clearSessionAndWorkspace]
   );
 
   const loadEiOverview = useCallback(
@@ -758,8 +781,7 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading EI 3.0 & Model Gateway metrics.");
         if (normalized.isAuthError) {
-          setAuthError(normalized.message);
-          setPrincipal(null);
+          clearSessionAndWorkspace(normalized.message);
         } else {
           setEiError(normalized.message);
         }
@@ -767,37 +789,8 @@ export function ControlCentreShell({
         if (seq === eiReqSeqRef.current && !silent) setEiLoading(false);
       }
     },
-    [principal]
+    [principal, clearSessionAndWorkspace]
   );
-
-  const clearSessionAndWorkspace = useCallback((message: string | null = null) => {
-    analyticsAbortRef.current?.abort();
-    installsAbortRef.current?.abort();
-    statusAbortRef.current?.abort();
-    notifAbortRef.current?.abort();
-    watchRetentionAbortRef.current?.abort();
-    eiAbortRef.current?.abort();
-    try {
-      if (staleWorkspaceKeyRef.current) {
-        localStorage.removeItem(staleWorkspaceKeyRef.current);
-      }
-      localStorage.removeItem("laterbox-cc-stale-workspace-v1");
-    } catch {
-      // ignore storage cleanup errors
-    }
-    setOverview(null);
-    setPublished(null);
-    setDraftConfig(null);
-    setRevisions([]);
-    setAuditEvents([]);
-    setValidationResult(null);
-    setValidationErrors([]);
-    setBannerMessage(null);
-    setUsingStaleWorkspace(false);
-    setWorkspaceReadyUid(null);
-    setAuthError(message);
-    setPrincipal(null);
-  }, []);
 
   const handleTriggerCatalogSync = useCallback(async () => {
     if (!principal || catalogSyncing) return;
@@ -869,9 +862,7 @@ export function ControlCentreShell({
           r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
       );
       if (wave1AuthFailure) {
-        setAuthError(normalizeThrownError(wave1AuthFailure.reason).message);
-        setWorkspaceReadyUid(null);
-        setPrincipal(null);
+        clearSessionAndWorkspace(normalizeThrownError(wave1AuthFailure.reason).message);
         return;
       }
 
@@ -944,9 +935,7 @@ export function ControlCentreShell({
           r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
       );
       if (wave2AuthFailure) {
-        setAuthError(normalizeThrownError(wave2AuthFailure.reason).message);
-        setWorkspaceReadyUid(null);
-        setPrincipal(null);
+        clearSessionAndWorkspace(normalizeThrownError(wave2AuthFailure.reason).message);
         return;
       }
 
@@ -988,9 +977,7 @@ export function ControlCentreShell({
     } catch (err) {
       const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
       if (normalized.isAuthError) {
-        setAuthError(normalized.message);
-        setWorkspaceReadyUid(null);
-        setPrincipal(null);
+        clearSessionAndWorkspace(normalized.message);
       } else {
         setBannerMessage({
           kind: normalized.isQuotaError ? "warning" : "danger",
@@ -1003,7 +990,7 @@ export function ControlCentreShell({
       setCheckingAuth(false);
       setLoadingWorkspace(false);
     }
-  }, []);
+  }, [clearSessionAndWorkspace]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

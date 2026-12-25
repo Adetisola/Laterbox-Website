@@ -138,18 +138,10 @@ export async function GET(req: NextRequest) {
       signal: AbortSignal.timeout(45_000),
     });
     if (!upstream.ok) {
-      const res = NextResponse.json(
+      return NextResponse.json(
         { detail: "Hero graphic could not be loaded." },
         { status: upstream.status }
       );
-      if (upstream.status === 401) {
-        const proto = req.headers.get("x-forwarded-proto") || req.nextUrl.protocol;
-        res.headers.set(
-          "Set-Cookie",
-          buildClearSessionCookieHeader(proto.includes("https"))
-        );
-      }
-      return res;
     }
     const rawContentType = (upstream.headers.get("content-type") || "image/png")
       .split(";")[0]
