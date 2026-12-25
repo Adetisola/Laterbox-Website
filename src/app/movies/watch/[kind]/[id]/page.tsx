@@ -57,8 +57,15 @@ export async function generateMetadata({
 }: WatchRouteProps): Promise<Metadata> {
   const { kind: rawKind, id: rawId } = await params;
   const kind = normalizeKind(rawKind);
-  const id = decodeURIComponent(rawId).trim();
-  if (!kind || !SAFE_ID_RE.test(id)) return { title: "Title Not Found" };
+  let id = "";
+  try {
+    id = decodeURIComponent(rawId).trim();
+  } catch {
+    return { title: "Title Not Found" };
+  }
+  if (!kind || id === "." || id.includes("..") || !SAFE_ID_RE.test(id)) {
+    return { title: "Title Not Found" };
+  }
   const detail = await fetchMovieDetails(id);
   if (!detail) {
     return {
@@ -77,8 +84,13 @@ export async function generateMetadata({
 export default async function MovieWatchPage({ params }: WatchRouteProps) {
   const { kind: rawKind, id: rawId } = await params;
   const kind = normalizeKind(rawKind);
-  const id = decodeURIComponent(rawId).trim();
-  if (!kind || !SAFE_ID_RE.test(id)) notFound();
+  let id = "";
+  try {
+    id = decodeURIComponent(rawId).trim();
+  } catch {
+    notFound();
+  }
+  if (!kind || id === "." || id.includes("..") || !SAFE_ID_RE.test(id)) notFound();
 
   const [ssrDetail, releaseResult] = await Promise.all([
     fetchMovieDetails(id),

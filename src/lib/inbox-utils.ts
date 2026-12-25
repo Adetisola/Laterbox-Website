@@ -67,6 +67,69 @@ export function pickInboxGradient(seed: string): string {
   return ACCENT_GRADIENTS[acc % ACCENT_GRADIENTS.length];
 }
 
+function isPrivateOrLocalHostBrowserSafe(hostOrIp: string): boolean {
+  let clean = hostOrIp.trim().toLowerCase();
+  if (clean.startsWith("[") && clean.endsWith("]")) {
+    clean = clean.slice(1, -1);
+  }
+  const zoneIdx = clean.indexOf("%");
+  if (zoneIdx !== -1) {
+    clean = clean.slice(0, zoneIdx);
+  }
+  if (!clean) return true;
+
+  if (
+    clean === "localhost" ||
+    clean.endsWith(".local") ||
+    clean.endsWith(".internal") ||
+    clean.endsWith(".localdomain")
+  ) {
+    return true;
+  }
+
+  // Obfuscated single integer / hex host literals (e.g., 2130706433 or 0x7f000001)
+  if (/^\d+$/.test(clean) || /^0x[0-9a-f]+$/i.test(clean)) {
+    return true;
+  }
+
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(clean);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) || // CGNAT 100.64.0.0/10
+      (a === 169 && b === 254) || // Link-local & cloud metadata
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    );
+  }
+
+  if (clean.includes(":")) {
+    if (
+      clean === "::" ||
+      clean === "::1" ||
+      clean === "0:0:0:0:0:0:0:1" ||
+      clean === "0:0:0:0:0:0:0:0"
+    ) {
+      return true;
+    }
+    if (clean.startsWith("fc") || clean.startsWith("fd")) return true;
+    if (/^fe[89ab][0-9a-f]?:/i.test(clean)) return true;
+    if (clean.startsWith("ff")) return true;
+    if (clean.includes("::ffff:") || /(?:^|:)ffff:/i.test(clean)) {
+      const mapped = clean.split(/ffff:/i).pop() || "";
+      return mapped.includes(".") ? isPrivateOrLocalHostBrowserSafe(mapped) : true;
+    }
+    return false;
+  }
+
+  return false;
+}
+
 export function validatePublicWebUrl(raw: string): URL | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -81,25 +144,12 @@ export function validatePublicWebUrl(raw: string): URL | null {
     }
     if (parsed.username || parsed.password) return null;
     const host = parsed.hostname.toLowerCase();
-    if (
-      !host ||
-      !host.includes(".") ||
-      host === "localhost" ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal")
-    ) {
+    const unbracketed =
+      host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+    if (!unbracketed || isPrivateOrLocalHostBrowserSafe(unbracketed)) {
       return null;
     }
-    if (
-      host === "::1" ||
-      host.startsWith("[::1]") ||
-      host.startsWith("127.") ||
-      host.startsWith("10.") ||
-      host.startsWith("192.168.") ||
-      host.startsWith("169.254.") ||
-      host.startsWith("0.") ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-    ) {
+    if (!unbracketed.includes(".") && !unbracketed.includes(":")) {
       return null;
     }
     return parsed;

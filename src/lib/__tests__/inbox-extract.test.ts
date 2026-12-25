@@ -7,6 +7,7 @@ import {
   inferPlatformAndType,
   validatePublicWebUrl,
 } from "../inbox-utils.ts";
+import { isPrivateOrLocalIpLiteral } from "../shared-title.ts";
 
 test("validatePublicWebUrl accepts public urls and blocks private or dangerous protocols", () => {
   const ok = validatePublicWebUrl("example.com/posts/calm-ui");
@@ -19,6 +20,16 @@ test("validatePublicWebUrl accepts public urls and blocks private or dangerous p
   assert.equal(validatePublicWebUrl("http://127.0.0.1/inbox"), null);
   assert.equal(validatePublicWebUrl("https://192.168.0.10/admin"), null);
   assert.equal(validatePublicWebUrl("https://10.2.3.4/secret"), null);
+  assert.equal(validatePublicWebUrl("https://100.64.0.1/internal"), null);
+  assert.equal(validatePublicWebUrl("https://[::1]/secret"), null);
+  assert.equal(validatePublicWebUrl("https://[fc00::1]/secret"), null);
+  assert.equal(validatePublicWebUrl("https://[fe80::1]/secret"), null);
+  assert.equal(validatePublicWebUrl("https://[::ffff:127.0.0.1]/secret"), null);
+  assert.equal(validatePublicWebUrl("https://[0:0:0:0:0:ffff:7f00:1]/secret"), null);
+  assert.equal(validatePublicWebUrl("https://2130706433/secret"), null);
+  assert.equal(isPrivateOrLocalIpLiteral("0:0:0:0:0:ffff:127.0.0.1"), true);
+  assert.equal(isPrivateOrLocalIpLiteral("0:0:0:0:0:ffff:7f00:1"), true);
+  assert.equal(isPrivateOrLocalIpLiteral("93.184.216.34"), false);
 });
 
 test("inferPlatformAndType maps YouTube, X, GitHub, and articles accurately", () => {

@@ -250,8 +250,8 @@ export function isPrivateOrLocalIpLiteral(hostOrIp: string): boolean {
     if (clean.startsWith("fc") || clean.startsWith("fd")) return true;
     if (/^fe[89ab][0-9a-f]?:/i.test(clean)) return true;
     if (clean.startsWith("ff")) return true;
-    if (clean.includes("::ffff:") || clean.startsWith("::ffff:")) {
-      const mapped = clean.split("::ffff:").pop() || "";
+    if (clean.includes("::ffff:") || clean.startsWith("::ffff:") || /(?:^|:)ffff:/i.test(clean)) {
+      const mapped = clean.split(/ffff:/i).pop() || "";
       return mapped.includes(".") ? isPrivateOrLocalIpLiteral(mapped) : true;
     }
     return false;

@@ -1,3 +1,4 @@
+import dns from "node:dns/promises";
 import { NextRequest, NextResponse } from "next/server";
 import {
   callUpstreamInboxResolver,
@@ -8,12 +9,71 @@ import {
   inferPlatformAndType,
   validatePublicWebUrl,
 } from "@/lib/inbox-utils";
+import { isPrivateOrLocalIpLiteral } from "@/lib/shared-title";
 import {
   authenticateWebGuestRequest,
   GuestAuthError,
 } from "@/lib/web-guest-auth";
 
+export const runtime = "nodejs";
+
 const MAX_HTML_BYTES = 1_500_000;
+const MAX_REDIRECT_HOPS = 5;
+
+async function hostnameResolvesToPublicIp(hostname: string): Promise<boolean> {
+  const cleanHost =
+    hostname.startsWith("[") && hostname.endsWith("]")
+      ? hostname.slice(1, -1)
+      : hostname;
+  if (isPrivateOrLocalIpLiteral(cleanHost)) return false;
+  try {
+    const records = await dns.lookup(cleanHost, { all: true, verbatim: true });
+    if (!records || records.length === 0) return false;
+    return records.every((rec) => !isPrivateOrLocalIpLiteral(rec.address));
+  } catch {
+    return false;
+  }
+}
+
+async function fetchPublicWebPage(
+  initialUrl: URL
+): Promise<{ res: Response; finalUrl: URL } | null> {
+  let currentUrl = initialUrl;
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    const revalidated = validatePublicWebUrl(currentUrl.toString());
+    if (!revalidated) return null;
+    if (!(await hostnameResolvesToPublicIp(revalidated.hostname))) return null;
+
+    const res = await fetch(revalidated.toString(), {
+      headers: {
+        "User-Agent": "LaterboxWeb/1.0 (+https://laterbox.xyz)",
+        Accept: "text/html,application/xhtml+xml",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) return null;
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(location, revalidated);
+      } catch {
+        return null;
+      }
+      const nextValidated = validatePublicWebUrl(nextUrl.toString());
+      if (!nextValidated) return null;
+      currentUrl = nextValidated;
+      continue;
+    }
+
+    return { res, finalUrl: revalidated };
+  }
+
+  return null;
+}
 
 export async function POST(request: NextRequest) {
   let guestSession = null;
@@ -82,30 +142,30 @@ export async function POST(request: NextRequest) {
   const fallbackMeta = inferPlatformAndType(validated);
 
   try {
-    const res = await fetch(validated.toString(), {
-      headers: {
-        "User-Agent": "LaterboxWeb/1.0 (+https://laterbox.xyz)",
-        Accept: "text/html,application/xhtml+xml",
-      },
-      redirect: "follow",
-      signal: AbortSignal.timeout(5000),
-    });
+    const fetched = await fetchPublicWebPage(validated);
+    if (!fetched) {
+      return NextResponse.json(
+        { error: "Unable to safely fetch that URL." },
+        { status: 400 }
+      );
+    }
+    const { res, finalUrl } = fetched;
 
     const contentType = res.headers.get("content-type") || "";
     if (!res.ok || !contentType.toLowerCase().includes("html")) {
       return NextResponse.json({
         ok: true,
         extracted: {
-          url: validated.toString(),
+          url: finalUrl.toString(),
           domain: fallbackMeta.domain,
           platform: fallbackMeta.platform,
           title: `Saved from ${fallbackMeta.domain}`,
-          description: validated.toString(),
+          description: finalUrl.toString(),
           thumbnailUrl: null,
           contentType: fallbackMeta.contentType,
           mediaReady: fallbackMeta.mediaReady,
           articleParagraphs: [
-            `Saved offline reference to ${validated.toString()}.`,
+            `Saved offline reference to ${finalUrl.toString()}.`,
           ],
           readMinutes: 1,
         },
@@ -124,7 +184,7 @@ export async function POST(request: NextRequest) {
       }
     }
     const html = Buffer.concat(chunks).toString("utf8");
-    const extracted = extractMetadataAndReaderFromHtml(html, validated);
+    const extracted = extractMetadataAndReaderFromHtml(html, finalUrl);
 
     return NextResponse.json({ ok: true, extracted });
   } catch {

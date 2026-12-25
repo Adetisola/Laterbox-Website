@@ -159,6 +159,23 @@ test("parseWatchPartyPreview strictly whitelists fields and drops unsafe values"
     parseWatchPartyPreview({ ...makePreview(), state: "UNKNOWN" }, VALID_TOKEN),
     null
   );
+
+  // Out-of-range Date timestamps are discarded rather than crashing Date.prototype.toISOString
+  const beforeOverflow = Date.now();
+  const overflowTs = parseWatchPartyPreview(
+    {
+      ...makePreview(),
+      scheduled_start_at_ms: 9_999_999_999_999_999,
+      server_time_ms: 9_999_999_999_999_999,
+    },
+    VALID_TOKEN
+  );
+  assert.equal(overflowTs?.scheduled_start_at_ms, null);
+  assert.ok(overflowTs);
+  assert.ok(
+    overflowTs.server_time_ms >= beforeOverflow &&
+      overflowTs.server_time_ms <= Date.now() + 5_000
+  );
 });
 
 test("buildWatchPartyNextMetadata produces clean OpenGraph/Twitter tags without passcodes", () => {

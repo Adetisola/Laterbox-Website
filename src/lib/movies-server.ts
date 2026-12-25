@@ -27,7 +27,7 @@ import {
   type VerifiedGuestSession,
 } from "./web-guest-auth.ts";
 
-const DEFAULT_MOVIEBOX_API_URL = "https://laterbox-moviebox-api.vercel.app";
+const DEFAULT_MOVIEBOX_API_URL = "https://api.laterbox.xyz";
 
 const FALLBACK_GRADIENTS = [
   "linear-gradient(145deg,#4B281B 0%,#1E1B1A 55%,#111010 100%)",

@@ -149,6 +149,9 @@ export function getSiteBaseUrl(): string {
   if (vercelHost) {
     return `https://${vercelHost}`;
   }
+  if (process.env.NODE_ENV === "production") {
+    return DEFAULT_PUBLIC_SITE_URL;
+  }
   return "http://localhost:3000";
 }
 

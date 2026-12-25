@@ -73,8 +73,15 @@ function asNonNegativeInt(raw: unknown): number {
   return Math.floor(raw);
 }
 
+const MAX_VALID_DATE_MS = 8_640_000_000_000_000;
+
 function asTimestampMs(raw: unknown): number | null {
-  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) {
+  if (
+    typeof raw !== "number" ||
+    !Number.isFinite(raw) ||
+    raw <= 0 ||
+    raw > MAX_VALID_DATE_MS
+  ) {
     return null;
   }
   return Math.round(raw);

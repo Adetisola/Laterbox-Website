@@ -69,7 +69,11 @@ export function WatchPartyLocalTime({
     getServerSnapshot
   );
 
-  const iso = new Date(scheduledStartAtMs).toISOString();
+  const date = new Date(scheduledStartAtMs);
+  if (!Number.isFinite(scheduledStartAtMs) || Number.isNaN(date.getTime())) {
+    return null;
+  }
+  const iso = date.toISOString();
   const display = formatDateTime(scheduledStartAtMs, !mounted);
   const statusHint = mounted
     ? formatCompactStatus(scheduledStartAtMs, serverTimeMs ?? scheduledStartAtMs, state)
