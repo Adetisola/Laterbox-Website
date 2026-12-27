@@ -759,7 +759,10 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
       const arm = asString(armObj.arm || armObj.id || armObj.name);
       if (!arm) continue;
       const rawSample = asNullableNumber(armObj.sampleSize ?? armObj.sampleCount ?? armObj.n);
-      const suppressed = Boolean(armObj.suppressed) || (rawSample != null && rawSample > 0 && rawSample < MIN_COHORT_SIZE_DEFAULT);
+      // Privacy suppression uses the arm's cohort floor (default 10), not the
+      // experiment-level statistical confidence target (minSampleSize, e.g. 100).
+      const armMinCohort = Math.max(1, Math.floor(asNumber(armObj.minCohortSize, MIN_COHORT_SIZE_DEFAULT)));
+      const suppressed = Boolean(armObj.suppressed) || (rawSample != null && rawSample > 0 && rawSample < armMinCohort);
       const sampleSize = suppressed ? null : rawSample != null ? Math.max(0, Math.floor(rawSample)) : null;
       arms.push({
         arm,
