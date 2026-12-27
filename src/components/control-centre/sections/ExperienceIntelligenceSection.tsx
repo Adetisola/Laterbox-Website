@@ -306,6 +306,7 @@ export function ExperienceIntelligenceSection({
               type="button"
               role="switch"
               aria-checked={!draftIntel.globalPaused}
+              aria-label="Global Model Gateway execution enabled"
               onClick={() => {
                 const nextPaused = !draftIntel.globalPaused;
                 updateIntel((curr) => ({

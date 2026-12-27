@@ -721,7 +721,12 @@ export function ControlCentreShell({
           ),
           adminFetch<unknown>(`analytics/experiments?days=${days}`, {
             signal: controller.signal,
-          }).catch(() => null),
+          }).catch((expErr) => {
+            if (expErr instanceof Error && expErr.name === "AbortError") throw expErr;
+            const norm = normalizeThrownError(expErr, "Failed loading experiments.");
+            if (norm.isAuthError) throw expErr;
+            return null;
+          }),
         ]);
         if (seq !== watchRetentionReqSeqRef.current) return;
         lastWatchRetentionFetchAtRef.current = Date.now();
@@ -770,7 +775,12 @@ export function ControlCentreShell({
           adminFetch<EiAdminOverview>(`ei/overview${refreshParam}`, { signal: controller.signal }),
           adminFetch<import("@/lib/control-centre/types").EiCatalogStatusResponse>("ei/catalog/status", {
             signal: controller.signal,
-          }).catch(() => null),
+          }).catch((catErr) => {
+            if (catErr instanceof Error && catErr.name === "AbortError") throw catErr;
+            const norm = normalizeThrownError(catErr, "Failed loading catalog status.");
+            if (norm.isAuthError) throw catErr;
+            return null;
+          }),
         ]);
         if (seq !== eiReqSeqRef.current) return;
         setEiData(ovRes);

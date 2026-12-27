@@ -482,7 +482,9 @@ export function AnalyticsSection({
             </p>
           ) : (
             <div className="space-y-2.5">
-              {performanceSummary.map((metric) => (
+              {performanceSummary.map((metric) => {
+                const unitSuffix = metric.id.endsWith("_count") ? "" : "ms";
+                return (
                 <div
                   key={metric.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 px-3 py-2 text-xs"
@@ -497,26 +499,29 @@ export function AnalyticsSection({
                   </div>
                   <div className="flex items-center gap-3 font-mono-meta text-[11px] shrink-0">
                     <span className="text-[var(--text-secondary)]">
-                      Avg <strong className="text-[var(--text-primary)]">{formatCount(metric.avgMs)}ms</strong>
+                      Avg <strong className="text-[var(--text-primary)]">{formatCount(metric.avgMs)}{unitSuffix}</strong>
                     </span>
                     <span
                       className="text-[var(--text-secondary)]"
                       title={
                         metric.p95IsApproximate
-                          ? "Estimated upper bound from bounded latency histogram buckets"
+                          ? metric.id.endsWith("_count")
+                            ? "Estimated upper bound from bounded count histogram buckets"
+                            : "Estimated upper bound from bounded latency histogram buckets"
                           : undefined
                       }
                     >
                       p95{" "}
                       <strong className="text-[var(--text-primary)]">
                         {metric.p95Ms !== null && metric.p95Ms !== undefined
-                          ? `${metric.p95IsApproximate ? "~" : ""}${formatCount(metric.p95Ms)}ms`
+                          ? `${metric.p95IsApproximate ? "~" : ""}${formatCount(metric.p95Ms)}${unitSuffix}`
                           : "—"}
                       </strong>
                     </span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </SectionCard>

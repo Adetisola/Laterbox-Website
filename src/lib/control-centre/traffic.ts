@@ -43,6 +43,7 @@ export const TRAFFIC_SERVICE_COLORS: Record<string, string> = {
   notifications: "#2E7D32", // Forest green
   app_core_config: "#57534E", // Warm slate
   analytics_telemetry: "#6366F1", // Indigo
+  watch_party: "#DB2777", // Rose
   other_unclassified: "#9CA3AF", // Neutral gray
 };
 

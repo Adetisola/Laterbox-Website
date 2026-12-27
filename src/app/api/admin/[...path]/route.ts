@@ -89,11 +89,17 @@ async function handleProxy(
       };
     }
 
+    const responseHeaders: Record<string, string> = {
+      "Cache-Control": "no-store",
+    };
+    const retryAfter = upstream.headers.get("retry-after");
+    if (retryAfter) {
+      responseHeaders["Retry-After"] = retryAfter;
+    }
+
     const res = NextResponse.json(jsonBody, {
       status: upstream.status,
-      headers: {
-        "Cache-Control": "no-store",
-      },
+      headers: responseHeaders,
     });
 
     if (upstream.status === 401) {

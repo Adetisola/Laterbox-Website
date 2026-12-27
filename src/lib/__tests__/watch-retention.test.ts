@@ -423,6 +423,25 @@ test("normalizeWatchRetentionOverview parses exact Laterbox-API backend payload 
   assert.equal(normalized.dataQuality.storageBackendLabel, "SQLite WAL");
 });
 
+test("normalizeExperimentsResponse enforces per-arm minCohortSize separately from experiment minSampleSize", () => {
+  const res = normalizeExperimentsResponse({
+    items: [
+      {
+        id: "exp_privacy",
+        minSampleSize: 200,
+        arms: [
+          { arm: "control", minCohortSize: 15, sampleSize: 14, rate: 0.2 },
+          { arm: "treatment", minCohortSize: 15, sampleSize: 15, rate: 0.3 },
+        ],
+      },
+    ],
+  });
+  assert.equal(res.items[0].arms[0].suppressed, true);
+  assert.equal(res.items[0].arms[0].primaryRate, null);
+  assert.equal(res.items[0].arms[1].suppressed, false);
+  assert.equal(res.items[0].arms[1].primaryRate, 0.3);
+});
+
 test("experiment confidence badge distinguishes Insufficient sample, Directional, and Ready", () => {
   assert.deepEqual(getExperimentConfidenceBadge(45, 100), {
     label: "Insufficient sample",
