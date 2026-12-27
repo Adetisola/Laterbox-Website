@@ -131,7 +131,7 @@ export function OverviewSection({
       ? "Some online services are paused"
       : pausedFeatureCount > 0
       ? "Operating with paused features"
-      : "Laterbox is operating normally";
+      : "All app features enabled";
 
   const operatingTone: "success" | "warning" | "danger" =
     effectiveMaintenanceActive && effectiveMaintenanceMode === "full"
@@ -145,7 +145,9 @@ export function OverviewSection({
       ? "Maintenance Active"
       : effectiveMaintenanceActive
       ? "Partial Maintenance"
-      : "Running Normally";
+      : pausedFeatureCount > 0
+      ? "Partial Config"
+      : "Features Enabled";
 
   const minRequiredVersionLabel = describeVersionRequirement(
     overview.versionPolicy.minimumSupportedVersionCode,
