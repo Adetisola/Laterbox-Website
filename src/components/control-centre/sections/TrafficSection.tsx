@@ -611,7 +611,7 @@ export function TrafficSection({
                   colorVar="var(--status-success)"
                 />
                 <StatusBarRow
-                  label="3xx Redirects"
+                  label="3xx Not Modified / Redirect"
                   count={data.statusBreakdown["3xx"]}
                   total={statusTotal}
                   colorVar="var(--status-info)"

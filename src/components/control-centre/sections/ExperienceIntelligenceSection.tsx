@@ -1413,7 +1413,12 @@ export function ExperienceIntelligenceSection({
                       {route.thinkingLevel ? ` · ${route.thinkingLevel}` : ""}
                     </td>
                     <td className="py-2.5 pl-3 text-right font-mono-meta text-[var(--text-primary)]">
-                      {formatNumber(gateway?.taskCounts?.[taskName] ?? 0)}
+                      <span>{formatNumber(gateway?.taskCounts?.[taskName] ?? 0)}</span>
+                      {(gateway?.taskErrorCounts?.[taskName] ?? 0) > 0 && (
+                        <span className="ml-1.5 text-[11px] font-medium text-[var(--status-danger)]">
+                          ({formatNumber(gateway?.taskErrorCounts?.[taskName] ?? 0)} err)
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}

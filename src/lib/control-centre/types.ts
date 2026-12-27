@@ -625,6 +625,7 @@ export interface EiGatewayOverview {
   openCircuits: Record<string, number>;
   errorCounts: Record<string, number>;
   taskCounts: Record<string, number>;
+  taskErrorCounts?: Record<string, number>;
   taskCostsUsd?: Record<string, number>;
   telemetryScope?: string;
   costIsEstimated?: boolean;
