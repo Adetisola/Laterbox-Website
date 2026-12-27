@@ -637,13 +637,44 @@ export async function fetchMovieSuggestions(
         query: `q=${encodeURIComponent(clean)}`,
       }
     );
-    const itemsRaw = Array.isArray(raw?.items)
-      ? (raw.items as Record<string, unknown>[])
-      : null;
-    if (itemsRaw) {
-      const parsed = itemsRaw
-        .map((item) => parseSubjectSummary(item))
-        .filter((x): x is MovieTitleSummary => Boolean(x));
+    // Laterbox-API GET /search/suggest returns {"suggestions": [{"title", "slug", "subject_id"}]}.
+    const suggestionsRaw = Array.isArray(raw?.suggestions)
+      ? (raw.suggestions as Record<string, unknown>[])
+      : Array.isArray(raw?.items)
+        ? (raw.items as Record<string, unknown>[])
+        : null;
+    if (suggestionsRaw) {
+      const parsed: MovieTitleSummary[] = [];
+      for (const item of suggestionsRaw) {
+        if (!item || typeof item !== "object") continue;
+        const asSummary = parseSubjectSummary(item);
+        if (asSummary) {
+          parsed.push(asSummary);
+          continue;
+        }
+        const title = typeof item.title === "string" ? item.title.trim() : "";
+        if (!title) continue;
+        const subjectId =
+          typeof item.subject_id === "string" ? item.subject_id.trim() : "";
+        const slug = typeof item.slug === "string" ? item.slug.trim() : "";
+        const id = subjectId || `kw:${slug || title.toLowerCase().replace(/\s+/g, "-")}`;
+        parsed.push({
+          id,
+          kind: "movie",
+          title,
+          detailPath: slug || undefined,
+          posterUrl: "",
+          backdropUrl: "",
+          genres: [],
+          rating: null,
+          releaseYear: null,
+          durationMinutes: null,
+          seasonsCount: null,
+          episodesCount: null,
+          summary: "",
+          sourceBadge: "Laterbox Catalogue",
+        });
+      }
       if (parsed.length > 0) return parsed.slice(0, 6);
     }
   }

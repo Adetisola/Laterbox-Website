@@ -69,8 +69,9 @@ export function buildCanonicalRequest(
 }
 
 /**
- * Canonicalizes a query string for signing. Keys and values are
- * percent-encoded, sorted by key then value, and joined with &.
+ * Canonicalizes a query string for signing. Decoded key/value pairs are sorted
+ * by key then value, percent-encoded (matching Python quote(safe="!'()*")),
+ * and joined with &.
  */
 export function canonicalizeQuery(query: string): string {
   if (!query || !query.trim()) return "";
@@ -78,13 +79,15 @@ export function canonicalizeQuery(query: string): string {
   const params = new URLSearchParams(query);
   const entries: Array<[string, string]> = [];
   for (const [key, value] of params) {
-    entries.push([encodeURIComponent(key), encodeURIComponent(value)]);
+    entries.push([key, value]);
   }
   entries.sort(([aKey, aVal], [bKey, bVal]) => {
     if (aKey !== bKey) return aKey < bKey ? -1 : 1;
     return aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
   });
-  return entries.map(([k, v]) => `${k}=${v}`).join("&");
+  return entries
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join("&");
 }
 
 /**

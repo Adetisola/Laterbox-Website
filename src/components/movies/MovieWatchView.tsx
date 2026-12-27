@@ -98,6 +98,8 @@ export function MovieWatchView({
   const [isSaved, setIsSaved] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const resumeSeekRef = useRef<number | null>(null);
+  const episodeReqSeqRef = useRef(0);
+  const episodeAbortRef = useRef<AbortController | null>(null);
 
   const isEpisodic = detail.kind !== "movie";
 
@@ -150,6 +152,8 @@ export function MovieWatchView({
           if (detailRes.ok && active) {
             resolvedDetail = (await detailRes.json()) as MediaDetails;
             setDetail(resolvedDetail);
+          } else if (!detailRes.ok && active && needsLiveHydration) {
+            setStreamErrorNotice("Could not load title details right now. Please try again.");
           }
           const sp = new URLSearchParams({
             kind: resolvedDetail.kind,
@@ -171,6 +175,9 @@ export function MovieWatchView({
             }
             setFailedSourceIds({});
             setStreamErrorNotice(null);
+          } else if (!streamRes.ok && active) {
+            setPlayback(null);
+            setStreamErrorNotice("Playback sources are temporarily unavailable for this title.");
           }
         } catch (err) {
           if (active && err instanceof LaterboxApiClientError) {
@@ -286,6 +293,11 @@ export function MovieWatchView({
 
   // Switch episode cleanly
   async function handleSelectEpisode(nextSeason: number, nextEp: number) {
+    episodeAbortRef.current?.abort();
+    const controller = new AbortController();
+    episodeAbortRef.current = controller;
+    const seq = ++episodeReqSeqRef.current;
+
     setSeasonNumber(nextSeason);
     setEpisodeNumber(nextEp);
     setLoadingEpisode(true);
@@ -297,10 +309,13 @@ export function MovieWatchView({
       });
       if (detail.detailPath) sp.set("detailPath", detail.detailPath);
       const res = await laterboxAuthenticatedFetch(
-        `/api/movies/stream/${encodeURIComponent(detail.id)}?${sp.toString()}`
+        `/api/movies/stream/${encodeURIComponent(detail.id)}?${sp.toString()}`,
+        { signal: controller.signal }
       );
+      if (seq !== episodeReqSeqRef.current) return;
       if (res.ok) {
         const next = (await res.json()) as PlaybackResolution;
+        if (seq !== episodeReqSeqRef.current) return;
         setPlayback(next);
         setSelectedSourceId(next.sources[0]?.id ?? "");
         setFailedSourceIds({});
@@ -310,13 +325,23 @@ export function MovieWatchView({
           videoRef.current.currentTime = 0;
         }
         showToast(`Loaded S${nextSeason} · E${nextEp}`);
+      } else {
+        setPlayback(null);
+        setSelectedSourceId("");
+        setStreamErrorNotice(`Could not load S${nextSeason} · E${nextEp}. Please try again.`);
       }
     } catch (err) {
+      if (seq !== episodeReqSeqRef.current) return;
+      if (err instanceof Error && err.name === "AbortError") return;
       if (err instanceof LaterboxApiClientError) {
+        setPlayback(null);
+        setSelectedSourceId("");
         setStreamErrorNotice(err.message);
       }
     } finally {
-      setLoadingEpisode(false);
+      if (seq === episodeReqSeqRef.current) {
+        setLoadingEpisode(false);
+      }
     }
   }
 
@@ -385,6 +410,9 @@ export function MovieWatchView({
   // Keyboard shortcuts
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&

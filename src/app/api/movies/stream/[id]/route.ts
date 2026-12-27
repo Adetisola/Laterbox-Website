@@ -34,14 +34,14 @@ export async function GET(
       rawKind === "movie" || rawKind === "tv_series" || rawKind === "short_drama"
         ? rawKind
         : undefined;
-    const season = Math.max(
-      1,
-      Math.min(100, Number(sp.get("season") || "1") || 1)
-    );
-    const episode = Math.max(
-      1,
-      Math.min(500, Number(sp.get("episode") || "1") || 1)
-    );
+    const parsedSeason = Math.floor(Number(sp.get("season") || "1"));
+    const season = Number.isFinite(parsedSeason)
+      ? Math.max(1, Math.min(100, parsedSeason))
+      : 1;
+    const parsedEpisode = Math.floor(Number(sp.get("episode") || "1"));
+    const episode = Number.isFinite(parsedEpisode)
+      ? Math.max(1, Math.min(500, parsedEpisode))
+      : 1;
     const detailPath = sp.get("detailPath");
 
     const resolved = await resolveMoviePlayback(

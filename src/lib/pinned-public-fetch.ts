@@ -143,6 +143,12 @@ async function readResponseBodyBounded(
     source.on("error", (err) => {
       finishErr(err);
     });
+
+    res.on("close", () => {
+      if (!res.complete) {
+        finishNull();
+      }
+    });
   });
 }
 

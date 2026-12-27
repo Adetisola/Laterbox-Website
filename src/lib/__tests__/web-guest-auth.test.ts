@@ -5,6 +5,7 @@ import {
   authenticateWebGuestRequest,
   buildUpstreamGuestHeaders,
   enforceGuestRateLimit,
+  extractClientIp,
   GuestAuthError,
   resetGuestAuthRateLimitsForTesting,
   verifyFirebaseAnonymousIdToken,
@@ -266,4 +267,24 @@ test("enforceGuestRateLimit applies endpoint-specific quotas per UID and IP", ()
       err.status === 429 &&
       err.code === "guest_rate_limited"
   );
+});
+
+test("extractClientIp ignores spoofed x-vercel-forwarded-for outside Vercel", () => {
+  const prev = process.env.VERCEL;
+  delete process.env.VERCEL;
+  try {
+    const h = new Headers({
+      "x-vercel-forwarded-for": "1.2.3.4",
+      "x-real-ip": "203.0.113.99",
+    });
+    assert.equal(extractClientIp(h), "203.0.113.99");
+    const hXff = new Headers({
+      "x-vercel-forwarded-for": "1.2.3.4",
+      "x-forwarded-for": "198.51.100.10, 203.0.113.77",
+    });
+    assert.equal(extractClientIp(hXff), "203.0.113.77");
+  } finally {
+    if (prev === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prev;
+  }
 });

@@ -105,14 +105,19 @@ function pruneBuckets(map: Map<string, number[]>, cutoff: number): void {
 }
 
 export function extractClientIp(headers: Headers): string {
-  const vercelFwd = (headers.get("x-vercel-forwarded-for") || "")
-    .split(",")[0]
-    .trim();
-  if (vercelFwd) return vercelFwd;
+  if (process.env.VERCEL === "1") {
+    const vercelFwd = (headers.get("x-vercel-forwarded-for") || "")
+      .split(",")[0]
+      .trim();
+    if (vercelFwd) return vercelFwd;
+  }
   const realIp = (headers.get("x-real-ip") || "").trim();
   if (realIp) return realIp;
-  const xff = (headers.get("x-forwarded-for") || "").split(",")[0].trim();
-  if (xff) return xff;
+  const xffParts = (headers.get("x-forwarded-for") || "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (xffParts.length > 0) return xffParts[xffParts.length - 1];
   return "local";
 }
 
