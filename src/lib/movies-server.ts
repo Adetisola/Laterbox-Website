@@ -660,19 +660,24 @@ export async function fetchMovieSuggestions(
         const id = subjectId || `kw:${slug || title.toLowerCase().replace(/\s+/g, "-")}`;
         parsed.push({
           id,
+          providerId: "moviebox",
           kind: "movie",
           title,
-          detailPath: slug || undefined,
-          posterUrl: "",
-          backdropUrl: "",
-          genres: [],
-          rating: null,
           releaseYear: null,
+          rating: null,
           durationMinutes: null,
-          seasonsCount: null,
-          episodesCount: null,
+          runtimeLabel: "",
+          posterUrl: null,
+          backdropUrl: null,
+          accentGradient: pickGradient(id + title),
+          genres: [],
           summary: "",
-          sourceBadge: "Laterbox Catalogue",
+          country: null,
+          detailPath: slug || null,
+          sourceBadge: "Laterbox",
+          seasonsCount: 0,
+          episodesCount: 0,
+          cast: [],
         });
       }
       if (parsed.length > 0) return parsed.slice(0, 6);
