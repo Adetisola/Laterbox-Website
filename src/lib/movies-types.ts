@@ -67,6 +67,7 @@ export interface SeasonSummary {
 export interface DubOption {
   id: string;
   label: string;
+  detailPath?: string | null;
 }
 
 export interface MediaDetails extends MovieTitleSummary {

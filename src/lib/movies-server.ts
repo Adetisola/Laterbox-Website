@@ -145,11 +145,16 @@ export function parseSubjectSummary(
   const backdropUrl =
     rawBackdrop && isSafePublicMediaUrl(rawBackdrop) ? rawBackdrop : posterUrl;
 
-  const durationSec = asNumber(obj.duration);
+  const durationSec = asNumber(obj.duration_sec ?? obj.duration);
+  const runtimeMin = asNumber(obj.runtime_minutes ?? obj.durationMinutes);
   const durationMinutes =
-    durationSec && durationSec > 60
+    runtimeMin && runtimeMin > 0
+      ? Math.round(runtimeMin)
+      : durationSec && durationSec > 60
       ? Math.round(durationSec / 60)
-      : asNumber(obj.durationMinutes) || (kind === "movie" ? 105 : 42);
+      : kind === "movie"
+      ? 105
+      : 42;
 
   const rating = asNumber(obj.imdbRatingValue ?? obj.imdb_rating ?? obj.rating);
   const genreStr = asString(obj.genre) || "";
@@ -178,7 +183,7 @@ export function parseSubjectSummary(
     genres: genres.slice(0, 4),
     summary: asString(obj.description) || asString(obj.overview) || "",
     country: asString(obj.countryName ?? obj.country),
-    detailPath: asString(obj.detailPath ?? obj.detail_path),
+    detailPath: asString(obj.detailPath ?? obj.detail_path ?? obj.slug),
     sourceBadge: "Laterbox",
     seasonsCount: asNumber(obj.seasonsCount) ?? (kind === "movie" ? 0 : 1),
     episodesCount: asNumber(obj.episodesCount) ?? (kind === "movie" ? 0 : 8),
@@ -549,8 +554,49 @@ export async function fetchMoviesCatalogue(
   const genre = (options.genre ?? "").trim();
 
   if (guestSession) {
+    const sortWire =
+      sort === "top_rated"
+        ? "Rating"
+        : sort === "newest"
+        ? "Latest"
+        : "Hottest";
+
+    const fetchListing = async (endpoint: "/movies" | "/tv-series") => {
+      const params = new URLSearchParams({
+        sort: sortWire,
+        page: String(options.page ?? 1),
+      });
+      if (genre && genre !== "all") params.set("genre", genre);
+      const raw = await fetchUpstreamWithGuestSession(
+        `${endpoint}?${params.toString()}`,
+        guestSession,
+        {
+          method: "GET",
+          path: endpoint,
+          query: params.toString(),
+        }
+      );
+      if (!raw) return null;
+      const dataObj =
+        raw.data && typeof raw.data === "object"
+          ? (raw.data as Record<string, unknown>)
+          : raw;
+      const list = Array.isArray(dataObj?.items)
+        ? (dataObj.items as Record<string, unknown>[])
+        : Array.isArray(dataObj?.subjectList)
+        ? (dataObj.subjectList as Record<string, unknown>[])
+        : null;
+      if (!list) return null;
+      return list
+        .map((item) => parseSubjectSummary(item))
+        .filter((x): x is MovieTitleSummary => Boolean(x));
+    };
+
     if (q) {
-      const params = new URLSearchParams({ q });
+      const params = new URLSearchParams({
+        q,
+        page: String(options.page ?? 1),
+      });
       const raw = await fetchUpstreamWithGuestSession(
         `/search?${params.toString()}`,
         guestSession,
@@ -566,51 +612,54 @@ export async function fetchMoviesCatalogue(
         ? (raw.results as Record<string, unknown>[])
         : null;
       if (list) {
-        const items = list
+        let items = list
           .map((item) => parseSubjectSummary(item))
           .filter((x): x is MovieTitleSummary => Boolean(x));
-        if (items.length > 0) {
-          return { items, sourceBadge: "Laterbox" };
+        if (kind !== "all") {
+          items = items.filter((item) =>
+            kind === "short_drama"
+              ? item.kind === "short_drama" || item.kind === "tv_series"
+              : item.kind === kind
+          );
         }
+        if (genre && genre !== "all") {
+          const gLower = genre.toLowerCase();
+          items = items.filter((item) =>
+            item.genres.some((g) => g.toLowerCase() === gLower)
+          );
+        }
+        return { items, sourceBadge: "Laterbox" };
       }
     } else if (kind === "movie" || kind === "tv_series") {
-      const sortWire =
-        sort === "top_rated"
-          ? "Rating"
-          : sort === "newest"
-          ? "Latest"
-          : "Hottest";
-      const params = new URLSearchParams({
-        sort: sortWire,
-        page: String(options.page ?? 1),
-      });
-      if (genre && genre !== "all") params.set("genre", genre);
-      const endpoint = kind === "movie" ? "/movies" : "/tv-series";
-      const raw = await fetchUpstreamWithGuestSession(
-        `${endpoint}?${params.toString()}`,
-        guestSession,
-        {
-          method: "GET",
-          path: endpoint,
-          query: params.toString(),
+      const items = await fetchListing(kind === "movie" ? "/movies" : "/tv-series");
+      if (items !== null) {
+        return { items, sourceBadge: "Laterbox" };
+      }
+    } else if (kind === "all") {
+      const [movies, series] = await Promise.all([
+        fetchListing("/movies"),
+        fetchListing("/tv-series"),
+      ]);
+      if (movies !== null || series !== null) {
+        const mList = movies ?? [];
+        const sList = series ?? [];
+        const merged: MovieTitleSummary[] = [];
+        const seen = new Set<string>();
+        const maxLen = Math.max(mList.length, sList.length);
+        for (let i = 0; i < maxLen; i += 1) {
+          for (const candidate of [mList[i], sList[i]]) {
+            if (candidate && !seen.has(candidate.id)) {
+              seen.add(candidate.id);
+              merged.push(candidate);
+            }
+          }
         }
-      );
-      const dataObj =
-        raw?.data && typeof raw.data === "object"
-          ? (raw.data as Record<string, unknown>)
-          : raw;
-      const list = Array.isArray(dataObj?.items)
-        ? (dataObj.items as Record<string, unknown>[])
-        : Array.isArray(dataObj?.subjectList)
-        ? (dataObj.subjectList as Record<string, unknown>[])
-        : null;
-      if (list) {
-        const items = list
-          .map((item) => parseSubjectSummary(item))
-          .filter((x): x is MovieTitleSummary => Boolean(x));
-        if (items.length > 0) {
-          return { items, sourceBadge: "Laterbox" };
-        }
+        return { items: merged, sourceBadge: "Laterbox" };
+      }
+    } else if (kind === "short_drama") {
+      const series = await fetchListing("/tv-series");
+      if (series !== null) {
+        return { items: series, sourceBadge: "Laterbox" };
       }
     }
   }
@@ -686,6 +735,152 @@ export async function fetchMovieSuggestions(
   return getFallbackSuggestions(clean);
 }
 
+export function parseMovieBoxDetailPayload(
+  raw: Record<string, unknown>
+): MediaDetails | null {
+  const subject =
+    raw.subject && typeof raw.subject === "object"
+      ? (raw.subject as Record<string, unknown>)
+      : raw;
+  const summary = parseSubjectSummary(subject);
+  if (!summary) return null;
+
+  // Parse real cast list from Laterbox-API `stars` array
+  const rawStars = Array.isArray(raw.stars)
+    ? raw.stars
+    : Array.isArray(subject.stars)
+    ? subject.stars
+    : [];
+  const castSeen = new Set<string>();
+  const cast: string[] = [];
+  for (const star of rawStars) {
+    if (!star || typeof star !== "object") continue;
+    const name = asString((star as Record<string, unknown>).name);
+    if (name && !castSeen.has(name.toLowerCase())) {
+      castSeen.add(name.toLowerCase());
+      cast.push(name);
+      if (cast.length >= 16) break;
+    }
+  }
+
+  // Parse real audio dubs from Laterbox-API `dubs` array
+  const rawDubs = Array.isArray(raw.dubs)
+    ? raw.dubs
+    : Array.isArray(subject.dubs)
+    ? subject.dubs
+    : [];
+  const dubSeen = new Set<string>();
+  const dubOptions: { id: string; label: string; detailPath?: string | null }[] = [];
+  for (const entry of rawDubs) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    const dubId = asString(rec.subject_id ?? rec.subjectId);
+    const label = asString(rec.lang_name ?? rec.lanName ?? rec.language);
+    if (!dubId || !label || dubSeen.has(dubId)) continue;
+    dubSeen.add(dubId);
+    dubOptions.push({
+      id: dubId,
+      label,
+      detailPath: asString(rec.detail_path ?? rec.detailPath),
+    });
+  }
+  if (dubOptions.length === 0) {
+    dubOptions.push({
+      id: summary.id,
+      label: "Original",
+      detailPath: summary.detailPath,
+    });
+  } else if (!dubSeen.has(summary.id)) {
+    const baseLang =
+      asString(subject.original_language ?? subject.audio_language ?? subject.language) ||
+      "Original";
+    dubOptions.unshift({
+      id: summary.id,
+      label: baseLang,
+      detailPath: summary.detailPath,
+    });
+  }
+
+  // Parse real seasons & episode numbers from Laterbox-API `seasons` array
+  const rawSeasons = Array.isArray(raw.seasons)
+    ? raw.seasons
+    : Array.isArray(subject.seasons)
+    ? subject.seasons
+    : [];
+  const parsedSeasons: SeasonSummary[] = [];
+  if (summary.kind !== "movie") {
+    for (const sEntry of rawSeasons) {
+      if (!sEntry || typeof sEntry !== "object") continue;
+      const rec = sEntry as Record<string, unknown>;
+      const seasonNumber = asNumber(rec.season ?? rec.se);
+      if (!seasonNumber || seasonNumber <= 0) continue;
+
+      const rawAllEp = Array.isArray(rec.all_ep)
+        ? rec.all_ep
+            .map((n) => asNumber(n))
+            .filter((n): n is number => n !== null && n > 0)
+            .sort((a, b) => a - b)
+        : [];
+      const explicitCount = asNumber(rec.episode_count ?? rec.maxEp) ?? 0;
+      const epNumbers =
+        rawAllEp.length > 0
+          ? Array.from(new Set(rawAllEp))
+          : explicitCount > 0
+          ? Array.from({ length: Math.min(500, explicitCount) }, (_, i) => i + 1)
+          : [];
+      if (epNumbers.length === 0) continue;
+
+      parsedSeasons.push({
+        seasonNumber: Math.floor(seasonNumber),
+        episodeCount: epNumbers.length,
+        episodes: epNumbers.map((epNum) => ({
+          seasonNumber: Math.floor(seasonNumber),
+          episodeNumber: epNum,
+          title: `Episode ${epNum}`,
+          durationMinutes: summary.durationMinutes ?? 42,
+          sizeMb: 0,
+          synopsis: summary.summary,
+        })),
+      });
+    }
+    parsedSeasons.sort((a, b) => a.seasonNumber - b.seasonNumber);
+  }
+
+  const seasons: SeasonSummary[] =
+    summary.kind === "movie"
+      ? []
+      : parsedSeasons.length > 0
+      ? parsedSeasons
+      : Array.from({ length: Math.max(1, summary.seasonsCount || 1) }, (_, idx) => {
+          const epCount = Math.max(1, summary.episodesCount || 8);
+          return {
+            seasonNumber: idx + 1,
+            episodeCount: epCount,
+            episodes: Array.from({ length: epCount }, (__, epIdx) => ({
+              seasonNumber: idx + 1,
+              episodeNumber: epIdx + 1,
+              title: `Episode ${epIdx + 1}`,
+              durationMinutes: summary.durationMinutes ?? 42,
+              sizeMb: 0,
+              synopsis: summary.summary,
+            })),
+          };
+        });
+
+  const totalEpisodes = seasons.reduce((acc, s) => acc + s.episodeCount, 0);
+
+  return {
+    ...summary,
+    cast: cast.length > 0 ? cast : summary.cast,
+    seasonsCount: summary.kind === "movie" ? 0 : seasons.length,
+    episodesCount: summary.kind === "movie" ? 0 : totalEpisodes,
+    seasons,
+    dubOptions,
+    introWindow: parseMarkerWindow(raw, "intro"),
+    recapWindow: parseMarkerWindow(raw, "recap"),
+  };
+}
+
 export async function fetchMovieDetails(
   id: string,
   guestSession: VerifiedGuestSession | null = null
@@ -699,41 +894,8 @@ export async function fetchMovieDetails(
     }
   );
   if (raw) {
-    const subject =
-      raw.subject && typeof raw.subject === "object"
-        ? (raw.subject as Record<string, unknown>)
-        : raw;
-    const summary = parseSubjectSummary(subject);
-    if (summary) {
-      const seasonsCount = Math.max(1, summary.seasonsCount || 1);
-      const seasons: SeasonSummary[] =
-        summary.kind === "movie"
-          ? []
-          : Array.from({ length: seasonsCount }, (_, idx) => ({
-              seasonNumber: idx + 1,
-              episodeCount: Math.max(1, summary.episodesCount || 8),
-              episodes: Array.from(
-                {
-                  length: Math.min(12, Math.max(1, summary.episodesCount || 8)),
-                },
-                (__, epIdx) => ({
-                  seasonNumber: idx + 1,
-                  episodeNumber: epIdx + 1,
-                  title: `Episode ${epIdx + 1}`,
-                  durationMinutes: summary.durationMinutes ?? 42,
-                  sizeMb: 340 + epIdx * 20,
-                  synopsis: summary.summary,
-                })
-              ),
-            }));
-      return {
-        ...summary,
-        seasons,
-        dubOptions: [{ id: "orig", label: "Original" }],
-        introWindow: parseMarkerWindow(raw, "intro"),
-        recapWindow: parseMarkerWindow(raw, "recap"),
-      };
-    }
+    const parsed = parseMovieBoxDetailPayload(raw);
+    if (parsed) return parsed;
   }
   return getFallbackDetail(id);
 }

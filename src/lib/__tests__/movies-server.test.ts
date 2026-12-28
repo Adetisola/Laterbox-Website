@@ -10,6 +10,7 @@ import {
 } from "../movies-catalogue-fallback.ts";
 import {
   isSafePublicMediaUrl,
+  parseMovieBoxDetailPayload,
   parseMovieBoxHomePayload,
   parseMovieBoxStreamPayload,
 } from "../movies-server.ts";
@@ -152,4 +153,45 @@ test("fallback catalogue, detail, playback, and SRT/VTT parsers work cleanly", (
   assert.equal(srtParsed.length, 2);
   assert.equal(srtParsed[0].startSec, 5);
   assert.equal(srtParsed[0].text, "Hello world");
+});
+
+test("parseMovieBoxDetailPayload parses real seasons, episodes > 12, cast stars, and dub options", () => {
+  const detail = parseMovieBoxDetailPayload({
+    subject_id: "series_901",
+    title: "Long Running Drama",
+    subject_type: 2,
+    description: "Multi-season hit.",
+    release_date: "2023-05-01",
+    duration: 2700,
+    imdb_rating: 8.7,
+    genre: "Drama, Thriller",
+    original_language: "English",
+    detail_path: "long-running-drama",
+    stars: [
+      { staff_id: "1", name: "Ada Lovelace" },
+      { staff_id: "2", name: "Alan Turing" },
+      { staff_id: "3", name: "Ada Lovelace" },
+    ],
+    dubs: [
+      { subject_id: "series_901_hi", lang_name: "Hindi", language: "hi", detail_path: "long-running-drama-hi" },
+      { subject_id: "series_901_fr", lang_name: "French", language: "fr", detail_path: "long-running-drama-fr" },
+    ],
+    seasons: [
+      { season: 1, episode_count: 16, all_ep: Array.from({ length: 16 }, (_, i) => i + 1) },
+      { season: 2, episode_count: 5, all_ep: [1, 2, 3, 4, 5] },
+    ],
+  });
+
+  assert.ok(detail);
+  assert.equal(detail.kind, "tv_series");
+  assert.equal(detail.seasonsCount, 2);
+  assert.equal(detail.episodesCount, 21);
+  assert.equal(detail.seasons.length, 2);
+  assert.equal(detail.seasons[0].episodes.length, 16);
+  assert.equal(detail.seasons[1].episodes.length, 5);
+  assert.deepEqual(detail.cast, ["Ada Lovelace", "Alan Turing"]);
+  assert.equal(detail.dubOptions.length, 3);
+  assert.equal(detail.dubOptions[0].id, "series_901");
+  assert.equal(detail.dubOptions[1].id, "series_901_hi");
+  assert.equal(detail.dubOptions[1].detailPath, "long-running-drama-hi");
 });
