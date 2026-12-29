@@ -676,11 +676,23 @@ export interface EiV3CatalogStats {
   unknownStreamRecords?: number;
 }
 
+export interface EiV3CatalogSyncCursor {
+  sliceIndex?: number;
+  page?: number;
+  categoryLabel?: string;
+  channelId?: number;
+  sort?: string;
+  genre?: string | null;
+  completedFullCycleCount?: number;
+}
+
 export interface EiV3CatalogSyncState {
   status?: string;
   lastSuccessfulSyncAtMs?: number;
   lastAttemptAtMs?: number;
   lastError?: string | null;
+  cursor?: EiV3CatalogSyncCursor;
+  nextPageCursor?: number;
   enrichedCompletedCount?: number;
   embeddedCount?: number;
 }
@@ -726,6 +738,7 @@ export interface EiCatalogStatusResponse {
     lastAttemptAtMs?: number;
     lastCompletedAtMs?: number;
     lastSuccessfulSyncAtMs?: number;
+    cursor?: EiV3CatalogSyncCursor;
     nextPageCursor?: number;
     totalIndexed?: number;
     totalEmbedded?: number;

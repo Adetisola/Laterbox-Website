@@ -1023,6 +1023,43 @@ test("maintenance bannerTone is independent of service maintenance mode, default
   assert.ok(diff[0].effect.includes("service availability"));
 });
 
+test("normalizeAdminApiError parses Retry-After header and detail.retry_after_seconds and computes poll backoff", async () => {
+  const {
+    computePollBackoffDelayMs,
+    normalizeAdminApiError,
+    parseRetryAfterSeconds,
+  } = await import("../control-centre/error-normalization.ts");
+
+  assert.equal(parseRetryAfterSeconds("120"), 120);
+  assert.equal(parseRetryAfterSeconds("0"), undefined);
+  assert.equal(parseRetryAfterSeconds("not-a-date"), undefined);
+
+  const fromHeader = normalizeAdminApiError(
+    429,
+    { detail: { code: "firestore_quota_exceeded", message: "Quota throttled" } },
+    undefined,
+    "90"
+  );
+  assert.equal(fromHeader.isQuotaError, true);
+  assert.equal(fromHeader.retryAfterSeconds, 90);
+  assert.equal(computePollBackoffDelayMs(fromHeader, 0), 90_000);
+
+  const fromBody = normalizeAdminApiError(
+    429,
+    { detail: { code: "firestore_quota_exceeded", retry_after_seconds: 45 } }
+  );
+  assert.equal(fromBody.retryAfterSeconds, 45);
+  assert.equal(computePollBackoffDelayMs(fromBody, 0), 45_000);
+
+  const transient503 = normalizeAdminApiError(503, { detail: "Temporarily unavailable" });
+  assert.equal(computePollBackoffDelayMs(transient503, 0), 15_000);
+  assert.equal(computePollBackoffDelayMs(transient503, 1), 30_000);
+  assert.equal(computePollBackoffDelayMs(transient503, 2), 60_000);
+
+  const client400 = normalizeAdminApiError(400, { detail: "Bad request" });
+  assert.equal(computePollBackoffDelayMs(client400, 0), 0);
+});
+
 
 
 

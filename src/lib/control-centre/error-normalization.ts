@@ -26,6 +26,39 @@ export interface NormalizedAdminError {
   isConflict: boolean;
   isAuthError: boolean;
   isQuotaError?: boolean;
+  retryAfterSeconds?: number;
+}
+
+export function parseRetryAfterSeconds(headerValue: string | null | undefined): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+$/.test(trimmed)) {
+    const secs = Number.parseInt(trimmed, 10);
+    return Number.isFinite(secs) && secs > 0 ? Math.min(3600, secs) : undefined;
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    const deltaSecs = Math.ceil((dateMs - Date.now()) / 1000);
+    return deltaSecs > 0 ? Math.min(3600, deltaSecs) : undefined;
+  }
+  return undefined;
+}
+
+export function computePollBackoffDelayMs(
+  err: Pick<NormalizedAdminError, "status" | "isQuotaError" | "retryAfterSeconds">,
+  consecutiveFailures: number
+): number {
+  const shouldBackoff =
+    err.status === 429 || err.status === 503 || Boolean(err.isQuotaError);
+  if (!shouldBackoff) return 0;
+  const retryMs =
+    typeof err.retryAfterSeconds === "number" && err.retryAfterSeconds > 0
+      ? err.retryAfterSeconds * 1000
+      : 0;
+  const expStep = Math.max(0, Math.min(4, Math.floor(consecutiveFailures)));
+  const expMs = Math.min(300_000, 15_000 * 2 ** expStep);
+  return Math.max(retryMs, expMs);
 }
 
 export interface DescribedValidationIssue {
@@ -85,17 +118,27 @@ function extractValidationArray(rawErrors: unknown): ValidationErrorItem[] {
 export function normalizeAdminApiError(
   status: number,
   payload: unknown,
-  fallbackMessage?: string
+  fallbackMessage?: string,
+  retryAfterHeader?: string | null
 ): NormalizedAdminError {
   let code = `http_${status || 0}`;
   let message = "";
   let validationErrors: ValidationErrorItem[] = [];
+  let retryAfterSeconds = parseRetryAfterSeconds(retryAfterHeader);
 
   if (typeof payload === "string") {
     message = payload.trim();
   } else if (payload && typeof payload === "object") {
     const obj = payload as Record<string, unknown>;
     const detail = obj.detail;
+    if (
+      retryAfterSeconds === undefined &&
+      typeof obj.retry_after_seconds === "number" &&
+      Number.isFinite(obj.retry_after_seconds) &&
+      obj.retry_after_seconds > 0
+    ) {
+      retryAfterSeconds = Math.min(3600, Math.ceil(obj.retry_after_seconds));
+    }
 
     if (typeof detail === "string") {
       message = detail.trim();
@@ -112,6 +155,14 @@ export function normalizeAdminApiError(
       const detailObj = detail as Record<string, unknown>;
       if (typeof detailObj.code === "string" && detailObj.code.trim()) {
         code = detailObj.code.trim();
+      }
+      if (
+        retryAfterSeconds === undefined &&
+        typeof detailObj.retry_after_seconds === "number" &&
+        Number.isFinite(detailObj.retry_after_seconds) &&
+        detailObj.retry_after_seconds > 0
+      ) {
+        retryAfterSeconds = Math.min(3600, Math.ceil(detailObj.retry_after_seconds));
       }
       validationErrors = extractValidationArray(detailObj.errors);
       if (typeof detailObj.message === "string" && detailObj.message.trim()) {
@@ -172,6 +223,7 @@ export function normalizeAdminApiError(
       status === 429 ||
       code === "firestore_quota_exceeded" ||
       code === "firestore_rate_limited",
+    ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
   };
 }
 

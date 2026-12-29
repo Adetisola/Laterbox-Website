@@ -88,7 +88,7 @@ const DEFAULT_INTELLIGENCE_CONFIG: IntelligenceGatewayControlConfig = {
   semanticRetrievalEnabled: true,
   embeddingDimensionality: 256,
   maxComposeRefreshesPerUserPerHour: 12,
-  catalogSweepPagesPerInvocation: 3,
+  catalogSweepPagesPerInvocation: 15,
   catalogRefreshIntervalSec: 3600,
   metadataFreshnessTtlSec: 86400,
   hydrationMaxItemsPerInvocation: 4,
@@ -98,7 +98,7 @@ const DEFAULT_INTELLIGENCE_CONFIG: IntelligenceGatewayControlConfig = {
   catalogWebSearchGroundingEnabled: false,
   embeddingMaxPerInvocation: 8,
   streamVerificationEnabled: true,
-  streamVerificationCronBudget: 4,
+  streamVerificationCronBudget: 8,
   allowUnknownStreamStatusInRecommendations: true,
 };
 
@@ -777,7 +777,12 @@ export function ExperienceIntelligenceSection({
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/55 p-3">
             <p className="text-[11px] text-[var(--text-secondary)]">Next Sweep Cursor</p>
             <p className="mt-1 font-semibold text-[var(--text-primary)]">
-              Page {catalogStatus?.status?.nextPageCursor ?? 1}
+              Page{" "}
+              {catalogStatus?.status?.cursor?.page ??
+                catalogStatus?.status?.nextPageCursor ??
+                data?.experienceIntelligenceV3?.catalogSync?.cursor?.page ??
+                data?.experienceIntelligenceV3?.catalogSync?.nextPageCursor ??
+                1}
             </p>
           </div>
         </div>
@@ -1183,13 +1188,13 @@ export function ExperienceIntelligenceSection({
                 id="field-intelligence.catalogSweepPagesPerInvocation"
                 type="number"
                 min={1}
-                max={20}
-                value={draftIntel.catalogSweepPagesPerInvocation ?? 3}
+                max={60}
+                value={draftIntel.catalogSweepPagesPerInvocation ?? 15}
                 onChange={(e) => {
                   const v = Number.parseInt(e.target.value, 10);
                   updateIntel((curr) => ({
                     ...curr,
-                    catalogSweepPagesPerInvocation: Number.isFinite(v) ? Math.min(20, Math.max(1, v)) : 3,
+                    catalogSweepPagesPerInvocation: Number.isFinite(v) ? Math.min(60, Math.max(1, v)) : 15,
                   }));
                 }}
                 className={inputClassName(
@@ -1255,13 +1260,13 @@ export function ExperienceIntelligenceSection({
                 id="field-intelligence.streamVerificationCronBudget"
                 type="number"
                 min={0}
-                max={25}
-                value={draftIntel.streamVerificationCronBudget ?? 4}
+                max={30}
+                value={draftIntel.streamVerificationCronBudget ?? 8}
                 onChange={(e) => {
                   const v = Number.parseInt(e.target.value, 10);
                   updateIntel((curr) => ({
                     ...curr,
-                    streamVerificationCronBudget: Number.isFinite(v) ? Math.min(25, Math.max(0, v)) : 4,
+                    streamVerificationCronBudget: Number.isFinite(v) ? Math.min(30, Math.max(0, v)) : 8,
                   }));
                 }}
                 className={inputClassName(
