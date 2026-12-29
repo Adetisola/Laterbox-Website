@@ -56,7 +56,6 @@ import {
   HistorySection,
 } from "@/components/control-centre/sections/GovernanceSections";
 import {
-  computePollBackoffDelayMs,
   describeValidationIssue,
   normalizeAdminApiError,
   normalizeThrownError,
@@ -64,6 +63,13 @@ import {
   type DescribedValidationIssue,
   type NormalizedAdminError,
 } from "@/lib/control-centre/error-normalization";
+import {
+  fetchWatchRetentionPolls,
+  recordPollFailure as updatePollFailure,
+  recordPollSuccess as updatePollSuccess,
+  shouldSkipPoll,
+  type PollBackoff,
+} from "@/lib/control-centre/poll-backoff";
 import {
   LATEST_PUBLISHED_FALLBACK,
   REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE,
@@ -386,7 +392,11 @@ export function ControlCentreShell({
 
   const [watchRetentionRange, setWatchRetentionRange] = useState<WatchRetentionRange>("30d");
   const [watchRetentionData, setWatchRetentionData] = useState<WatchRetentionOverview | null>(null);
-  const [watchRetentionExperiments, setWatchRetentionExperiments] = useState<WatchRetentionExperimentItem[] | null>(null);
+  const [watchRetentionExperiments, setWatchRetentionExperiments] = useState<{
+    range: WatchRetentionRange;
+    items: WatchRetentionExperimentItem[] | null;
+    error: string | null;
+  } | null>(null);
   const [watchRetentionLoading, setWatchRetentionLoading] = useState(false);
   const [watchRetentionError, setWatchRetentionError] = useState<string | null>(null);
 
@@ -421,26 +431,17 @@ export function ControlCentreShell({
   const lastWatchRetentionFetchAtRef = useRef<number>(0);
   const eiReqSeqRef = useRef<number>(0);
   const eiAbortRef = useRef<AbortController | null>(null);
-  const pollBackoffRef = useRef<Record<string, { untilMs: number; failures: number }>>({});
+  const pollBackoffRef = useRef<PollBackoff>({});
 
-  const isPollBackedOff = useCallback((key: string): boolean => {
-    const entry = pollBackoffRef.current[key];
-    return Boolean(entry && Date.now() < entry.untilMs);
-  }, []);
+  const isPollBackedOff = useCallback((key: string, silent = true, forceRefresh = false) =>
+    shouldSkipPoll(pollBackoffRef.current, key, silent, forceRefresh), []);
 
   const recordPollSuccess = useCallback((key: string) => {
-    delete pollBackoffRef.current[key];
+    updatePollSuccess(pollBackoffRef.current, key);
   }, []);
 
   const recordPollFailure = useCallback((key: string, normalized: NormalizedAdminError) => {
-    const prevFailures = pollBackoffRef.current[key]?.failures ?? 0;
-    const delayMs = computePollBackoffDelayMs(normalized, prevFailures);
-    if (delayMs > 0) {
-      pollBackoffRef.current[key] = {
-        untilMs: Date.now() + delayMs,
-        failures: prevFailures + 1,
-      };
-    }
+    updatePollFailure(pollBackoffRef.current, key, normalized);
   }, []);
 
   const clearSessionAndWorkspace = useCallback((message: string | null = null) => {
@@ -594,7 +595,7 @@ export function ControlCentreShell({
   const loadAnalytics = useCallback(
     async (range: AnalyticsRange, silent = false, forceRefresh = false) => {
       if (!principal) return;
-      if (silent && isPollBackedOff("analytics")) return;
+      if (isPollBackedOff("analytics", silent, forceRefresh)) return;
       if (analyticsAbortRef.current) {
         analyticsAbortRef.current.abort();
       }
@@ -639,7 +640,7 @@ export function ControlCentreShell({
       forceRefresh = false
     ) => {
       if (!principal) return;
-      if (silent && isPollBackedOff("installs")) return;
+      if (isPollBackedOff("installs", silent, forceRefresh)) return;
       if (installsAbortRef.current) {
         installsAbortRef.current.abort();
       }
@@ -760,69 +761,68 @@ export function ControlCentreShell({
   const loadWatchRetention = useCallback(
     async (range: WatchRetentionRange, silent = false, forceRefresh = false) => {
       if (!principal) return;
-      if (silent && isPollBackedOff("watchRetention")) return;
-      if (watchRetentionAbortRef.current) {
-        watchRetentionAbortRef.current.abort();
-      }
+      if (silent && !forceRefresh && watchRetentionAbortRef.current) return;
+      if (isPollBackedOff("watch-retention", silent, forceRefresh)
+          && isPollBackedOff("experiments", silent, forceRefresh)) return;
+      watchRetentionAbortRef.current?.abort();
       const seq = ++watchRetentionReqSeqRef.current;
       const controller = new AbortController();
       watchRetentionAbortRef.current = controller;
       if (!silent) setWatchRetentionLoading(true);
       try {
-        const days = watchRetentionRangeToDays(range);
-        const [wrRaw, expRaw] = await Promise.all([
-          adminFetch<unknown>(
-            `analytics/watch-retention?days=${days}`,
-            { signal: controller.signal }
-          ),
-          adminFetch<unknown>(`analytics/experiments?days=${days}`, {
-            signal: controller.signal,
-          }).catch((expErr) => {
-            if (expErr instanceof Error && expErr.name === "AbortError") throw expErr;
-            const norm = normalizeThrownError(expErr, "Failed loading experiments.");
-            if (norm.isAuthError) throw expErr;
-            return null;
-          }),
-        ]);
-        if (seq !== watchRetentionReqSeqRef.current) return;
-        recordPollSuccess("watchRetention");
-        const normalized = normalizeWatchRetentionOverview(wrRaw, range);
-        setWatchRetentionData(normalized);
-        if (expRaw != null) {
-          setWatchRetentionExperiments(normalizeExperimentsResponse(expRaw).items);
-        } else {
-          setWatchRetentionExperiments(normalized.experiments?.items ?? null);
+        const [overview, experiments] = await fetchWatchRetentionPolls({
+          days: watchRetentionRangeToDays(range),
+          backoff: pollBackoffRef.current,
+          silent,
+          forceRefresh,
+          signal: controller.signal,
+          fetchMetric: (path) => adminFetch<unknown>(path, { signal: controller.signal }),
+        });
+        if (seq !== watchRetentionReqSeqRef.current || controller.signal.aborted) return;
+        const overviewError = overview && "error" in overview ? overview.error : null;
+        const experimentsError = experiments && "error" in experiments ? experiments.error : null;
+        const authError = overviewError?.isAuthError ? overviewError : experimentsError;
+        if (authError?.isAuthError) {
+          clearSessionAndWorkspace(authError.message);
+          return;
         }
-        setWatchRetentionError(null);
-      } catch (err) {
-        if (seq !== watchRetentionReqSeqRef.current) return;
-        if (err instanceof Error && err.name === "AbortError") return;
-        const normalized = normalizeThrownError(
-          err,
-          "Failed loading Watch & Retention metrics."
-        );
-        if (normalized.isAuthError) {
-          clearSessionAndWorkspace(normalized.message);
-        } else {
-          recordPollFailure("watchRetention", normalized);
-          setWatchRetentionError(normalized.message);
+
+        if (overview && "data" in overview) {
+          setWatchRetentionData(normalizeWatchRetentionOverview(overview.data, range));
+          setWatchRetentionError(null);
+        } else if (overviewError) {
+          setWatchRetentionError(overviewError.message);
+        }
+
+        if (experiments && "data" in experiments) {
+          setWatchRetentionExperiments({
+            range,
+            items: normalizeExperimentsResponse(experiments.data).items,
+            error: null,
+          });
+        } else if (experimentsError) {
+          setWatchRetentionExperiments((previous) => ({
+            range,
+            items: previous?.range === range ? previous.items : null,
+            error: experimentsError.message,
+          }));
         }
       } finally {
         if (seq === watchRetentionReqSeqRef.current) {
+          watchRetentionAbortRef.current = null;
           lastWatchRetentionFetchAtRef.current = Date.now();
-          if (!silent) {
-            setWatchRetentionLoading(false);
-          }
+          setWatchRetentionLoading(false);
         }
       }
     },
-    [principal, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
+    [principal, clearSessionAndWorkspace, isPollBackedOff]
   );
 
   const loadEiOverview = useCallback(
     async (silent = false, forceRefresh = false) => {
       if (!principal) return;
-      if (silent && isPollBackedOff("ei")) return;
+      if (silent && !forceRefresh && eiAbortRef.current) return;
+      if (isPollBackedOff("ei", silent, forceRefresh)) return;
       if (eiAbortRef.current) {
         eiAbortRef.current.abort();
       }
@@ -883,8 +883,9 @@ export function ControlCentreShell({
         }
       } finally {
         if (seq === eiReqSeqRef.current) {
+          eiAbortRef.current = null;
           lastEiFetchAtRef.current = Date.now();
-          if (!silent) setEiLoading(false);
+          setEiLoading(false);
         }
       }
     },
@@ -926,7 +927,7 @@ export function ControlCentreShell({
       setCatalogActionMessage(
         `Catalog migration completed: ${res.migratedShards ?? 0} shards, ${res.migratedRecords ?? 0} per-title records migrated.`
       );
-      await loadEiOverview(true);
+      await loadEiOverview(true, true);
     } catch (err) {
       const normalized = normalizeThrownError(err, "Catalog shard migration failed.");
       if (normalized.isAuthError) {
@@ -1638,8 +1639,8 @@ export function ControlCentreShell({
         adminFetch<AdminOverview>("overview").catch(() => null),
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
         adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
-        loadAnalytics(analyticsRange, true),
-        loadEiOverview(true),
+        loadAnalytics(analyticsRange, true, true),
+        loadEiOverview(true, true),
         loadNotifications(notifRange, true, true),
         loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false),
       ]);
@@ -1715,8 +1716,8 @@ export function ControlCentreShell({
       });
       await Promise.all([
         loadWorkspace(false),
-        loadAnalytics(analyticsRange, true),
-        loadEiOverview(true),
+        loadAnalytics(analyticsRange, true, true),
+        loadEiOverview(true, true),
         loadNotifications(notifRange, true, true),
         loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false),
       ]);
@@ -2218,7 +2219,10 @@ export function ControlCentreShell({
               {activeSection === "watch-retention" && (
                 <WatchRetentionSection
                   data={watchRetentionData}
-                  experiments={watchRetentionExperiments}
+                  experiments={watchRetentionExperiments?.range === watchRetentionRange
+                    ? watchRetentionExperiments.items : null}
+                  experimentsError={watchRetentionExperiments?.range === watchRetentionRange
+                    ? watchRetentionExperiments.error : null}
                   range={watchRetentionRange}
                   loading={watchRetentionLoading}
                   error={watchRetentionError}
