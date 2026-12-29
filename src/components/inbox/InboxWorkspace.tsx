@@ -150,8 +150,17 @@ export function InboxWorkspace() {
     record: SavedLinkRecord,
     newColName?: string
   ) {
-    await upsertInboxLink(record);
-    setLinks((prev) => [record, ...prev]);
+    const existingMatch = record.collection
+      ? collections.find(
+          (c) => c.name.toLowerCase() === record.collection!.toLowerCase()
+        )
+      : undefined;
+    const normalizedRecord: SavedLinkRecord = existingMatch
+      ? { ...record, collection: existingMatch.name }
+      : record;
+
+    await upsertInboxLink(normalizedRecord);
+    setLinks((prev) => [normalizedRecord, ...prev]);
 
     if (
       newColName &&
@@ -335,7 +344,13 @@ export function InboxWorkspace() {
               type="button"
               role="tab"
               aria-selected={subTab === id}
-              onClick={() => setSubTab(id)}
+              onClick={() => {
+                setSubTab(id);
+                if (id === "collections") {
+                  setSelectMode(false);
+                  setSelectedIds({});
+                }
+              }}
               className={`rounded-[9px] px-3 py-1.5 text-xs font-medium transition-colors ${
                 subTab === id
                   ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-xs"
@@ -366,31 +381,41 @@ export function InboxWorkspace() {
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search links, titles, notes..."
-            aria-label="Search Inbox"
+            placeholder={
+              subTab === "collections"
+                ? "Search collections..."
+                : "Search links, titles, notes..."
+            }
+            aria-label={
+              subTab === "collections" ? "Search collections" : "Search Inbox"
+            }
             className="lb-input h-[42px] w-full pl-10 pr-4 text-[13.5px]"
           />
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleCycleViewMode()}
-          className="btn-paper-secondary inline-flex h-[42px] items-center gap-1.5 px-3.5 text-xs font-medium"
-        >
-          <span className="text-[var(--text-secondary)]">View:</span>
-          <strong>{VIEW_MODE_LABEL[viewMode]}</strong>
-        </button>
+        {subTab !== "collections" ? (
+          <>
+            <button
+              type="button"
+              onClick={() => void handleCycleViewMode()}
+              className="btn-paper-secondary inline-flex h-[42px] items-center gap-1.5 px-3.5 text-xs font-medium"
+            >
+              <span className="text-[var(--text-secondary)]">View:</span>
+              <strong>{VIEW_MODE_LABEL[viewMode]}</strong>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSelectMode((s) => !s);
-            setSelectedIds({});
-          }}
-          className="btn-paper-secondary inline-flex h-[42px] items-center px-3.5 text-xs font-medium"
-        >
-          {selectMode ? "Done" : "Select"}
-        </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectMode((s) => !s);
+                setSelectedIds({});
+              }}
+              className="btn-paper-secondary inline-flex h-[42px] items-center px-3.5 text-xs font-medium"
+            >
+              {selectMode ? "Done" : "Select"}
+            </button>
+          </>
+        ) : null}
 
         <button
           type="button"
@@ -570,7 +595,15 @@ export function InboxWorkspace() {
           </form>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-            {collections.map((col) => {
+            {collections
+              .filter((col) =>
+                searchQuery.trim()
+                  ? col.name
+                      .toLowerCase()
+                      .includes(searchQuery.trim().toLowerCase())
+                  : true
+              )
+              .map((col) => {
               const count = links.filter(
                 (l) => l.collection === col.name && !l.isArchived
               ).length;

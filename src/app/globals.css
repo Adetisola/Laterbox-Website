@@ -16,6 +16,8 @@
   --accent-container: #332019;
   --accent-on: #FFFFFF;
   --status-success: #4CAF50;
+  --status-danger: #E57373;
+  --status-warning: #FFB74D;
 
   /* Sunlit 15% Ambient Lighting & Soft Paper Tokens */
   --glow-rgb: 224, 112, 72;
@@ -69,6 +71,8 @@
   --accent-container: #F9EBE5;
   --accent-on: #FFFFFF;
   --status-success: #2E7D32;
+  --status-danger: #C62828;
+  --status-warning: #B45309;
 
   --glow-rgb: 200, 90, 50;
   --glow-opacity: 0.15;

@@ -88,6 +88,16 @@ export async function POST(
       guestSession
     );
     if (outcome.status === 404) {
+      if (outcome.unsupportedPayload) {
+        return NextResponse.json(
+          {
+            ok: false,
+            detail: outcome.detail,
+            resolved: outcome.unsupportedPayload,
+          },
+          { status: 404, headers: { "Cache-Control": "no-store" } }
+        );
+      }
       return NextResponse.json(
         { detail: outcome.detail },
         { status: 404, headers: { "Cache-Control": "no-store" } }
@@ -99,7 +109,13 @@ export async function POST(
         resolved: outcome.payload,
         extracted: outcome.preview,
       },
-      { headers: { "Cache-Control": "private, max-age=120" } }
+      {
+        headers: {
+          "Cache-Control": outcome.cacheable
+            ? "private, max-age=120"
+            : "no-store",
+        },
+      }
     );
   } catch (err) {
     if (err instanceof GuestAuthError) return errorJson(err);

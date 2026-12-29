@@ -104,3 +104,32 @@ test("getDateGroupLabel and getSeedInboxLinks group items accurately", () => {
   assert.equal(seed.length, 4);
   assert.equal(seed.some((s) => s.title.toLowerCase().includes("ask laterbox")), false);
 });
+
+test("extractMetadataAndReaderFromHtml preserves apostrophes inside double-quoted meta tags", () => {
+  const html = `
+    <html>
+      <head>
+        <meta property="og:title" content="Don't Make Me Think: Steve Krug's Classic" />
+        <meta content="It's a timeless UX guide &amp; handbook." name="description" />
+      </head>
+      <body><article><p>Reading paragraph with enough characters to be included in reader extraction cleanly.</p></article></body>
+    </html>
+  `;
+  const extracted = extractMetadataAndReaderFromHtml(
+    html,
+    new URL("https://example.org/dont-make-me-think")
+  );
+  assert.equal(extracted.title, "Don't Make Me Think: Steve Krug's Classic");
+  assert.equal(extracted.description, "It's a timeless UX guide & handbook.");
+});
+
+test("meta content preserves quoted > and only uses the exact content attribute", () => {
+  const preview = extractMetadataAndReaderFromHtml(
+    `<meta DATA-PROPERTY="og:description" property="og:title"
+       data-content="Wrong title" content="One > Two">
+     <meta name='description' data-content='Wrong description' content='A "quote" > B'>`,
+    new URL("https://example.com/article"),
+  );
+  assert.equal(preview.title, "One > Two");
+  assert.equal(preview.description, 'A "quote" > B');
+});
