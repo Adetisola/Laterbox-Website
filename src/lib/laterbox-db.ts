@@ -32,307 +32,279 @@ export const DEFAULT_PREFS: WebPlayerPrefs = {
   playbackSpeed: 1,
 };
 
-function hasIndexedDb(): boolean {
-  return typeof window !== "undefined" && typeof window.indexedDB !== "undefined";
+interface Stores {
+  [STORE_LINKS]: SavedLinkRecord;
+  [STORE_COLLECTIONS]: CollectionRecord;
+  [STORE_WATCHLIST]: MovieTitleSummary;
+  [STORE_HISTORY]: WatchProgressRecord;
+  [STORE_PREFS]: { key: string; value: unknown };
 }
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+type StoreName = keyof Stores;
+type Row = Stores[StoreName];
+
+interface Mutation {
+  store: StoreName;
+  key: string;
+  // An absent row is a deletion, including when the row only exists in IndexedDB.
+  row?: Row;
+}
+
+type LegacyFallback = {
+  [Store in Exclude<StoreName, typeof STORE_PREFS>]?: Stores[Store][];
+} & { prefs?: Record<string, unknown> };
+
+const cachedRows = new Map<StoreName, Row[]>();
+let memoryPending: Mutation[] | undefined;
+let operationQueue: Promise<unknown> = Promise.resolve();
+
+function runOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const result = operationQueue.then(async () => {
+    // Web Locks also serialize the journal and IndexedDB writes across tabs.
+    const locks = typeof window === "undefined" ? undefined : window.navigator?.locks;
+    return locks ? locks.request(DB_NAME, operation) : operation();
+  });
+  operationQueue = result.catch(() => undefined);
+  return result;
+}
+
+function openDb(): Promise<IDBDatabase | null> {
+  return new Promise<IDBDatabase | null>((resolve) => {
+    if (typeof window === "undefined" || !window.indexedDB) {
+      resolve(null);
+      return;
+    }
     const req = window.indexedDB.open(DB_NAME, DB_VERSION);
+    let blocked = false;
     req.onupgradeneeded = () => {
       const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_LINKS)) {
-        db.createObjectStore(STORE_LINKS, { keyPath: "id" });
-      }
-      if (!db.objectStoreNames.contains(STORE_COLLECTIONS)) {
-        db.createObjectStore(STORE_COLLECTIONS, { keyPath: "id" });
-      }
-      if (!db.objectStoreNames.contains(STORE_WATCHLIST)) {
-        db.createObjectStore(STORE_WATCHLIST, { keyPath: "id" });
-      }
-      if (!db.objectStoreNames.contains(STORE_HISTORY)) {
-        db.createObjectStore(STORE_HISTORY, { keyPath: "id" });
-      }
-      if (!db.objectStoreNames.contains(STORE_PREFS)) {
-        db.createObjectStore(STORE_PREFS, { keyPath: "key" });
+      for (const store of [STORE_LINKS, STORE_COLLECTIONS, STORE_WATCHLIST, STORE_HISTORY, STORE_PREFS]) {
+        if (!db.objectStoreNames.contains(store)) {
+          db.createObjectStore(store, { keyPath: store === STORE_PREFS ? "key" : "id" });
+        }
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-interface FallbackBlob {
-  links: SavedLinkRecord[];
-  collections: CollectionRecord[];
-  watchlist: MovieTitleSummary[];
-  watchHistory: WatchProgressRecord[];
-  prefs: Record<string, unknown>;
-}
-
-function readLocalFallback(): FallbackBlob {
-  if (typeof window === "undefined") {
-    return {
-      links: [],
-      collections: [],
-      watchlist: [],
-      watchHistory: [],
-      prefs: {},
+    req.onblocked = () => {
+      blocked = true;
+      resolve(null);
     };
-  }
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      if (blocked) db.close();
+      else resolve(db);
+    };
+    req.onerror = () => resolve(null);
+  }).catch(() => null);
+}
+
+function asPut(store: StoreName, row: Row): Mutation {
+  return { store, key: "key" in row ? row.key : row.id, row };
+}
+
+function readPending(): Mutation[] {
+  if (memoryPending) return memoryPending;
   try {
     const raw = window.localStorage.getItem(LS_FALLBACK_KEY);
-    if (raw) return JSON.parse(raw) as FallbackBlob;
+    if (!raw) return [];
+    const saved = JSON.parse(raw) as { pending: Mutation[] } | LegacyFallback;
+    if ("pending" in saved) return saved.pending;
+
+    const dataStores = [STORE_LINKS, STORE_COLLECTIONS, STORE_WATCHLIST, STORE_HISTORY] as const;
+    const pending = dataStores.flatMap((store) =>
+      (saved[store] ?? []).map((row) => asPut(store, row))
+    );
+    return pending.concat(Object.entries(saved.prefs ?? {}).map(
+      ([key, value]) => asPut(STORE_PREFS, { key, value })
+    ));
   } catch {
-    // ignore storage errors
+    return [];
   }
-  return {
-    links: [],
-    collections: [],
-    watchlist: [],
-    watchHistory: [],
-    prefs: {},
-  };
 }
 
-function writeLocalFallback(blob: FallbackBlob): void {
+function savePending(pending: Mutation[]): void {
   if (typeof window === "undefined") return;
+  memoryPending = pending;
   try {
-    window.localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify(blob));
+    if (pending.length) window.localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify({ pending }));
+    else window.localStorage.removeItem(LS_FALLBACK_KEY);
+    memoryPending = undefined;
   } catch {
-    // ignore quota errors
+    // Keep serving the journal from memory if localStorage is unavailable or full.
   }
 }
 
-async function getAllFromStore<T>(storeName: string): Promise<T[]> {
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    return (fb[storeName as keyof FallbackBlob] as T[] | undefined) ?? [];
+function overlay(store: StoreName, rows: Row[], pending: Mutation[]): Row[] {
+  const changes = pending.filter((mutation) => mutation.store === store);
+  if (!changes.length) return rows;
+  const byKey = new Map(rows.map((row) => ["key" in row ? row.key : row.id, row]));
+  for (const { key, row } of changes) {
+    if (row === undefined) byKey.delete(key);
+    else byKey.set(key, row);
   }
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, "readonly");
-    const req = tx.objectStore(storeName).getAll();
-    req.onsuccess = () => resolve((req.result as T[]) ?? []);
-    req.onerror = () => reject(req.error);
+  return [...byKey.values()];
+}
+
+async function applyMutations(db: IDBDatabase | null, changes: Mutation[] = []): Promise<void> {
+  const pending = readPending();
+  if (!pending.length && !changes.length) return;
+  const mutations = [...new Map(
+    [...pending, ...changes].map((mutation) => [`${mutation.store}:${mutation.key}`, mutation])
+  ).values()];
+  try {
+    if (!db) {
+      savePending(mutations);
+      return;
+    }
+    const stores = [...new Set(mutations.map(({ store }) => store))];
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(stores, "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      try {
+        for (const { store, key, row } of mutations) {
+          const objectStore = tx.objectStore(store);
+          if (row === undefined) objectStore.delete(key);
+          else objectStore.put(row);
+        }
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
+    });
+    for (const store of stores) {
+      cachedRows.set(store, overlay(store, cachedRows.get(store) ?? [], mutations));
+    }
+    if (pending.length) savePending([]);
+  } catch {
+    savePending(mutations);
+  }
+}
+
+async function readRows<S extends StoreName>(db: IDBDatabase | null, store: S) {
+  let rows = cachedRows.get(store) ?? [];
+  let available = false;
+  if (db) {
+    try {
+      rows = await new Promise<Row[]>((resolve, reject) => {
+        const tx = db.transaction(store, "readonly");
+        const req = tx.objectStore(store).getAll();
+        tx.oncomplete = () => resolve(req.result as Row[]);
+        tx.onabort = () => reject(tx.error);
+      });
+      cachedRows.set(store, rows);
+      available = true;
+    } catch {
+      // Use the last successful read when a read transaction is also unavailable.
+    }
+  }
+  return { rows: overlay(store, rows, readPending()) as Stores[S][], available };
+}
+
+function withDb<T>(operation: (db: IDBDatabase | null) => Promise<T>): Promise<T> {
+  return runOperation(async () => {
+    const db = await openDb();
+    try {
+      return await operation(db);
+    } finally {
+      db?.close();
+    }
   });
 }
 
-async function putInStore<T>(storeName: string, item: T): Promise<void> {
-  if (!hasIndexedDb()) return;
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(storeName, "readwrite");
-    tx.objectStore(storeName).put(item);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-async function deleteFromStore(storeName: string, id: string): Promise<void> {
-  if (!hasIndexedDb()) return;
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(storeName, "readwrite");
-    tx.objectStore(storeName).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+function getAllFromStore<S extends StoreName>(store: S): Promise<Stores[S][]> {
+  return withDb(async (db) => {
+    if (db) await applyMutations(db);
+    return (await readRows(db, store)).rows;
   });
 }
 
 export async function getPref<T>(key: string, fallback: T): Promise<T> {
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    return key in fb.prefs ? (fb.prefs[key] as T) : fallback;
-  }
-  try {
-    const db = await openDb();
-    const row = await new Promise<{ key: string; value: T } | undefined>(
-      (resolve, reject) => {
-        const tx = db.transaction(STORE_PREFS, "readonly");
-        const req = tx.objectStore(STORE_PREFS).get(key);
-        req.onsuccess = () =>
-          resolve(req.result as { key: string; value: T } | undefined);
-        req.onerror = () => reject(req.error);
-      }
-    );
-    return row ? row.value : fallback;
-  } catch {
-    return fallback;
-  }
+  const row = (await getAllFromStore(STORE_PREFS)).find((pref) => pref.key === key);
+  return row ? row.value as T : fallback;
 }
 
-export async function setPref<T>(key: string, value: T): Promise<void> {
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    fb.prefs[key] = value;
-    writeLocalFallback(fb);
-    return;
-  }
-  try {
-    await putInStore(STORE_PREFS, { key, value });
-  } catch {
-    // ignore pref write failures
-  }
+export function setPref<T>(key: string, value: T): Promise<void> {
+  return withDb((db) => applyMutations(db, [asPut(STORE_PREFS, { key, value })]));
 }
 
-export async function loadInboxState(): Promise<{
+export function loadInboxState(): Promise<{
   links: SavedLinkRecord[];
   collections: CollectionRecord[];
   viewMode: InboxViewMode;
 }> {
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    if (!fb.prefs.seededV1) {
-      fb.links = getSeedInboxLinks();
-      fb.collections = getSeedCollections();
-      fb.prefs.seededV1 = true;
-      writeLocalFallback(fb);
+  return withDb(async (db) => {
+    if (db) await applyMutations(db);
+    const [linksResult, collectionsResult, prefsResult] = await Promise.all([
+      readRows(db, STORE_LINKS),
+      readRows(db, STORE_COLLECTIONS),
+      readRows(db, STORE_PREFS),
+    ]);
+    let links = linksResult.rows;
+    let collections = collectionsResult.rows;
+    const prefs = new Map(prefsResult.rows.map(({ key, value }) => [key, value]));
+    // An empty result during a temporary outage is not evidence of a new inbox.
+    const canSeed = linksResult.available && collectionsResult.available && prefsResult.available
+      || (typeof window !== "undefined" && !window.indexedDB);
+    if (canSeed && !prefs.get("seededV1")) {
+      const changes = [asPut(STORE_PREFS, { key: "seededV1", value: true })];
+      if (!links.length) {
+        links = getSeedInboxLinks();
+        collections = getSeedCollections();
+        changes.push(...links.map((link) => asPut(STORE_LINKS, link)));
+        changes.push(...collections.map((collection) => asPut(STORE_COLLECTIONS, collection)));
+      }
+      await applyMutations(db, changes);
     }
     return {
-      links: [...fb.links].sort((a, b) => b.savedAt - a.savedAt),
-      collections: fb.collections,
-      viewMode:
-        (fb.prefs.inboxViewMode as InboxViewMode | undefined) ?? "hero",
+      links: [...links].sort((a, b) => b.savedAt - a.savedAt),
+      collections,
+      viewMode: (prefs.get("inboxViewMode") as InboxViewMode | undefined) ?? "hero",
     };
-  }
-
-  const seeded = await getPref<boolean>("seededV1", false);
-  let links = await getAllFromStore<SavedLinkRecord>(STORE_LINKS);
-  let collections = await getAllFromStore<CollectionRecord>(STORE_COLLECTIONS);
-
-  if (!seeded && links.length === 0) {
-    links = getSeedInboxLinks();
-    collections = getSeedCollections();
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(
-        [STORE_LINKS, STORE_COLLECTIONS, STORE_PREFS],
-        "readwrite"
-      );
-      const lStore = tx.objectStore(STORE_LINKS);
-      const cStore = tx.objectStore(STORE_COLLECTIONS);
-      const pStore = tx.objectStore(STORE_PREFS);
-      links.forEach((l) => lStore.put(l));
-      collections.forEach((c) => cStore.put(c));
-      pStore.put({ key: "seededV1", value: true });
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } else if (!seeded) {
-    await setPref("seededV1", true);
-  }
-
-  const viewMode = await getPref<InboxViewMode>("inboxViewMode", "hero");
-  links.sort((a, b) => b.savedAt - a.savedAt);
-  return { links, collections, viewMode };
-}
-
-export async function upsertInboxLink(link: SavedLinkRecord): Promise<void> {
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    const idx = fb.links.findIndex((x) => x.id === link.id);
-    if (idx >= 0) fb.links[idx] = link;
-    else fb.links.unshift(link);
-    writeLocalFallback(fb);
-    return;
-  }
-  await putInStore(STORE_LINKS, link);
-}
-
-export async function bulkUpsertInboxLinks(
-  items: SavedLinkRecord[]
-): Promise<void> {
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    const map = new Map(fb.links.map((x) => [x.id, x]));
-    items.forEach((x) => map.set(x.id, x));
-    fb.links = Array.from(map.values());
-    writeLocalFallback(fb);
-    return;
-  }
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_LINKS, "readwrite");
-    const store = tx.objectStore(STORE_LINKS);
-    items.forEach((x) => store.put(x));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
   });
+}
+
+export function upsertInboxLink(link: SavedLinkRecord): Promise<void> {
+  return bulkUpsertInboxLinks([link]);
+}
+
+export function bulkUpsertInboxLinks(items: SavedLinkRecord[]): Promise<void> {
+  return withDb((db) => applyMutations(db, items.map((item) => asPut(STORE_LINKS, item))));
 }
 
 export async function deleteInboxLinks(ids: string[]): Promise<void> {
-  if (ids.length === 0) return;
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    const set = new Set(ids);
-    fb.links = fb.links.filter((x) => !set.has(x.id));
-    writeLocalFallback(fb);
-    return;
-  }
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_LINKS, "readwrite");
-    const store = tx.objectStore(STORE_LINKS);
-    ids.forEach((id) => store.delete(id));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+  if (!ids.length) return;
+  await withDb((db) => applyMutations(db, ids.map((key) => ({ store: STORE_LINKS, key }))));
+}
+
+export function upsertCollection(col: CollectionRecord): Promise<void> {
+  return withDb((db) => applyMutations(db, [asPut(STORE_COLLECTIONS, col)]));
+}
+
+export function loadWatchlist(): Promise<MovieTitleSummary[]> {
+  return getAllFromStore(STORE_WATCHLIST);
+}
+
+export function toggleWatchlistItem(
+  item: MovieTitleSummary
+): Promise<{ saved: boolean; items: MovieTitleSummary[] }> {
+  return withDb(async (db) => {
+    const { rows } = await readRows(db, STORE_WATCHLIST);
+    const exists = rows.some((row) => row.id === item.id);
+    const mutation = exists ? { store: STORE_WATCHLIST, key: item.id } as const
+      : asPut(STORE_WATCHLIST, item);
+    await applyMutations(db, [mutation]);
+    return exists
+      ? { saved: false, items: rows.filter((row) => row.id !== item.id) }
+      : { saved: true, items: [item, ...rows] };
   });
 }
 
-export async function upsertCollection(col: CollectionRecord): Promise<void> {
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    const idx = fb.collections.findIndex((c) => c.id === col.id);
-    if (idx >= 0) fb.collections[idx] = col;
-    else fb.collections.push(col);
-    writeLocalFallback(fb);
-    return;
-  }
-  await putInStore(STORE_COLLECTIONS, col);
-}
-
-export async function loadWatchlist(): Promise<MovieTitleSummary[]> {
-  return getAllFromStore<MovieTitleSummary>(STORE_WATCHLIST);
-}
-
-export async function toggleWatchlistItem(
-  item: MovieTitleSummary
-): Promise<{ saved: boolean; items: MovieTitleSummary[] }> {
-  const current = await loadWatchlist();
-  const exists = current.some((x) => x.id === item.id);
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    fb.watchlist = exists
-      ? current.filter((x) => x.id !== item.id)
-      : [item, ...current];
-    writeLocalFallback(fb);
-    return { saved: !exists, items: fb.watchlist };
-  }
-  if (exists) {
-    await deleteFromStore(STORE_WATCHLIST, item.id);
-    return { saved: false, items: current.filter((x) => x.id !== item.id) };
-  }
-  await putInStore(STORE_WATCHLIST, item);
-  return { saved: true, items: [item, ...current] };
-}
-
 export async function loadWatchHistory(): Promise<WatchProgressRecord[]> {
-  const rows = await getAllFromStore<WatchProgressRecord>(STORE_HISTORY);
-  rows.sort((a, b) => b.updatedAt - a.updatedAt);
-  return rows;
+  const rows = await getAllFromStore(STORE_HISTORY);
+  return [...rows].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export async function saveWatchProgress(
-  record: WatchProgressRecord
-): Promise<void> {
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    const idx = fb.watchHistory.findIndex((x) => x.id === record.id);
-    if (idx >= 0) fb.watchHistory[idx] = record;
-    else fb.watchHistory.unshift(record);
-    writeLocalFallback(fb);
-    return;
-  }
-  await putInStore(STORE_HISTORY, record);
+export function saveWatchProgress(record: WatchProgressRecord): Promise<void> {
+  return withDb((db) => applyMutations(db, [asPut(STORE_HISTORY, record)]));
 }

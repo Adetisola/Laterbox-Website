@@ -187,7 +187,17 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
           `/api/movies/catalogue?${sp.toString()}`,
           { signal: controller.signal }
         );
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (active) {
+            setCatalogueItems([]);
+            setApiNotice(
+              res.status === 429
+                ? "Too many requests right now. Please try again in a moment."
+                : "Unable to load catalogue titles right now. Please try again."
+            );
+          }
+          return;
+        }
         const data = (await res.json()) as {
           items?: MovieTitleSummary[];
           sourceBadge?: string;
@@ -256,32 +266,45 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
   const activeBanner = banners[bannerIndex % Math.max(1, banners.length)];
 
   const displayedGridItems: MovieTitleSummary[] = useMemo(() => {
+    const sortLocalItems = (items: MovieTitleSummary[]): MovieTitleSummary[] => {
+      if (sort === "top_rated") {
+        return [...items].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+      }
+      if (sort === "newest") {
+        return [...items].sort((a, b) => (b.releaseYear ?? 0) - (a.releaseYear ?? 0));
+      }
+      return items;
+    };
     if (category === "watchlist") {
-      return watchlist.filter((item) => {
-        if (
-          genre !== "all" &&
-          !item.genres.some((g) => g.toLowerCase() === genre.toLowerCase())
-        ) {
-          return false;
-        }
-        if (
-          searchQuery.trim() &&
-          !item.title.toLowerCase().includes(searchQuery.trim().toLowerCase())
-        ) {
-          return false;
-        }
-        return true;
-      });
+      return sortLocalItems(
+        watchlist.filter((item) => {
+          if (
+            genre !== "all" &&
+            !item.genres.some((g) => g.toLowerCase() === genre.toLowerCase())
+          ) {
+            return false;
+          }
+          if (
+            searchQuery.trim() &&
+            !item.title.toLowerCase().includes(searchQuery.trim().toLowerCase())
+          ) {
+            return false;
+          }
+          return true;
+        })
+      );
     }
     if (category === "history") {
-      return historySummaries.filter((item) =>
-        searchQuery.trim()
-          ? item.title.toLowerCase().includes(searchQuery.trim().toLowerCase())
-          : true
+      return sortLocalItems(
+        historySummaries.filter((item) =>
+          searchQuery.trim()
+            ? item.title.toLowerCase().includes(searchQuery.trim().toLowerCase())
+            : true
+        )
       );
     }
     return catalogueItems;
-  }, [category, watchlist, historySummaries, catalogueItems, genre, searchQuery]);
+  }, [category, watchlist, historySummaries, catalogueItems, genre, sort, searchQuery]);
 
   async function handleToggleBannerWatchlist(item: MovieTitleSummary) {
     const result = await toggleWatchlistItem(item);

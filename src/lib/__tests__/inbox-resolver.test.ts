@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  isUnsupportedInboxResolverPayload,
   mapResolvedInboxPayloadToPreview,
   routeInboxPlatformForUrl,
   validateUrlMatchesPlatform,
@@ -46,4 +47,27 @@ test("mapResolvedInboxPayloadToPreview maps Twitter, Instagram, and Spotify payl
   assert.equal(sp.platform, "Spotify");
   assert.equal(sp.title, "Nightcall — Kavinsky");
   assert.equal(sp.mediaReady, true);
+});
+
+test("isUnsupportedInboxResolverPayload detects unsupported Spotify HTTP 200 payloads", () => {
+  assert.equal(
+    isUnsupportedInboxResolverPayload("spotify", {
+      type: "unsupported",
+      reason: "unsupported_spotify_url",
+    }),
+    true
+  );
+  assert.equal(
+    isUnsupportedInboxResolverPayload("spotify", {
+      type: "unsupported",
+      reason: "spotify_api_unavailable",
+    }),
+    true
+  );
+  assert.equal(
+    isUnsupportedInboxResolverPayload("spotify", {
+      spotify: { title: "Nightcall", artist: "Kavinsky" },
+    }),
+    false
+  );
 });
