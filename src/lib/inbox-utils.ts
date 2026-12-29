@@ -240,22 +240,16 @@ function decodeHtmlEntities(input: string): string {
 }
 
 function readMetaContent(html: string, names: string[]): string | null {
+  const tags = html.match(/<meta\b[^>]*>/gi);
+  if (!tags) return null;
   for (const name of names) {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const patterns = [
-      new RegExp(
-        `<meta[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']+)["'][^>]*>`,
-        "i"
-      ),
-      new RegExp(
-        `<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${escaped}["'][^>]*>`,
-        "i"
-      ),
-    ];
-    for (const rx of patterns) {
-      const m = html.match(rx);
-      if (m?.[1]) {
-        const cleaned = decodeHtmlEntities(m[1]);
+    const target = name.toLowerCase();
+    for (const tag of tags) {
+      const nameMatch = tag.match(/\b(?:property|name)\s*=\s*(["'])([^"']+)\1/i);
+      if (!nameMatch || nameMatch[2].trim().toLowerCase() !== target) continue;
+      const contentMatch = tag.match(/\bcontent\s*=\s*(["'])([\s\S]*?)\1/i);
+      if (contentMatch?.[2]) {
+        const cleaned = decodeHtmlEntities(contentMatch[2]);
         if (cleaned) return cleaned;
       }
     }

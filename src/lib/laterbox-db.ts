@@ -32,8 +32,20 @@ export const DEFAULT_PREFS: WebPlayerPrefs = {
   playbackSpeed: 1,
 };
 
+let idbFailed = false;
+
 function hasIndexedDb(): boolean {
-  return typeof window !== "undefined" && typeof window.indexedDB !== "undefined";
+  return !idbFailed && typeof window !== "undefined" && typeof window.indexedDB !== "undefined";
+}
+
+async function openDbSafe(): Promise<IDBDatabase | null> {
+  if (!hasIndexedDb()) return null;
+  try {
+    return await openDb();
+  } catch {
+    idbFailed = true;
+    return null;
+  }
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -105,48 +117,66 @@ function writeLocalFallback(blob: FallbackBlob): void {
 }
 
 async function getAllFromStore<T>(storeName: string): Promise<T[]> {
-  if (!hasIndexedDb()) {
+  const db = await openDbSafe();
+  if (!db) {
     const fb = readLocalFallback();
     return (fb[storeName as keyof FallbackBlob] as T[] | undefined) ?? [];
   }
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, "readonly");
-    const req = tx.objectStore(storeName).getAll();
-    req.onsuccess = () => resolve((req.result as T[]) ?? []);
-    req.onerror = () => reject(req.error);
-  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, "readonly");
+      const req = tx.objectStore(storeName).getAll();
+      req.onsuccess = () => resolve((req.result as T[]) ?? []);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    idbFailed = true;
+    const fb = readLocalFallback();
+    return (fb[storeName as keyof FallbackBlob] as T[] | undefined) ?? [];
+  }
 }
 
-async function putInStore<T>(storeName: string, item: T): Promise<void> {
-  if (!hasIndexedDb()) return;
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(storeName, "readwrite");
-    tx.objectStore(storeName).put(item);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+async function putInStore<T>(storeName: string, item: T): Promise<boolean> {
+  const db = await openDbSafe();
+  if (!db) return false;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, "readwrite");
+      tx.objectStore(storeName).put(item);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return true;
+  } catch {
+    idbFailed = true;
+    return false;
+  }
 }
 
-async function deleteFromStore(storeName: string, id: string): Promise<void> {
-  if (!hasIndexedDb()) return;
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(storeName, "readwrite");
-    tx.objectStore(storeName).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+async function deleteFromStore(storeName: string, id: string): Promise<boolean> {
+  const db = await openDbSafe();
+  if (!db) return false;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, "readwrite");
+      tx.objectStore(storeName).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return true;
+  } catch {
+    idbFailed = true;
+    return false;
+  }
 }
 
 export async function getPref<T>(key: string, fallback: T): Promise<T> {
-  if (!hasIndexedDb()) {
+  const db = await openDbSafe();
+  if (!db) {
     const fb = readLocalFallback();
     return key in fb.prefs ? (fb.prefs[key] as T) : fallback;
   }
   try {
-    const db = await openDb();
     const row = await new Promise<{ key: string; value: T } | undefined>(
       (resolve, reject) => {
         const tx = db.transaction(STORE_PREFS, "readonly");
@@ -158,21 +188,18 @@ export async function getPref<T>(key: string, fallback: T): Promise<T> {
     );
     return row ? row.value : fallback;
   } catch {
-    return fallback;
+    idbFailed = true;
+    const fb = readLocalFallback();
+    return key in fb.prefs ? (fb.prefs[key] as T) : fallback;
   }
 }
 
 export async function setPref<T>(key: string, value: T): Promise<void> {
-  if (!hasIndexedDb()) {
+  const wroteIdb = await putInStore(STORE_PREFS, { key, value });
+  if (!wroteIdb) {
     const fb = readLocalFallback();
     fb.prefs[key] = value;
     writeLocalFallback(fb);
-    return;
-  }
-  try {
-    await putInStore(STORE_PREFS, { key, value });
-  } catch {
-    // ignore pref write failures
   }
 }
 
@@ -181,7 +208,8 @@ export async function loadInboxState(): Promise<{
   collections: CollectionRecord[];
   viewMode: InboxViewMode;
 }> {
-  if (!hasIndexedDb()) {
+  const db = await openDbSafe();
+  if (!db) {
     const fb = readLocalFallback();
     if (!fb.prefs.seededV1) {
       fb.links = getSeedInboxLinks();
@@ -204,21 +232,29 @@ export async function loadInboxState(): Promise<{
   if (!seeded && links.length === 0) {
     links = getSeedInboxLinks();
     collections = getSeedCollections();
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(
-        [STORE_LINKS, STORE_COLLECTIONS, STORE_PREFS],
-        "readwrite"
-      );
-      const lStore = tx.objectStore(STORE_LINKS);
-      const cStore = tx.objectStore(STORE_COLLECTIONS);
-      const pStore = tx.objectStore(STORE_PREFS);
-      links.forEach((l) => lStore.put(l));
-      collections.forEach((c) => cStore.put(c));
-      pStore.put({ key: "seededV1", value: true });
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(
+          [STORE_LINKS, STORE_COLLECTIONS, STORE_PREFS],
+          "readwrite"
+        );
+        const lStore = tx.objectStore(STORE_LINKS);
+        const cStore = tx.objectStore(STORE_COLLECTIONS);
+        const pStore = tx.objectStore(STORE_PREFS);
+        links.forEach((l) => lStore.put(l));
+        collections.forEach((c) => cStore.put(c));
+        pStore.put({ key: "seededV1", value: true });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {
+      idbFailed = true;
+      const fb = readLocalFallback();
+      fb.links = links;
+      fb.collections = collections;
+      fb.prefs.seededV1 = true;
+      writeLocalFallback(fb);
+    }
   } else if (!seeded) {
     await setPref("seededV1", true);
   }
@@ -229,67 +265,73 @@ export async function loadInboxState(): Promise<{
 }
 
 export async function upsertInboxLink(link: SavedLinkRecord): Promise<void> {
-  if (!hasIndexedDb()) {
+  const wrote = await putInStore(STORE_LINKS, link);
+  if (!wrote) {
     const fb = readLocalFallback();
     const idx = fb.links.findIndex((x) => x.id === link.id);
     if (idx >= 0) fb.links[idx] = link;
     else fb.links.unshift(link);
     writeLocalFallback(fb);
-    return;
   }
-  await putInStore(STORE_LINKS, link);
 }
 
 export async function bulkUpsertInboxLinks(
   items: SavedLinkRecord[]
 ): Promise<void> {
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    const map = new Map(fb.links.map((x) => [x.id, x]));
-    items.forEach((x) => map.set(x.id, x));
-    fb.links = Array.from(map.values());
-    writeLocalFallback(fb);
-    return;
+  const db = await openDbSafe();
+  if (db) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_LINKS, "readwrite");
+        const store = tx.objectStore(STORE_LINKS);
+        items.forEach((x) => store.put(x));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      return;
+    } catch {
+      idbFailed = true;
+    }
   }
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_LINKS, "readwrite");
-    const store = tx.objectStore(STORE_LINKS);
-    items.forEach((x) => store.put(x));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const fb = readLocalFallback();
+  const map = new Map(fb.links.map((x) => [x.id, x]));
+  items.forEach((x) => map.set(x.id, x));
+  fb.links = Array.from(map.values());
+  writeLocalFallback(fb);
 }
 
 export async function deleteInboxLinks(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
-  if (!hasIndexedDb()) {
-    const fb = readLocalFallback();
-    const set = new Set(ids);
-    fb.links = fb.links.filter((x) => !set.has(x.id));
-    writeLocalFallback(fb);
-    return;
+  const db = await openDbSafe();
+  if (db) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_LINKS, "readwrite");
+        const store = tx.objectStore(STORE_LINKS);
+        ids.forEach((id) => store.delete(id));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      return;
+    } catch {
+      idbFailed = true;
+    }
   }
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_LINKS, "readwrite");
-    const store = tx.objectStore(STORE_LINKS);
-    ids.forEach((id) => store.delete(id));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const fb = readLocalFallback();
+  const set = new Set(ids);
+  fb.links = fb.links.filter((x) => !set.has(x.id));
+  writeLocalFallback(fb);
 }
 
 export async function upsertCollection(col: CollectionRecord): Promise<void> {
-  if (!hasIndexedDb()) {
+  const wrote = await putInStore(STORE_COLLECTIONS, col);
+  if (!wrote) {
     const fb = readLocalFallback();
     const idx = fb.collections.findIndex((c) => c.id === col.id);
     if (idx >= 0) fb.collections[idx] = col;
     else fb.collections.push(col);
     writeLocalFallback(fb);
-    return;
   }
-  await putInStore(STORE_COLLECTIONS, col);
 }
 
 export async function loadWatchlist(): Promise<MovieTitleSummary[]> {
@@ -301,7 +343,10 @@ export async function toggleWatchlistItem(
 ): Promise<{ saved: boolean; items: MovieTitleSummary[] }> {
   const current = await loadWatchlist();
   const exists = current.some((x) => x.id === item.id);
-  if (!hasIndexedDb()) {
+  const ok = exists
+    ? await deleteFromStore(STORE_WATCHLIST, item.id)
+    : await putInStore(STORE_WATCHLIST, item);
+  if (!ok) {
     const fb = readLocalFallback();
     fb.watchlist = exists
       ? current.filter((x) => x.id !== item.id)
@@ -309,12 +354,9 @@ export async function toggleWatchlistItem(
     writeLocalFallback(fb);
     return { saved: !exists, items: fb.watchlist };
   }
-  if (exists) {
-    await deleteFromStore(STORE_WATCHLIST, item.id);
-    return { saved: false, items: current.filter((x) => x.id !== item.id) };
-  }
-  await putInStore(STORE_WATCHLIST, item);
-  return { saved: true, items: [item, ...current] };
+  return exists
+    ? { saved: false, items: current.filter((x) => x.id !== item.id) }
+    : { saved: true, items: [item, ...current] };
 }
 
 export async function loadWatchHistory(): Promise<WatchProgressRecord[]> {
@@ -326,13 +368,12 @@ export async function loadWatchHistory(): Promise<WatchProgressRecord[]> {
 export async function saveWatchProgress(
   record: WatchProgressRecord
 ): Promise<void> {
-  if (!hasIndexedDb()) {
+  const wrote = await putInStore(STORE_HISTORY, record);
+  if (!wrote) {
     const fb = readLocalFallback();
     const idx = fb.watchHistory.findIndex((x) => x.id === record.id);
     if (idx >= 0) fb.watchHistory[idx] = record;
     else fb.watchHistory.unshift(record);
     writeLocalFallback(fb);
-    return;
   }
-  await putInStore(STORE_HISTORY, record);
 }
