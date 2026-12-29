@@ -30,6 +30,7 @@ import {
 interface WatchRetentionSectionProps {
   data: WatchRetentionOverview | null;
   experiments: WatchRetentionExperimentItem[] | null;
+  experimentsError: string | null;
   range: WatchRetentionRange;
   loading: boolean;
   error: string | null;
@@ -248,6 +249,7 @@ function NorthStarTrendSparkline({
 export function WatchRetentionSection({
   data,
   experiments,
+  experimentsError,
   range,
   loading,
   error,
@@ -1086,7 +1088,10 @@ export function WatchRetentionSection({
         title="Experiment Results & Holdout Status"
         description="Primary outcome metrics, guardrails, and sample-size confidence badges. Statistical significance is never claimed on small samples."
       >
-        {effectiveExperiments.length === 0 ? (
+        {experimentsError && (
+          <AlertBanner tone="warning" title="Experiment metrics unavailable" message={experimentsError} />
+        )}
+        {effectiveExperiments.length === 0 ? !experimentsError && (
           <p className="text-xs text-[var(--text-tertiary)]">
             No active or historical experiments reported yet.
           </p>

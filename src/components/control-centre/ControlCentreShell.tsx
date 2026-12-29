@@ -64,6 +64,13 @@ import {
   type NormalizedAdminError,
 } from "@/lib/control-centre/error-normalization";
 import {
+  fetchWatchRetentionPolls,
+  recordPollFailure as updatePollFailure,
+  recordPollSuccess as updatePollSuccess,
+  shouldSkipPoll,
+  type PollBackoff,
+} from "@/lib/control-centre/poll-backoff";
+import {
   LATEST_PUBLISHED_FALLBACK,
   REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE,
 } from "@/lib/control-centre/compatibility";
@@ -281,7 +288,9 @@ async function adminFetch<T>(path: string, init?: RequestInit): Promise<T> {
     data = text;
   }
   if (!res.ok) {
-    throw new AdminApiError(normalizeAdminApiError(res.status, data));
+    throw new AdminApiError(
+      normalizeAdminApiError(res.status, data, undefined, res.headers.get("retry-after"))
+    );
   }
   return data as T;
 }
@@ -383,7 +392,11 @@ export function ControlCentreShell({
 
   const [watchRetentionRange, setWatchRetentionRange] = useState<WatchRetentionRange>("30d");
   const [watchRetentionData, setWatchRetentionData] = useState<WatchRetentionOverview | null>(null);
-  const [watchRetentionExperiments, setWatchRetentionExperiments] = useState<WatchRetentionExperimentItem[] | null>(null);
+  const [watchRetentionExperiments, setWatchRetentionExperiments] = useState<{
+    range: WatchRetentionRange;
+    items: WatchRetentionExperimentItem[] | null;
+    error: string | null;
+  } | null>(null);
   const [watchRetentionLoading, setWatchRetentionLoading] = useState(false);
   const [watchRetentionError, setWatchRetentionError] = useState<string | null>(null);
 
@@ -418,14 +431,34 @@ export function ControlCentreShell({
   const lastWatchRetentionFetchAtRef = useRef<number>(0);
   const eiReqSeqRef = useRef<number>(0);
   const eiAbortRef = useRef<AbortController | null>(null);
+  const pollBackoffRef = useRef<PollBackoff>({});
+
+  const isPollBackedOff = useCallback((key: string, silent = true, forceRefresh = false) =>
+    shouldSkipPoll(pollBackoffRef.current, key, silent, forceRefresh), []);
+
+  const recordPollSuccess = useCallback((key: string) => {
+    updatePollSuccess(pollBackoffRef.current, key);
+  }, []);
+
+  const recordPollFailure = useCallback((key: string, normalized: NormalizedAdminError) => {
+    updatePollFailure(pollBackoffRef.current, key, normalized);
+  }, []);
 
   const clearSessionAndWorkspace = useCallback((message: string | null = null) => {
     analyticsAbortRef.current?.abort();
     installsAbortRef.current?.abort();
+    trafficAbortRef.current?.abort();
+    trafficInFlightRef.current = false;
     statusAbortRef.current?.abort();
     notifAbortRef.current?.abort();
     watchRetentionAbortRef.current?.abort();
     eiAbortRef.current?.abort();
+    pollBackoffRef.current = {};
+    lastAnalyticsFetchAtRef.current = 0;
+    lastTrafficFetchAtRef.current = 0;
+    lastStatusFetchAtRef.current = 0;
+    lastWatchRetentionFetchAtRef.current = 0;
+    lastEiFetchAtRef.current = 0;
     try {
       if (staleWorkspaceKeyRef.current) {
         localStorage.removeItem(staleWorkspaceKeyRef.current);
@@ -439,6 +472,15 @@ export function ControlCentreShell({
     setDraftConfig(null);
     setRevisions([]);
     setAuditEvents([]);
+    setAnalyticsData(null);
+    setInstallsData(null);
+    setTrafficData(null);
+    setStatusData(null);
+    setNotifData(null);
+    setWatchRetentionData(null);
+    setWatchRetentionExperiments(null);
+    setEiData(null);
+    setEiCatalogStatus(null);
     setValidationResult(null);
     setValidationErrors([]);
     setBannerMessage(null);
@@ -524,7 +566,7 @@ export function ControlCentreShell({
           { signal: controller.signal }
         );
         if (seq !== statusReqSeqRef.current) return;
-        lastStatusFetchAtRef.current = Date.now();
+        recordPollSuccess("status");
         setStatusData(res);
         setStatusError(null);
         if (allowAutoRefresh && shouldAutoRefreshStatus(res)) {
@@ -537,18 +579,23 @@ export function ControlCentreShell({
         if (normalized.isAuthError) {
           clearSessionAndWorkspace(normalized.message);
         } else {
+          recordPollFailure("status", normalized);
           setStatusError(normalized.message);
         }
       } finally {
-        if (seq === statusReqSeqRef.current && !silent) setStatusLoading(false);
+        if (seq === statusReqSeqRef.current) {
+          lastStatusFetchAtRef.current = Date.now();
+          if (!silent) setStatusLoading(false);
+        }
       }
     },
-    [principal, triggerStatusRefresh, clearSessionAndWorkspace]
+    [principal, triggerStatusRefresh, clearSessionAndWorkspace, recordPollSuccess, recordPollFailure]
   );
 
   const loadAnalytics = useCallback(
     async (range: AnalyticsRange, silent = false, forceRefresh = false) => {
       if (!principal) return;
+      if (isPollBackedOff("analytics", silent, forceRefresh)) return;
       if (analyticsAbortRef.current) {
         analyticsAbortRef.current.abort();
       }
@@ -563,7 +610,7 @@ export function ControlCentreShell({
           { signal: controller.signal }
         );
         if (seq !== analyticsReqSeqRef.current) return;
-        lastAnalyticsFetchAtRef.current = Date.now();
+        recordPollSuccess("analytics");
         setAnalyticsData(res);
         setAnalyticsError(null);
       } catch (err) {
@@ -573,13 +620,17 @@ export function ControlCentreShell({
         if (normalized.isAuthError) {
           clearSessionAndWorkspace(normalized.message);
         } else {
+          recordPollFailure("analytics", normalized);
           setAnalyticsError(normalized.message);
         }
       } finally {
-        if (seq === analyticsReqSeqRef.current && !silent) setAnalyticsLoading(false);
+        if (seq === analyticsReqSeqRef.current) {
+          lastAnalyticsFetchAtRef.current = Date.now();
+          if (!silent) setAnalyticsLoading(false);
+        }
       }
     },
-    [principal, clearSessionAndWorkspace]
+    [principal, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
   );
 
   const loadAnalyticsInstalls = useCallback(
@@ -589,6 +640,7 @@ export function ControlCentreShell({
       forceRefresh = false
     ) => {
       if (!principal) return;
+      if (isPollBackedOff("installs", silent, forceRefresh)) return;
       if (installsAbortRef.current) {
         installsAbortRef.current.abort();
       }
@@ -603,6 +655,7 @@ export function ControlCentreShell({
           { signal: controller.signal }
         );
         if (seq !== installsReqSeqRef.current) return;
+        recordPollSuccess("installs");
         setInstallsData(res);
         setInstallsError(null);
       } catch (err) {
@@ -612,13 +665,14 @@ export function ControlCentreShell({
         if (normalized.isAuthError) {
           clearSessionAndWorkspace(normalized.message);
         } else {
+          recordPollFailure("installs", normalized);
           setInstallsError(normalized.message);
         }
       } finally {
         if (seq === installsReqSeqRef.current && !silent) setInstallsLoading(false);
       }
     },
-    [principal, clearSessionAndWorkspace]
+    [principal, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
   );
 
   const loadTraffic = useCallback(
@@ -629,8 +683,8 @@ export function ControlCentreShell({
     ) => {
       if (!principal) return;
       const { silent = false, force = false, refresh = false } = opts;
-      // Avoid overlapping poll ticks; explicit filter/manual refresh aborts the stale request instead.
-      if (silent && trafficInFlightRef.current) return;
+      // Avoid overlapping poll ticks or hammering a throttled/degraded backend.
+      if (silent && (trafficInFlightRef.current || isPollBackedOff("traffic"))) return;
       if (force && trafficAbortRef.current) {
         trafficAbortRef.current.abort();
       }
@@ -645,7 +699,7 @@ export function ControlCentreShell({
           { signal: controller.signal }
         );
         if (seq !== trafficReqSeqRef.current) return;
-        lastTrafficFetchAtRef.current = Date.now();
+        recordPollSuccess("traffic");
         setTrafficData(res);
         setTrafficError(null);
       } catch (err) {
@@ -655,16 +709,18 @@ export function ControlCentreShell({
         if (normalized.isAuthError) {
           clearSessionAndWorkspace(normalized.message);
         } else {
+          recordPollFailure("traffic", normalized);
           setTrafficError(normalized.message);
         }
       } finally {
         if (seq === trafficReqSeqRef.current) {
+          lastTrafficFetchAtRef.current = Date.now();
           trafficInFlightRef.current = false;
           if (!silent) setTrafficLoading(false);
         }
       }
     },
-    [principal, clearSessionAndWorkspace]
+    [principal, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
   );
 
   const loadNotifications = useCallback(
@@ -705,63 +761,68 @@ export function ControlCentreShell({
   const loadWatchRetention = useCallback(
     async (range: WatchRetentionRange, silent = false, forceRefresh = false) => {
       if (!principal) return;
-      if (watchRetentionAbortRef.current) {
-        watchRetentionAbortRef.current.abort();
-      }
+      if (silent && !forceRefresh && watchRetentionAbortRef.current) return;
+      if (isPollBackedOff("watch-retention", silent, forceRefresh)
+          && isPollBackedOff("experiments", silent, forceRefresh)) return;
+      watchRetentionAbortRef.current?.abort();
       const seq = ++watchRetentionReqSeqRef.current;
       const controller = new AbortController();
       watchRetentionAbortRef.current = controller;
       if (!silent) setWatchRetentionLoading(true);
       try {
-        const days = watchRetentionRangeToDays(range);
-        const [wrRaw, expRaw] = await Promise.all([
-          adminFetch<unknown>(
-            `analytics/watch-retention?days=${days}`,
-            { signal: controller.signal }
-          ),
-          adminFetch<unknown>(`analytics/experiments?days=${days}`, {
-            signal: controller.signal,
-          }).catch((expErr) => {
-            if (expErr instanceof Error && expErr.name === "AbortError") throw expErr;
-            const norm = normalizeThrownError(expErr, "Failed loading experiments.");
-            if (norm.isAuthError) throw expErr;
-            return null;
-          }),
-        ]);
-        if (seq !== watchRetentionReqSeqRef.current) return;
-        lastWatchRetentionFetchAtRef.current = Date.now();
-        const normalized = normalizeWatchRetentionOverview(wrRaw, range);
-        setWatchRetentionData(normalized);
-        if (expRaw != null) {
-          setWatchRetentionExperiments(normalizeExperimentsResponse(expRaw).items);
-        } else {
-          setWatchRetentionExperiments(normalized.experiments?.items ?? null);
+        const [overview, experiments] = await fetchWatchRetentionPolls({
+          days: watchRetentionRangeToDays(range),
+          backoff: pollBackoffRef.current,
+          silent,
+          forceRefresh,
+          signal: controller.signal,
+          fetchMetric: (path) => adminFetch<unknown>(path, { signal: controller.signal }),
+        });
+        if (seq !== watchRetentionReqSeqRef.current || controller.signal.aborted) return;
+        const overviewError = overview && "error" in overview ? overview.error : null;
+        const experimentsError = experiments && "error" in experiments ? experiments.error : null;
+        const authError = overviewError?.isAuthError ? overviewError : experimentsError;
+        if (authError?.isAuthError) {
+          clearSessionAndWorkspace(authError.message);
+          return;
         }
-        setWatchRetentionError(null);
-      } catch (err) {
-        if (seq !== watchRetentionReqSeqRef.current) return;
-        if (err instanceof Error && err.name === "AbortError") return;
-        const normalized = normalizeThrownError(
-          err,
-          "Failed loading Watch & Retention metrics."
-        );
-        if (normalized.isAuthError) {
-          clearSessionAndWorkspace(normalized.message);
-        } else {
-          setWatchRetentionError(normalized.message);
+
+        if (overview && "data" in overview) {
+          setWatchRetentionData(normalizeWatchRetentionOverview(overview.data, range));
+          setWatchRetentionError(null);
+        } else if (overviewError) {
+          setWatchRetentionError(overviewError.message);
+        }
+
+        if (experiments && "data" in experiments) {
+          setWatchRetentionExperiments({
+            range,
+            items: normalizeExperimentsResponse(experiments.data).items,
+            error: null,
+          });
+        } else if (experimentsError) {
+          setWatchRetentionExperiments((previous) => ({
+            range,
+            items: previous?.range === range ? previous.items : null,
+            error: experimentsError.message,
+          }));
         }
       } finally {
-        if (seq === watchRetentionReqSeqRef.current && !silent) {
+        if (seq === watchRetentionReqSeqRef.current) {
+          watchRetentionAbortRef.current = null;
+          lastWatchRetentionFetchAtRef.current = Date.now();
           setWatchRetentionLoading(false);
         }
       }
     },
-    [principal, clearSessionAndWorkspace]
+    [principal, clearSessionAndWorkspace, isPollBackedOff]
   );
 
   const loadEiOverview = useCallback(
     async (silent = false, forceRefresh = false) => {
       if (!principal) return;
+      if (silent && !forceRefresh && eiAbortRef.current) return;
+      if (isPollBackedOff("ei", silent, forceRefresh)) return;
       if (eiAbortRef.current) {
         eiAbortRef.current.abort();
       }
@@ -771,20 +832,44 @@ export function ControlCentreShell({
       if (!silent) setEiLoading(true);
       try {
         const refreshParam = forceRefresh ? "?refresh=1" : "";
-        const [ovRes, catRes] = await Promise.all([
-          adminFetch<EiAdminOverview>(`ei/overview${refreshParam}`, { signal: controller.signal }),
-          adminFetch<import("@/lib/control-centre/types").EiCatalogStatusResponse>("ei/catalog/status", {
-            signal: controller.signal,
-          }).catch((catErr) => {
+        const ovRes = await adminFetch<EiAdminOverview>(`ei/overview${refreshParam}`, {
+          signal: controller.signal,
+        });
+        if (seq !== eiReqSeqRef.current) return;
+        recordPollSuccess("ei");
+        setEiData(ovRes);
+
+        const embeddedSync = ovRes.experienceIntelligenceV3?.catalogSync;
+        const embeddedCatalog = ovRes.experienceIntelligenceV3?.catalog;
+        if (!forceRefresh && embeddedSync && embeddedCatalog) {
+          // ei/overview already includes catalog + catalogSync from the same repository
+          // (60s cached), avoiding redundant uncached /ei/catalog/status polling.
+          setEiCatalogStatus({
+            status: embeddedSync,
+            indexStats: embeddedCatalog,
+          });
+        } else if (!isPollBackedOff("eiCatalogStatus") || forceRefresh) {
+          const catRes = await adminFetch<import("@/lib/control-centre/types").EiCatalogStatusResponse>(
+            "ei/catalog/status",
+            { signal: controller.signal }
+          ).catch((catErr) => {
             if (catErr instanceof Error && catErr.name === "AbortError") throw catErr;
             const norm = normalizeThrownError(catErr, "Failed loading catalog status.");
             if (norm.isAuthError) throw catErr;
+            recordPollFailure("eiCatalogStatus", norm);
             return null;
-          }),
-        ]);
-        if (seq !== eiReqSeqRef.current) return;
-        setEiData(ovRes);
-        if (catRes) setEiCatalogStatus(catRes);
+          });
+          if (seq !== eiReqSeqRef.current) return;
+          if (catRes) {
+            recordPollSuccess("eiCatalogStatus");
+            setEiCatalogStatus(catRes);
+          } else if (embeddedSync && embeddedCatalog) {
+            setEiCatalogStatus({
+              status: embeddedSync,
+              indexStats: embeddedCatalog,
+            });
+          }
+        }
         setEiError(null);
       } catch (err) {
         if (seq !== eiReqSeqRef.current) return;
@@ -793,13 +878,18 @@ export function ControlCentreShell({
         if (normalized.isAuthError) {
           clearSessionAndWorkspace(normalized.message);
         } else {
+          recordPollFailure("ei", normalized);
           setEiError(normalized.message);
         }
       } finally {
-        if (seq === eiReqSeqRef.current && !silent) setEiLoading(false);
+        if (seq === eiReqSeqRef.current) {
+          eiAbortRef.current = null;
+          lastEiFetchAtRef.current = Date.now();
+          setEiLoading(false);
+        }
       }
     },
-    [principal, clearSessionAndWorkspace]
+    [principal, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
   );
 
   const handleTriggerCatalogSync = useCallback(async () => {
@@ -837,7 +927,7 @@ export function ControlCentreShell({
       setCatalogActionMessage(
         `Catalog migration completed: ${res.migratedShards ?? 0} shards, ${res.migratedRecords ?? 0} per-title records migrated.`
       );
-      await loadEiOverview(true);
+      await loadEiOverview(true, true);
     } catch (err) {
       const normalized = normalizeThrownError(err, "Catalog shard migration failed.");
       if (normalized.isAuthError) {
@@ -940,10 +1030,14 @@ export function ControlCentreShell({
         adminFetch<ReleaseCatalogueResponse>("releases"),
       ]);
 
-      const wave2AuthFailure = [revRes, audRes].find(
-        (r): r is PromiseRejectedResult =>
-          r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
-      );
+      const wave2AuthFailure =
+        [revRes, audRes].find(
+          (r): r is PromiseRejectedResult =>
+            r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
+        ) ??
+        (relRes.status === "rejected" && normalizeThrownError(relRes.reason).status === 401
+          ? relRes
+          : undefined);
       if (wave2AuthFailure) {
         clearSessionAndWorkspace(normalizeThrownError(wave2AuthFailure.reason).message);
         return;
@@ -1108,7 +1202,7 @@ export function ControlCentreShell({
     }, 0);
 
     const intervalId = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "visible" && !isPollBackedOff("status")) {
         void loadSystemStatus(effectiveRange, true, true);
       }
     }, STATUS_POLL_INTERVAL_MS);
@@ -1116,6 +1210,7 @@ export function ControlCentreShell({
     const onVisibility = () => {
       if (
         document.visibilityState === "visible" &&
+        !isPollBackedOff("status") &&
         Date.now() - lastStatusFetchAtRef.current >= STATUS_POLL_INTERVAL_MS
       ) {
         void loadSystemStatus(effectiveRange, true, true);
@@ -1128,19 +1223,22 @@ export function ControlCentreShell({
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [principal, workspaceReady, activeSection, statusRange, loadSystemStatus]);
+  }, [principal, workspaceReady, activeSection, statusRange, loadSystemStatus, isPollBackedOff]);
 
   // Fetch & poll EI 3.0 & Model Gateway telemetry on Overview and Intelligence tabs
   useEffect(() => {
     if (!principal || !workspaceReady || (activeSection !== "intelligence" && activeSection !== "overview")) return;
-    const initialTimer = window.setTimeout(() => {
-      lastEiFetchAtRef.current = Date.now();
-      void loadEiOverview(false);
-    }, 0);
+    const isFresh =
+      lastEiFetchAtRef.current > 0 &&
+      Date.now() - lastEiFetchAtRef.current < 60_000;
+    const initialTimer = !isFresh
+      ? window.setTimeout(() => {
+          void loadEiOverview(false);
+        }, 0)
+      : null;
 
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        lastEiFetchAtRef.current = Date.now();
         void loadEiOverview(true);
       }
     }, ANALYTICS_POLL_INTERVAL_MS);
@@ -1150,14 +1248,13 @@ export function ControlCentreShell({
         document.visibilityState === "visible" &&
         Date.now() - lastEiFetchAtRef.current >= ANALYTICS_POLL_INTERVAL_MS
       ) {
-        lastEiFetchAtRef.current = Date.now();
         void loadEiOverview(true);
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
-      window.clearTimeout(initialTimer);
+      if (initialTimer !== null) window.clearTimeout(initialTimer);
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
     };
@@ -1542,8 +1639,8 @@ export function ControlCentreShell({
         adminFetch<AdminOverview>("overview").catch(() => null),
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
         adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
-        loadAnalytics(analyticsRange, true),
-        loadEiOverview(true),
+        loadAnalytics(analyticsRange, true, true),
+        loadEiOverview(true, true),
         loadNotifications(notifRange, true, true),
         loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false),
       ]);
@@ -1619,8 +1716,8 @@ export function ControlCentreShell({
       });
       await Promise.all([
         loadWorkspace(false),
-        loadAnalytics(analyticsRange, true),
-        loadEiOverview(true),
+        loadAnalytics(analyticsRange, true, true),
+        loadEiOverview(true, true),
         loadNotifications(notifRange, true, true),
         loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false),
       ]);
@@ -2122,7 +2219,10 @@ export function ControlCentreShell({
               {activeSection === "watch-retention" && (
                 <WatchRetentionSection
                   data={watchRetentionData}
-                  experiments={watchRetentionExperiments}
+                  experiments={watchRetentionExperiments?.range === watchRetentionRange
+                    ? watchRetentionExperiments.items : null}
+                  experimentsError={watchRetentionExperiments?.range === watchRetentionRange
+                    ? watchRetentionExperiments.error : null}
                   range={watchRetentionRange}
                   loading={watchRetentionLoading}
                   error={watchRetentionError}
