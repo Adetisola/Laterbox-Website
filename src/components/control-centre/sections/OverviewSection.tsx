@@ -828,6 +828,11 @@ export function OverviewSection({
                   <StatusBadge tone={activityTone(ev.action)}>
                     {formatActivityActionLabel(ev.action)}
                   </StatusBadge>
+                  {ev.revision != null ? (
+                    <span className="font-mono-meta text-[11px] text-[var(--text-tertiary)]">
+                      Rev #{ev.revision}
+                    </span>
+                  ) : null}
                   <span className="font-medium text-[var(--text-primary)] break-words">
                     {formatActivitySentence(ev.action, ev.summary, ev.diffSummary)}
                   </span>
@@ -922,7 +927,7 @@ function describeVersionRequirement(
     return `Laterbox ${latestAndroidTag.replace(/^v/i, "")}`;
   }
   if (recommendedTag && minimumSupportedVersionCode > 0) {
-    return "Minimum version active";
+    return `Min active · Rec ${recommendedTag.replace(/^v/i, "")}`;
   }
   return "Minimum version active";
 }

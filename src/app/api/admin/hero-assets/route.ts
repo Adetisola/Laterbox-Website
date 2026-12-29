@@ -113,10 +113,19 @@ export async function POST(req: NextRequest) {
       );
     }
     return res;
-  } catch {
+  } catch (err) {
+    const causeCode =
+      err instanceof Error && err.cause && typeof err.cause === "object" && "code" in err.cause
+        ? String((err.cause as { code?: unknown }).code ?? "")
+        : "";
+    const isTimeout =
+      (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) ||
+      causeCode === "UND_ERR_HEADERS_TIMEOUT" ||
+      causeCode === "UND_ERR_BODY_TIMEOUT" ||
+      causeCode === "UND_ERR_CONNECT_TIMEOUT";
     return NextResponse.json(
-      { detail: "Unable to upload hero image to Laterbox Control Plane API." },
-      { status: 502 }
+      { detail: isTimeout ? "Timed out uploading hero image to Laterbox Control Plane API." : "Unable to upload hero image to Laterbox Control Plane API." },
+      { status: isTimeout ? 504 : 502 }
     );
   }
 }
@@ -163,10 +172,19 @@ export async function GET(req: NextRequest) {
         "X-Content-Type-Options": "nosniff",
       },
     });
-  } catch {
+  } catch (err) {
+    const causeCode =
+      err instanceof Error && err.cause && typeof err.cause === "object" && "code" in err.cause
+        ? String((err.cause as { code?: unknown }).code ?? "")
+        : "";
+    const isTimeout =
+      (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) ||
+      causeCode === "UND_ERR_HEADERS_TIMEOUT" ||
+      causeCode === "UND_ERR_BODY_TIMEOUT" ||
+      causeCode === "UND_ERR_CONNECT_TIMEOUT";
     return NextResponse.json(
-      { detail: "Unable to load hero graphic." },
-      { status: 502 }
+      { detail: isTimeout ? "Timed out loading hero graphic." : "Unable to load hero graphic." },
+      { status: isTimeout ? 504 : 502 }
     );
   }
 }

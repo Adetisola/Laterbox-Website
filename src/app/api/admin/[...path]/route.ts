@@ -111,9 +111,16 @@ async function handleProxy(
     }
     return res;
   } catch (err) {
+    const causeCode =
+      err instanceof Error && err.cause && typeof err.cause === "object" && "code" in err.cause
+        ? String((err.cause as { code?: unknown }).code ?? "")
+        : "";
     const isTimeout =
-      err instanceof Error &&
-      (err.name === "TimeoutError" || err.name === "AbortError");
+      (err instanceof Error &&
+        (err.name === "TimeoutError" || err.name === "AbortError")) ||
+      causeCode === "UND_ERR_HEADERS_TIMEOUT" ||
+      causeCode === "UND_ERR_BODY_TIMEOUT" ||
+      causeCode === "UND_ERR_CONNECT_TIMEOUT";
     if (isTimeout) {
       const timeoutMsg =
         method === "GET" || method === "HEAD"

@@ -171,7 +171,7 @@ export function AnalyticsSection({
       )}
 
       {/* Stale / Quota Degraded or Query Cap Warnings */}
-      {(data?.stale || data?.quotaDegraded) && (
+      {(matchingData?.stale || matchingData?.quotaDegraded) && (
         <AlertBanner
           tone="warning"
           title="Showing cached analytics snapshot"
@@ -473,8 +473,8 @@ export function AnalyticsSection({
         </SectionCard>
 
         <SectionCard
-          title="App Performance Timings"
-          description={`Latency samples reported in ${periodLabel.toLowerCase()} (average and approximate histogram 95th percentile).`}
+          title="App Performance & Stability"
+          description={`Latency and count samples reported in ${periodLabel.toLowerCase()} (average and approximate histogram 95th percentile).`}
         >
           {performanceSummary.length === 0 ? (
             <p className="text-xs text-[var(--text-secondary)]">

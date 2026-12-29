@@ -50,7 +50,11 @@ export function computePollBackoffDelayMs(
   consecutiveFailures: number
 ): number {
   const shouldBackoff =
-    err.status === 429 || err.status === 503 || Boolean(err.isQuotaError);
+    err.status === 429 ||
+    err.status === 502 ||
+    err.status === 503 ||
+    err.status === 504 ||
+    Boolean(err.isQuotaError);
   if (!shouldBackoff) return 0;
   const retryMs =
     typeof err.retryAfterSeconds === "number" && err.retryAfterSeconds > 0

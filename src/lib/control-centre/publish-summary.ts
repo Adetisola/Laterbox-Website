@@ -297,19 +297,28 @@ export function summarizePendingConfigChanges(
   // 6. Analytics & Data Collection settings
   const prevAnalytics = published.analytics ?? { collectionEnabled: true, pausedReason: "" };
   const nextAnalytics = draft.analytics ?? { collectionEnabled: true, pausedReason: "" };
-  if (
-    Boolean(prevAnalytics.collectionEnabled) !== Boolean(nextAnalytics.collectionEnabled) ||
-    (prevAnalytics.pausedReason || "") !== (nextAnalytics.pausedReason || "")
-  ) {
+  const analyticsToggleChanged =
+    Boolean(prevAnalytics.collectionEnabled) !== Boolean(nextAnalytics.collectionEnabled);
+  const analyticsReasonChanged =
+    (prevAnalytics.pausedReason || "") !== (nextAnalytics.pausedReason || "");
+  if (analyticsToggleChanged || analyticsReasonChanged) {
     items.push({
       category: "Analytics",
-      title: nextAnalytics.collectionEnabled
-        ? "Resuming built-in product analytics"
-        : "Pausing built-in product analytics globally",
-      effect: nextAnalytics.collectionEnabled
-        ? "Android installations and the backend analytics ingestion endpoint will accept standard product and reliability signals."
-        : `Pauses analytics ingestion on the backend${nextAnalytics.pausedReason ? ` (${nextAnalytics.pausedReason})` : ""} while keeping all app features running normally.`,
-      tone: nextAnalytics.collectionEnabled ? "success" : "warning",
+      title: analyticsToggleChanged
+        ? nextAnalytics.collectionEnabled
+          ? "Resuming built-in product analytics"
+          : "Pausing built-in product analytics globally"
+        : "Updating analytics settings",
+      effect: analyticsToggleChanged
+        ? nextAnalytics.collectionEnabled
+          ? "Android installations and the backend analytics ingestion endpoint will accept standard product and reliability signals."
+          : `Pauses analytics ingestion on the backend${nextAnalytics.pausedReason ? ` (${nextAnalytics.pausedReason})` : ""} while keeping all app features running normally.`
+        : `Updates analytics pause reason${nextAnalytics.pausedReason ? ` (${nextAnalytics.pausedReason})` : ""}.`,
+      tone: analyticsToggleChanged
+        ? nextAnalytics.collectionEnabled
+          ? "success"
+          : "warning"
+        : "neutral",
     });
   }
 

@@ -91,12 +91,12 @@ const DEFAULT_INTELLIGENCE_CONFIG: IntelligenceGatewayControlConfig = {
   catalogSweepPagesPerInvocation: 15,
   catalogRefreshIntervalSec: 3600,
   metadataFreshnessTtlSec: 86400,
-  hydrationMaxItemsPerInvocation: 4,
+  hydrationMaxItemsPerInvocation: 15,
   geminiCatalogEnrichmentEnabled: true,
   catalogEnrichmentMaxPerInvocation: 3,
   catalogEnrichmentMinPopularity: 5.5,
   catalogWebSearchGroundingEnabled: false,
-  embeddingMaxPerInvocation: 8,
+  embeddingMaxPerInvocation: 30,
   streamVerificationEnabled: true,
   streamVerificationCronBudget: 8,
   allowUnknownStreamStatusInRecommendations: true,
@@ -510,7 +510,7 @@ export function ExperienceIntelligenceSection({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <p className="text-xl font-semibold text-[var(--text-primary)] tracking-tight">
-                    {formatNumber(eiV3Norm.cachedUsers || eiStats?.profileCount || 0)}
+                    {formatNumber(eiV3Norm.cachedUsers ?? 0)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
                     Cached EI 3.0 profiles
@@ -518,7 +518,7 @@ export function ExperienceIntelligenceSection({
                 </div>
                 <div>
                   <p className="text-xl font-semibold text-[var(--text-primary)] tracking-tight">
-                    {formatNumber(eiV3Norm.totalCatalogRecords || eiStats?.mediaProfileCount || 0)}
+                    {formatNumber(eiV3Norm.totalCatalogRecords ?? 0)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
                     Catalog records ({formatNumber(eiV3Norm.cachedSnapshots)} snapshots)

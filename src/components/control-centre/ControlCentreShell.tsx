@@ -306,6 +306,10 @@ export function ControlCentreShell({
 }: ControlCentreShellProps) {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [principal, setPrincipal] = useState<AdminPrincipal | null>(null);
+  const hadPrincipalRef = useRef(false);
+  useEffect(() => {
+    hadPrincipalRef.current = principal !== null;
+  }, [principal]);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [activeSection, setActiveSection] = useState<AdminSectionId>("overview");
@@ -553,6 +557,7 @@ export function ControlCentreShell({
   const loadSystemStatus = useCallback(
     async (range: StatusRange, silent = false, allowAutoRefresh = true) => {
       if (!principal) return;
+      if (isPollBackedOff("status", silent, false)) return;
       if (statusAbortRef.current) {
         statusAbortRef.current.abort();
       }
@@ -585,11 +590,11 @@ export function ControlCentreShell({
       } finally {
         if (seq === statusReqSeqRef.current) {
           lastStatusFetchAtRef.current = Date.now();
-          if (!silent) setStatusLoading(false);
+          setStatusLoading(false);
         }
       }
     },
-    [principal, triggerStatusRefresh, clearSessionAndWorkspace, recordPollSuccess, recordPollFailure]
+    [principal, triggerStatusRefresh, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
   );
 
   const loadAnalytics = useCallback(
@@ -626,7 +631,7 @@ export function ControlCentreShell({
       } finally {
         if (seq === analyticsReqSeqRef.current) {
           lastAnalyticsFetchAtRef.current = Date.now();
-          if (!silent) setAnalyticsLoading(false);
+          setAnalyticsLoading(false);
         }
       }
     },
@@ -669,7 +674,7 @@ export function ControlCentreShell({
           setInstallsError(normalized.message);
         }
       } finally {
-        if (seq === installsReqSeqRef.current && !silent) setInstallsLoading(false);
+        if (seq === installsReqSeqRef.current) setInstallsLoading(false);
       }
     },
     [principal, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
@@ -716,7 +721,7 @@ export function ControlCentreShell({
         if (seq === trafficReqSeqRef.current) {
           lastTrafficFetchAtRef.current = Date.now();
           trafficInFlightRef.current = false;
-          if (!silent) setTrafficLoading(false);
+          setTrafficLoading(false);
         }
       }
     },
@@ -752,7 +757,7 @@ export function ControlCentreShell({
           setNotifError(normalized.message);
         }
       } finally {
-        if (seq === notifReqSeqRef.current && !silent) setNotifLoading(false);
+        if (seq === notifReqSeqRef.current) setNotifLoading(false);
       }
     },
     [principal, clearSessionAndWorkspace]
@@ -1081,7 +1086,9 @@ export function ControlCentreShell({
     } catch (err) {
       const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
       if (normalized.isAuthError) {
-        clearSessionAndWorkspace(normalized.message);
+        // Initial unauthenticated mount probe (/api/admin/me -> 401) should land cleanly on the sign-in gate
+        // without flashing a red danger banner; only show an error banner on mid-session expiration.
+        clearSessionAndWorkspace(hadPrincipalRef.current ? normalized.message : undefined);
       } else {
         setBannerMessage({
           kind: normalized.isQuotaError ? "warning" : "danger",
@@ -1162,13 +1169,17 @@ export function ControlCentreShell({
 
   // Fetch & poll Backend Traffic ONLY while viewing the Traffic tab & document is visible (15s interval)
   useEffect(() => {
-    if (!principal || !workspaceReady || activeSection !== "traffic") return;
+    if (!principal?.uid || !workspaceReady || activeSection !== "traffic") return;
     const initialTimer = window.setTimeout(() => {
       void loadTraffic(trafficRange, trafficEnv, { silent: false, force: true });
     }, 0);
 
     const intervalId = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
+      if (
+        document.visibilityState === "visible" &&
+        !trafficInFlightRef.current &&
+        Date.now() - lastTrafficFetchAtRef.current >= TRAFFIC_POLL_INTERVAL_MS
+      ) {
         void loadTraffic(trafficRange, trafficEnv, { silent: true });
       }
     }, TRAFFIC_POLL_INTERVAL_MS);
@@ -1176,6 +1187,8 @@ export function ControlCentreShell({
     const onVisibility = () => {
       if (
         document.visibilityState === "visible" &&
+        !trafficInFlightRef.current &&
+        lastTrafficFetchAtRef.current > 0 &&
         Date.now() - lastTrafficFetchAtRef.current >= TRAFFIC_POLL_INTERVAL_MS
       ) {
         void loadTraffic(trafficRange, trafficEnv, { silent: true });
@@ -1190,7 +1203,7 @@ export function ControlCentreShell({
       trafficAbortRef.current?.abort();
       trafficInFlightRef.current = false;
     };
-  }, [principal, workspaceReady, activeSection, trafficRange, trafficEnv, loadTraffic]);
+  }, [principal?.uid, workspaceReady, activeSection, trafficRange, trafficEnv, loadTraffic]);
 
   // Fetch & poll System Status on Overview (24h summary) and System Status page (selected range), 300s interval
   useEffect(() => {
@@ -1570,7 +1583,7 @@ export function ControlCentreShell({
   }
 
   async function handleOpenPublishModal() {
-    if (!draftConfig || !dirty || usingStaleWorkspace) return;
+    if (!draftConfig || !dirty || usingStaleWorkspace || validating) return;
     const [val, latestPub, latestOv] = await Promise.all([
       handleValidateDraft(true),
       adminFetch<PublishedConfigRecord>("published").catch(() => null),
@@ -1639,14 +1652,25 @@ export function ControlCentreShell({
         adminFetch<AdminOverview>("overview").catch(() => null),
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
         adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
-        loadAnalytics(analyticsRange, true, true),
-        loadEiOverview(true, true),
-        loadNotifications(notifRange, true, true),
-        loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false),
       ]);
       if (ov) setOverview(ov);
       if (revRes) setRevisions(revRes.revisions || []);
       if (audRes) setAuditEvents(audRes.events || []);
+      // Invalidate background panel freshness timestamps and refresh only the active panel non-blocking
+      lastAnalyticsFetchAtRef.current = 0;
+      lastStatusFetchAtRef.current = 0;
+      if (activeSection === "analytics" || activeSection === "overview") {
+        void loadAnalytics(analyticsRange, true, true);
+      }
+      if (activeSection === "intelligence") {
+        void loadEiOverview(true, true);
+      }
+      if (activeSection === "notifications") {
+        void loadNotifications(notifRange, true, true);
+      }
+      if (activeSection === "status" || activeSection === "overview") {
+        void loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false);
+      }
       if (nextTarget) {
         setActiveSection(nextTarget);
       }
