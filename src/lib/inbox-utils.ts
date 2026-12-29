@@ -240,19 +240,25 @@ function decodeHtmlEntities(input: string): string {
 }
 
 function readMetaContent(html: string, names: string[]): string | null {
-  const tags = html.match(/<meta\b[^>]*>/gi);
-  if (!tags) return null;
-  for (const name of names) {
-    const target = name.toLowerCase();
-    for (const tag of tags) {
-      const nameMatch = tag.match(/\b(?:property|name)\s*=\s*(["'])([^"']+)\1/i);
-      if (!nameMatch || nameMatch[2].trim().toLowerCase() !== target) continue;
-      const contentMatch = tag.match(/\bcontent\s*=\s*(["'])([\s\S]*?)\1/i);
-      if (contentMatch?.[2]) {
-        const cleaned = decodeHtmlEntities(contentMatch[2]);
-        if (cleaned) return cleaned;
-      }
+  const tags = /<meta(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi;
+  const attributes = /([^\s=/<>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=`<>]+)))?/g;
+  const values = new Map<string, string>();
+  for (const tag of html.matchAll(tags)) {
+    const attrs = new Map<string, string>();
+    for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag[1].matchAll(attributes)) {
+      const key = name.toLowerCase();
+      if (!attrs.has(key)) attrs.set(key, doubleQuoted ?? singleQuoted ?? unquoted ?? "");
     }
+    const name = (attrs.get("property") ?? attrs.get("name"))?.trim().toLowerCase();
+    const content = attrs.get("content");
+    if (name && content && !values.has(name)) {
+      const cleaned = decodeHtmlEntities(content);
+      if (cleaned) values.set(name, cleaned);
+    }
+  }
+  for (const name of names) {
+    const value = values.get(name.toLowerCase());
+    if (value) return value;
   }
   return null;
 }
