@@ -117,17 +117,25 @@ export function summarizePendingConfigChanges(
     prevMaint.enabled !== nextMaint.enabled ||
     prevMaint.mode !== nextMaint.mode
   ) {
+    const extraMaintParts = [
+      toneChanged ? `Banner colour: ${nextToneOpt.label.toLowerCase()}.` : null,
+      scheduleOrMetaChanged ? "Schedule or banner title updated." : null,
+      prevMaint.message !== nextMaint.message && nextMaint.message.trim()
+        ? `Message: "${nextMaint.message.trim().slice(0, 60)}${nextMaint.message.trim().length > 60 ? "…" : ""}".`
+        : null,
+    ].filter(Boolean);
+    const baseEffect =
+      nextMaint.mode === "none"
+        ? nextMaint.showBannerInNormalMode
+          ? `Restores online services and displays a ${nextToneOpt.label.toLowerCase()} (${nextToneOpt.semanticLabel}) announcement strip at the top.`
+          : "Removes the maintenance strip and restores online streaming and AI."
+        : nextMaint.mode === "partial"
+        ? "Displays an orange maintenance strip and pauses online streaming & AI while keeping local library features active."
+        : "Displays a red maintenance strip across every screen and pauses all online services.";
     items.push({
       category: "Maintenance",
       title: `Service status → ${describeMaintenanceModeLabel(nextMaint.mode)}`,
-      effect:
-        nextMaint.mode === "none"
-          ? nextMaint.showBannerInNormalMode
-            ? `Restores online services and displays a ${nextToneOpt.label.toLowerCase()} (${nextToneOpt.semanticLabel}) announcement strip at the top.`
-            : "Removes the maintenance strip and restores online streaming and AI."
-          : nextMaint.mode === "partial"
-          ? "Displays an orange maintenance strip and pauses online streaming & AI while keeping local library features active."
-          : "Displays a red maintenance strip across every screen and pauses all online services.",
+      effect: extraMaintParts.length > 0 ? `${baseEffect} ${extraMaintParts.join(" ")}` : baseEffect,
       tone: nextMaint.mode === "none" ? "success" : nextMaint.mode === "partial" ? "warning" : "danger",
     });
   } else if (
@@ -310,14 +318,25 @@ export function summarizePendingConfigChanges(
     const prevIntel = published.intelligence;
     const nextIntel = draft.intelligence;
     if (Boolean(prevIntel?.globalPaused) !== Boolean(nextIntel?.globalPaused)) {
+      const budgetOrModelChanged =
+        nextIntel &&
+        prevIntel &&
+        (prevIntel.eiV3Enabled !== nextIntel.eiV3Enabled ||
+          prevIntel.dailyTokenBudget !== nextIntel.dailyTokenBudget ||
+          prevIntel.monthlyCostBudgetUsd !== nextIntel.monthlyCostBudgetUsd ||
+          JSON.stringify(prevIntel.disabledModels ?? []) !== JSON.stringify(nextIntel.disabledModels ?? []));
+      const baseIntelEffect = nextIntel?.globalPaused
+        ? `Server-side AI & cloud EI 3.0 model calls will pause immediately${nextIntel.pausedReason ? ` (${nextIntel.pausedReason})` : ""}; Laterbox falls back to deterministic local intelligence.`
+        : "Server-side Model Gateway resumes cloud Assistant, EI 3.0 composition, and catalog understanding.";
       items.push({
         category: "Intelligence",
         title: nextIntel?.globalPaused
           ? "Pausing Experience Intelligence 3.0 & Model Gateway"
           : "Resuming Experience Intelligence 3.0 & Model Gateway",
-        effect: nextIntel?.globalPaused
-          ? `Server-side AI & cloud EI 3.0 model calls will pause immediately${nextIntel.pausedReason ? ` (${nextIntel.pausedReason})` : ""}; Laterbox falls back to deterministic local intelligence.`
-          : "Server-side Model Gateway resumes cloud Assistant, EI 3.0 composition, and catalog understanding.",
+        effect:
+          budgetOrModelChanged && nextIntel
+            ? `${baseIntelEffect} Also updates policy (daily budget ${nextIntel.dailyTokenBudget.toLocaleString("en-US")} tokens, monthly cap $${nextIntel.monthlyCostBudgetUsd.toFixed(2)}, disabled models: ${nextIntel.disabledModels?.length ?? 0}).`
+            : baseIntelEffect,
         tone: nextIntel?.globalPaused ? "danger" : "success",
       });
     } else if (nextIntel) {
@@ -365,6 +384,7 @@ export function summarizePendingConfigChanges(
         prevN.maxPendingDeferredPerCategory !== nextN.maxPendingDeferredPerCategory ||
         prevN.timingPersonalizationEnabled !== nextN.timingPersonalizationEnabled ||
         prevN.moviesTvNotificationsEnabled !== nextN.moviesTvNotificationsEnabled ||
+        (!pauseChanged && (prevN.pausedReason ?? "") !== (nextN.pausedReason ?? "")) ||
         JSON.stringify(prevN.categoryWeights) !== JSON.stringify(nextN.categoryWeights);
       if (otherNotifChanged) {
         const capLabel =

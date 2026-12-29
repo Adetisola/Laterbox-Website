@@ -69,14 +69,19 @@ export async function POST(req: NextRequest) {
   const bytes = await file.arrayBuffer();
 
   try {
+    const uploadHeaders: Record<string, string> = {
+      "X-Firebase-Session": sessionCookie,
+      Accept: "application/json",
+    };
+    if (file.type && file.type.trim().length > 0 && file.type !== "application/octet-stream") {
+      uploadHeaders["Content-Type"] = file.type;
+    }
+    if (file.name && file.name.trim().length > 0) {
+      uploadHeaders["X-Asset-Filename"] = encodeURIComponent(file.name);
+    }
     const upstream = await fetch(upstreamUrl, {
       method: "POST",
-      headers: {
-        "X-Firebase-Session": sessionCookie,
-        "Content-Type": file.type || "application/octet-stream",
-        "X-Asset-Filename": encodeURIComponent(file.name || "hero-slide.png"),
-        Accept: "application/json",
-      },
+      headers: uploadHeaders,
       body: bytes,
       cache: "no-store",
       signal: AbortSignal.timeout(45_000),

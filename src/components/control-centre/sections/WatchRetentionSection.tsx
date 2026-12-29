@@ -783,11 +783,15 @@ export function WatchRetentionSection({
               />
               <MetricTile
                 label="Dismissals"
-                value={formatCountOrNA(rec.reactionCounts?.dismissals ?? rec.dismissals)}
+                value={formatCountOrNA(rec.dismissals ?? rec.reactionCounts?.dismissals)}
               />
               <MetricTile
                 label="Hides"
-                value={formatCountOrNA(rec.reactionCounts?.hides)}
+                value={formatCountOrNA(
+                  rec.reactionCounts && rec.reactionCounts.hides > 0
+                    ? rec.reactionCounts.hides
+                    : null
+                )}
               />
               <MetricTile
                 label="Repeat Exposure Rate"

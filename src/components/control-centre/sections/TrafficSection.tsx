@@ -392,6 +392,31 @@ export function TrafficSection({
                 {hoveredBucketIdx !== null && data.trend[hoveredBucketIdx] ? (
                   (() => {
                     const pt = data.trend[hoveredBucketIdx];
+                    if (focusedServiceId) {
+                      const focusedMeta = data.services.find((s) => s.serviceId === focusedServiceId);
+                      const focusedCount = pt.byService[focusedServiceId] ?? 0;
+                      return (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            {formatTrafficBucketTooltipLabel(pt.timestampIso, range)}
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ backgroundColor: getTrafficServiceColor(focusedServiceId) }}
+                            />
+                            <span>{focusedMeta?.label ?? focusedServiceId}:</span>
+                            <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
+                              {focusedCount.toLocaleString("en-US")} req
+                            </span>
+                          </span>
+                          <span className="font-mono-meta text-[11px] text-[var(--text-tertiary)]">
+                            (all services: {pt.total.toLocaleString("en-US")} req
+                            {pt.errorCount > 0 ? ` · ${pt.errorCount} err` : ""})
+                          </span>
+                        </div>
+                      );
+                    }
                     const topInBucket = Object.entries(pt.byService)
                       .filter(([, cnt]) => cnt > 0)
                       .sort((a, b) => b[1] - a[1])

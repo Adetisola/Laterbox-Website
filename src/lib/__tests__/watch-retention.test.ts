@@ -11,6 +11,7 @@ import {
 } from "../control-centre/ei-metrics.ts";
 import { resolvePostedToOsCount } from "../control-centre/notifications.ts";
 import {
+  formatRateOrNA,
   formatSuppressedCohortCell,
   getExperimentConfidenceBadge,
   normalizeExperimentsResponse,
@@ -541,4 +542,74 @@ test("normalizeWatchRetentionOverview aligns with backend contract edge cases (E
     recommendationQuality: { reactionCounts: { unexpectedKey: 5 } },
   });
   assert.equal(emptyReactions.recommendationQuality?.reactionCounts, null);
+});
+
+test("audit regressions: >100% ratios, authoritative experiment status, funnel anchor, watchlist rates, and derived deltaVsHoldout", () => {
+  // Ratios > 1.0 must NOT be under-reported by 100x
+  assert.equal(formatRateOrNA(1.5), "150.0%");
+  assert.equal(formatRateOrNA(0.425), "42.5%");
+
+  // Authoritative backend experiment status must not be overridden by 2x sampleSize heuristic
+  assert.deepEqual(getExperimentConfidenceBadge(260, 100, "directional"), {
+    label: "Directional",
+    tone: "info",
+  });
+  assert.deepEqual(getExperimentConfidenceBadge(150, 100, "insufficient_sample"), {
+    label: "Insufficient sample",
+    tone: "warning",
+  });
+
+  // Entry points with impression=0 fall back to open/playbackStart as funnel anchor,
+  // watchlist/radar rates derive from counts, and experiments derive deltaVsHoldout & abandonRate guardrails
+  const ov = normalizeWatchRetentionOverview({
+    days: 30,
+    watchFunnel: {
+      impression: 0,
+      open: 0,
+      playbackStart: 40,
+      firstFrame: 36,
+      meaningfulWatch: 30,
+      qualifiedWatch: 24,
+      completion: 12,
+    },
+    watchlistAndFollowing: {
+      adds: 50,
+      watchlistToPlay: 20,
+      releaseRadarOpens: 40,
+      releaseRadarConversions: 10,
+    },
+    experiments: {
+      experiments: [
+        {
+          id: "rank_test",
+          name: "Rank Test",
+          enabled: true,
+          status: "ready",
+          minSampleSize: 50,
+          guardrails: ["abandonRate"],
+          arms: [
+            {
+              arm: "control",
+              sampleSize: 60,
+              rate: 0.25,
+              guardrails: { abandonRate: 0.08, abandonRateSuppressed: false },
+            },
+            {
+              arm: "treatment",
+              sampleSize: 65,
+              rate: 0.33,
+              guardrails: { abandonRate: 0.06, abandonRateSuppressed: false },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  const ffStage = ov.watchFunnel?.stages.find((s) => s.id === "firstFrame");
+  assert.equal(ffStage?.conversionFromStart, 0.9);
+  assert.equal(ov.watchlistAndFollowing?.watchlistToPlayRate, 0.4);
+  assert.equal(ov.watchlistAndFollowing?.releaseRadarConversionRate, 0.25);
+  assert.equal(ov.experiments?.items[0].arms[1].deltaVsHoldout, 0.08);
+  assert.equal(ov.experiments?.items[0].guardrails[0].value, 0.07);
 });

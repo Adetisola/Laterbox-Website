@@ -72,7 +72,7 @@ function humanizeSlug(raw: string): string {
 }
 
 function normalizeRatePercent(rate: number): string {
-  const pct = rate > 1 && rate <= 100 ? rate : rate * 100;
+  const pct = rate * 100;
   return `${pct.toFixed(1)}%`;
 }
 
@@ -151,11 +151,21 @@ export function getExperimentConfidenceBadge(
   status?: string | null
 ): { label: "Insufficient sample" | "Directional" | "Ready"; tone: "warning" | "info" | "success" } {
   const effectiveMin = Math.max(1, minSampleSize || MIN_COHORT_SIZE_DEFAULT);
+  const normalizedStatus = (status ?? "").trim().toLowerCase();
+  if (normalizedStatus === "insufficient_sample") {
+    return { label: "Insufficient sample", tone: "warning" };
+  }
   if (!Number.isFinite(sampleSize) || sampleSize < effectiveMin) {
     return { label: "Insufficient sample", tone: "warning" };
   }
-  const normalizedStatus = (status ?? "").trim().toLowerCase();
-  if (normalizedStatus === "ready" || normalizedStatus === "concluded" || sampleSize >= effectiveMin * 2) {
+  if (normalizedStatus === "directional") {
+    return { label: "Directional", tone: "info" };
+  }
+  if (
+    normalizedStatus === "ready" ||
+    normalizedStatus === "concluded" ||
+    (!normalizedStatus && sampleSize >= effectiveMin * 2)
+  ) {
     return { label: "Ready", tone: "success" };
   }
   return { label: "Directional", tone: "info" };
@@ -287,7 +297,13 @@ function buildStagesFromFlatObject(
   const specs = includeReturnDay
     ? FLAT_FUNNEL_STAGES
     : FLAT_FUNNEL_STAGES.slice(0, FLAT_FUNNEL_STAGES.length - 1);
-  const startVal = asNullableNumber(obj.impression) ?? asNullableNumber(obj.open) ?? 0;
+  const rawImpression = asNullableNumber(obj.impression);
+  const rawOpen = asNullableNumber(obj.open);
+  const rawPlaybackStart = asNullableNumber(obj.playbackStart);
+  const startVal =
+    (rawImpression != null && rawImpression > 0 ? rawImpression : null) ??
+    (rawOpen != null && rawOpen > 0 ? rawOpen : null) ??
+    (rawPlaybackStart != null && rawPlaybackStart > 0 ? rawPlaybackStart : 0);
   let prevVal: number | null = null;
   return specs.map((spec) => {
     const isSuppressed =
@@ -724,17 +740,31 @@ function normalizeNotificationEffectiveness(
 function normalizeWatchlistAndFollowing(raw: unknown): WatchRetentionWatchlistAndFollowing | null {
   const obj = asRecord(raw);
   if (!obj) return null;
+  const adds = asNullableNumber(obj.adds);
+  const watchlistToPlay = asNullableNumber(obj.watchlistToPlay);
+  const releaseRadarOpens = asNullableNumber(obj.releaseRadarOpens);
+  const releaseRadarConversions = asNullableNumber(obj.releaseRadarConversions);
+  const watchlistToPlayRate =
+    asNullableNumber(obj.watchlistToPlayRate) ??
+    (watchlistToPlay != null && adds != null && adds > 0
+      ? Math.round((watchlistToPlay / adds) * 10000) / 10000
+      : null);
+  const releaseRadarConversionRate =
+    asNullableNumber(obj.releaseRadarConversionRate) ??
+    (releaseRadarConversions != null && releaseRadarOpens != null && releaseRadarOpens > 0
+      ? Math.round((releaseRadarConversions / releaseRadarOpens) * 10000) / 10000
+      : null);
   return {
-    adds: asNullableNumber(obj.adds),
+    adds,
     removes: asNullableNumber(obj.removes),
-    watchlistToPlay: asNullableNumber(obj.watchlistToPlay),
-    watchlistToPlayRate: asNullableNumber(obj.watchlistToPlayRate),
+    watchlistToPlay,
+    watchlistToPlayRate,
     inferredFollows: asNullableNumber(obj.inferredFollows),
     explicitFollows: asNullableNumber(obj.explicitFollows),
     unfollows: asNullableNumber(obj.unfollows),
-    releaseRadarOpens: asNullableNumber(obj.releaseRadarOpens),
-    releaseRadarConversions: asNullableNumber(obj.releaseRadarConversions),
-    releaseRadarConversionRate: asNullableNumber(obj.releaseRadarConversionRate),
+    releaseRadarOpens,
+    releaseRadarConversions,
+    releaseRadarConversionRate,
   };
 }
 
@@ -753,6 +783,7 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
     const minSampleSize = Math.max(1, Math.floor(asNumber(exp.minSampleSize, MIN_COHORT_SIZE_DEFAULT)));
 
     const arms: WatchRetentionExperimentArm[] = [];
+    const armAbandonRates: number[] = [];
     for (const a of asArray(exp.arms)) {
       const armObj = asRecord(a);
       if (!armObj) continue;
@@ -764,6 +795,11 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
       const armMinCohort = Math.max(1, Math.floor(asNumber(armObj.minCohortSize, MIN_COHORT_SIZE_DEFAULT)));
       const suppressed = Boolean(armObj.suppressed) || (rawSample != null && rawSample > 0 && rawSample < armMinCohort);
       const sampleSize = suppressed ? null : rawSample != null ? Math.max(0, Math.floor(rawSample)) : null;
+      const armGuardrails = asRecord(armObj.guardrails);
+      if (!suppressed && armGuardrails && !armGuardrails.abandonRateSuppressed) {
+        const ab = asNullableNumber(armGuardrails.abandonRate);
+        if (ab != null) armAbandonRates.push(ab);
+      }
       arms.push({
         arm,
         label: asString(armObj.label) || humanizeSlug(arm),
@@ -775,14 +811,31 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
       });
     }
 
+    // Derive deltaVsHoldout when backend omits it on non-holdout unsuppressed arms.
+    const holdoutArm = arms.find((a) => a.isHoldout && !a.suppressed && a.primaryRate != null);
+    if (holdoutArm && holdoutArm.primaryRate != null) {
+      for (const arm of arms) {
+        if (!arm.isHoldout && !arm.suppressed && arm.deltaVsHoldout == null && arm.primaryRate != null) {
+          arm.deltaVsHoldout = Math.round((arm.primaryRate - holdoutArm.primaryRate) * 10000) / 10000;
+        }
+      }
+    }
+
+    const avgAbandonRate =
+      armAbandonRates.length > 0
+        ? Math.round((armAbandonRates.reduce((a, b) => a + b, 0) / armAbandonRates.length) * 10000) / 10000
+        : null;
+
     const guardrails: WatchRetentionExperimentGuardrail[] = [];
     for (const g of asArray(exp.guardrails)) {
       if (typeof g === "string" && g.trim().length > 0) {
+        const gName = g.trim();
+        const isAbandonGuardrail = /abandon/i.test(gName);
         guardrails.push({
-          name: g.trim(),
-          value: null,
+          name: gName,
+          value: isAbandonGuardrail ? avgAbandonRate : null,
           threshold: null,
-          status: "tracked",
+          status: isAbandonGuardrail && avgAbandonRate != null ? "observed" : "tracked",
         });
         continue;
       }
