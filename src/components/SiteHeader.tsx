@@ -12,8 +12,6 @@ interface SiteHeaderProps {
 
 const NAV_LINKS = [
   { href: "/#overview", label: "Overview", matchPrefix: null },
-  { href: "/movies", label: "Movies & TV", matchPrefix: "/movies" },
-  { href: "/inbox", label: "Inbox", matchPrefix: "/inbox" },
   { href: "/installing", label: "Install Guide", matchPrefix: "/installing" },
   { href: "/changelog", label: "Changelog", matchPrefix: "/changelog" },
   { href: "/#faq", label: "FAQ", matchPrefix: null },

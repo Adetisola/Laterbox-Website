@@ -10,9 +10,6 @@
     "test": "node --experimental-strip-types --test src/lib/__tests__/*.test.ts"
   },
   "dependencies": {
-    "@firebase/app": "^0.16.7",
-    "@firebase/app-check": "^0.13.2",
-    "@firebase/auth": "^1.13.11",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -25,7 +22,6 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
-    "fake-indexeddb": "^6.2.9",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
   }

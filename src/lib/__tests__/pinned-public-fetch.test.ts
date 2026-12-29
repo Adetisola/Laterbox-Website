@@ -3,7 +3,22 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import { fetchPinnedPublicUrl } from "../pinned-public-fetch.ts";
-import { validatePublicWebUrl } from "../inbox-utils.ts";
+import { isPrivateOrLocalIpLiteral } from "../shared-title.ts";
+
+function validatePublicWebUrl(raw: string): URL | null {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === "localhost" || host.endsWith(".local") || isPrivateOrLocalIpLiteral(host)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 test("fetchPinnedPublicUrl rejects hostnames resolving to any private IP (mixed or single)", async () => {
   const mixedRes = await fetchPinnedPublicUrl("https://rebind.example/page", {
