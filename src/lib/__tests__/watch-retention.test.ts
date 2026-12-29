@@ -11,6 +11,8 @@ import {
 } from "../control-centre/ei-metrics.ts";
 import { resolvePostedToOsCount } from "../control-centre/notifications.ts";
 import {
+  formatCountOrNA,
+  formatExperimentArmAbandonment,
   formatRateOrNA,
   formatSuppressedCohortCell,
   getExperimentConfidenceBadge,
@@ -531,7 +533,7 @@ test("normalizeWatchRetentionOverview aligns with backend contract edge cases (E
     likes: 12,
     dislikes: 3,
     dismissals: 0,
-    hides: 0,
+    hides: null,
     total: 15,
   });
   assert.equal(normalized.recommendationQuality?.byRailPosition[0].position, "1-3");
@@ -560,7 +562,7 @@ test("audit regressions: >100% ratios, authoritative experiment status, funnel a
   });
 
   // Entry points with impression=0 fall back to open/playbackStart as funnel anchor,
-  // watchlist/radar rates derive from counts, and experiments derive deltaVsHoldout & abandonRate guardrails
+  // Watchlist and radar rates derive from counts. Experiment arms keep their own rates.
   const ov = normalizeWatchRetentionOverview({
     days: 30,
     watchFunnel: {
@@ -611,7 +613,8 @@ test("audit regressions: >100% ratios, authoritative experiment status, funnel a
   assert.equal(ov.watchlistAndFollowing?.watchlistToPlayRate, 0.4);
   assert.equal(ov.watchlistAndFollowing?.releaseRadarConversionRate, 0.25);
   assert.equal(ov.experiments?.items[0].arms[1].deltaVsHoldout, 0.08);
-  assert.equal(ov.experiments?.items[0].guardrails[0].value, 0.07);
+  assert.equal(ov.experiments?.items[0].guardrails[0].value, null);
+  assert.deepEqual(ov.experiments?.items[0].arms.map((arm) => arm.abandonRate), [0.08, 0.06]);
 });
 
 test("notification byCategory numeric suppressed count does not trigger cohort privacy suppression", () => {
@@ -661,4 +664,44 @@ test("notification byCategory numeric suppressed count does not trigger cohort p
   assert.equal(rows[2].category, "explicit_privacy_flag");
   assert.equal(rows[2].suppressed, true);
   assert.equal(rows[2].openRate, null);
+});
+
+test("experiment abandonment is displayed per arm and respects guardrail privacy", () => {
+  const { items: [experiment] } = normalizeExperimentsResponse({
+    items: [{
+      id: "ranking",
+      guardrails: ["abandonRate"],
+      arms: [
+        { arm: "control", sampleSize: 1_000, guardrails: { abandonRate: 0.04 } },
+        { arm: "treatment", sampleSize: 25, guardrails: { abandonRate: 0.48 } },
+        { arm: "zero", sampleSize: 25, guardrails: { abandonRate: 0 } },
+        { arm: "private_events", sampleSize: 200,
+          guardrails: { abandonRate: 0.9, abandonRateSuppressed: true } },
+        { arm: "private_arm", sampleSize: 2, guardrails: { abandonRate: 0.8 } },
+        { arm: "missing", sampleSize: 200 },
+      ],
+    }],
+  });
+  assert.deepEqual(experiment.guardrails, [
+    { name: "abandonRate", value: null, threshold: null, status: "tracked" },
+  ]);
+  assert.deepEqual(experiment.arms.map((arm) => arm.abandonRate), [0.04, 0.48, 0, null, null, null]);
+  assert.deepEqual(experiment.arms.map(formatExperimentArmAbandonment),
+    ["4.0%", "48.0%", "0.0%", "Suppressed", "Suppressed", "N/A"]);
+});
+
+test("Hides displays explicit zero and leaves unreported counts as N/A", () => {
+  for (const [reactionCounts, hides, label] of [
+    [{ likes: 1, hides: 0 }, 0, "0"],
+    [{ likes: 1, hides: 3 }, 3, "3"],
+    [{ likes: 1 }, null, "N/A"],
+    [{ likes: 1, hides: null }, null, "N/A"],
+    [{ likes: 1, hides: undefined }, null, "N/A"],
+  ] as const) {
+    const overview = normalizeWatchRetentionOverview({ recommendationQuality: { reactionCounts } });
+    assert.equal(overview.recommendationQuality?.reactionCounts?.hides, hides);
+    assert.equal(formatCountOrNA(overview.recommendationQuality?.reactionCounts?.hides), label);
+  }
+  assert.equal(formatCountOrNA(normalizeWatchRetentionOverview({}).recommendationQuality?.reactionCounts?.hides),
+    "N/A");
 });

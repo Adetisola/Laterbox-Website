@@ -1219,7 +1219,7 @@ export interface WatchRetentionReactionCounts {
   likes: number;
   dislikes: number;
   dismissals: number;
-  hides: number;
+  hides: number | null;
   total: number;
 }
 
@@ -1335,6 +1335,8 @@ export interface WatchRetentionExperimentArm {
   isHoldout: boolean;
   primaryRate: number | null;
   deltaVsHoldout: number | null;
+  abandonRate: number | null;
+  abandonRateSuppressed: boolean;
   suppressed: boolean;
 }
 

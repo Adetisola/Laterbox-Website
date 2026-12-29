@@ -134,6 +134,10 @@ export function formatRateOrNA(
   return normalizeRatePercent(rate);
 }
 
+export function formatExperimentArmAbandonment(arm: WatchRetentionExperimentArm): string {
+  return arm.abandonRateSuppressed ? "Suppressed" : formatRateOrNA(arm.abandonRate);
+}
+
 export function formatCountOrNA(val: number | null | undefined): string {
   if (val == null || !Number.isFinite(val)) return "N/A";
   return Math.round(val).toLocaleString("en-US");
@@ -540,9 +544,10 @@ function normalizeReactionCounts(raw: unknown): WatchRetentionReactionCounts | n
   const dismissals =
     asNullableNumber(obj.dismissals) ??
     (asNumber(obj.not_interested, 0) + asNumber(obj.already_watched, 0));
-  const hides = Math.max(0, Math.floor(asNumber(obj.hides, 0)));
+  const rawHides = asNullableNumber(obj.hides);
+  const hides = rawHides === null ? null : Math.max(0, Math.floor(rawHides));
   const total =
-    asNullableNumber(obj.total) ?? likes + dislikes + dismissals + hides;
+    asNullableNumber(obj.total) ?? likes + dislikes + dismissals + (hides ?? 0);
   return {
     likes: Math.max(0, Math.floor(likes)),
     dislikes: Math.max(0, Math.floor(dislikes)),
@@ -788,7 +793,6 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
     const minSampleSize = Math.max(1, Math.floor(asNumber(exp.minSampleSize, MIN_COHORT_SIZE_DEFAULT)));
 
     const arms: WatchRetentionExperimentArm[] = [];
-    const armAbandonRates: number[] = [];
     for (const a of asArray(exp.arms)) {
       const armObj = asRecord(a);
       if (!armObj) continue;
@@ -801,10 +805,9 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
       const suppressed = Boolean(armObj.suppressed) || (rawSample != null && rawSample > 0 && rawSample < armMinCohort);
       const sampleSize = suppressed ? null : rawSample != null ? Math.max(0, Math.floor(rawSample)) : null;
       const armGuardrails = asRecord(armObj.guardrails);
-      if (!suppressed && armGuardrails && !armGuardrails.abandonRateSuppressed) {
-        const ab = asNullableNumber(armGuardrails.abandonRate);
-        if (ab != null) armAbandonRates.push(ab);
-      }
+      const abandonRateSuppressed = suppressed
+        || armGuardrails?.abandonRateSuppressed === true
+        || armGuardrails?.suppressed === true;
       arms.push({
         arm,
         label: asString(armObj.label) || humanizeSlug(arm),
@@ -812,6 +815,8 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
         isHoldout: Boolean(armObj.isHoldout || arm.toLowerCase().includes("holdout") || arm.toLowerCase() === "control"),
         primaryRate: suppressed ? null : asNullableNumber(armObj.primaryRate ?? armObj.rate),
         deltaVsHoldout: suppressed ? null : asNullableNumber(armObj.deltaVsHoldout),
+        abandonRate: abandonRateSuppressed ? null : asNullableNumber(armGuardrails?.abandonRate),
+        abandonRateSuppressed,
         suppressed,
       });
     }
@@ -826,22 +831,10 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
       }
     }
 
-    const avgAbandonRate =
-      armAbandonRates.length > 0
-        ? Math.round((armAbandonRates.reduce((a, b) => a + b, 0) / armAbandonRates.length) * 10000) / 10000
-        : null;
-
     const guardrails: WatchRetentionExperimentGuardrail[] = [];
     for (const g of asArray(exp.guardrails)) {
       if (typeof g === "string" && g.trim().length > 0) {
-        const gName = g.trim();
-        const isAbandonGuardrail = /abandon/i.test(gName);
-        guardrails.push({
-          name: gName,
-          value: isAbandonGuardrail ? avgAbandonRate : null,
-          threshold: null,
-          status: isAbandonGuardrail && avgAbandonRate != null ? "observed" : "tracked",
-        });
+        guardrails.push({ name: g.trim(), value: null, threshold: null, status: "tracked" });
         continue;
       }
       const gr = asRecord(g);
