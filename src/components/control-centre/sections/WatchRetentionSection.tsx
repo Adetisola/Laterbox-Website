@@ -6,6 +6,7 @@ import {
   DEFAULT_ATTENTION_NOTE,
   MIN_COHORT_SIZE_DEFAULT,
   formatCountOrNA,
+  formatExperimentArmAbandonment,
   formatLatencyMs,
   formatRateOrNA,
   formatSuppressedCohortCell,
@@ -785,7 +786,7 @@ export function WatchRetentionSection({
               />
               <MetricTile
                 label="Dismissals"
-                value={formatCountOrNA(rec.reactionCounts?.dismissals ?? rec.dismissals)}
+                value={formatCountOrNA(rec.dismissals ?? rec.reactionCounts?.dismissals)}
               />
               <MetricTile
                 label="Hides"
@@ -1103,6 +1104,13 @@ export function WatchRetentionSection({
                 exp.minSampleSize,
                 exp.status
               );
+              const abandonmentGuardrails = exp.guardrails.filter(({ name }) => /abandon/i.test(name));
+              const showAbandonment = abandonmentGuardrails.length > 0
+                || exp.arms.some((arm) => arm.abandonRate != null);
+              const badgeGuardrails = exp.guardrails.filter((guardrail) =>
+                !abandonmentGuardrails.includes(guardrail)
+                || guardrail.value != null || guardrail.threshold != null || guardrail.status !== "tracked"
+              );
               return (
                 <div
                   key={exp.id}
@@ -1127,9 +1135,9 @@ export function WatchRetentionSection({
                     </div>
                   </div>
 
-                  {exp.guardrails.length > 0 && (
+                  {badgeGuardrails.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
-                      {exp.guardrails.map((g) => (
+                      {badgeGuardrails.map((g) => (
                         <StatusBadge
                           key={g.name}
                           tone={
@@ -1157,6 +1165,7 @@ export function WatchRetentionSection({
                             <th className="py-1.5 pr-3 font-medium">Arm</th>
                             <th className="py-1.5 pr-3 font-medium">Sample (n)</th>
                             <th className="py-1.5 pr-3 font-medium">Primary Rate</th>
+                            {showAbandonment && <th className="py-1.5 pr-3 font-medium">Abandonment Rate</th>}
                             <th className="py-1.5 font-medium">Delta vs Holdout</th>
                           </tr>
                         </thead>
@@ -1187,6 +1196,11 @@ export function WatchRetentionSection({
                                   formatRateOrNA(arm.primaryRate)
                                 )}
                               </td>
+                              {showAbandonment && (
+                                <td className="py-2 pr-3 font-mono-meta">
+                                  {formatExperimentArmAbandonment(arm)}
+                                </td>
+                              )}
                               <td className="py-2 font-mono-meta">
                                 {arm.isHoldout
                                   ? "Baseline"

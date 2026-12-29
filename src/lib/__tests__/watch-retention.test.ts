@@ -11,6 +11,9 @@ import {
 } from "../control-centre/ei-metrics.ts";
 import { resolvePostedToOsCount } from "../control-centre/notifications.ts";
 import {
+  formatCountOrNA,
+  formatExperimentArmAbandonment,
+  formatRateOrNA,
   formatSuppressedCohortCell,
   getExperimentConfidenceBadge,
   normalizeExperimentsResponse,
@@ -530,7 +533,7 @@ test("normalizeWatchRetentionOverview aligns with backend contract edge cases (E
     likes: 12,
     dislikes: 3,
     dismissals: 0,
-    hides: 0,
+    hides: null,
     total: 15,
   });
   assert.equal(normalized.recommendationQuality?.byRailPosition[0].position, "1-3");
@@ -541,4 +544,164 @@ test("normalizeWatchRetentionOverview aligns with backend contract edge cases (E
     recommendationQuality: { reactionCounts: { unexpectedKey: 5 } },
   });
   assert.equal(emptyReactions.recommendationQuality?.reactionCounts, null);
+});
+
+test("audit regressions: >100% ratios, authoritative experiment status, funnel anchor, watchlist rates, and derived deltaVsHoldout", () => {
+  // Ratios > 1.0 must NOT be under-reported by 100x
+  assert.equal(formatRateOrNA(1.5), "150.0%");
+  assert.equal(formatRateOrNA(0.425), "42.5%");
+
+  // Authoritative backend experiment status must not be overridden by 2x sampleSize heuristic
+  assert.deepEqual(getExperimentConfidenceBadge(260, 100, "directional"), {
+    label: "Directional",
+    tone: "info",
+  });
+  assert.deepEqual(getExperimentConfidenceBadge(150, 100, "insufficient_sample"), {
+    label: "Insufficient sample",
+    tone: "warning",
+  });
+
+  // Entry points with impression=0 fall back to open/playbackStart as funnel anchor,
+  // Watchlist and radar rates derive from counts. Experiment arms keep their own rates.
+  const ov = normalizeWatchRetentionOverview({
+    days: 30,
+    watchFunnel: {
+      impression: 0,
+      open: 0,
+      playbackStart: 40,
+      firstFrame: 36,
+      meaningfulWatch: 30,
+      qualifiedWatch: 24,
+      completion: 12,
+    },
+    watchlistAndFollowing: {
+      adds: 50,
+      watchlistToPlay: 20,
+      releaseRadarOpens: 40,
+      releaseRadarConversions: 10,
+    },
+    experiments: {
+      experiments: [
+        {
+          id: "rank_test",
+          name: "Rank Test",
+          enabled: true,
+          status: "ready",
+          minSampleSize: 50,
+          guardrails: ["abandonRate"],
+          arms: [
+            {
+              arm: "control",
+              sampleSize: 60,
+              rate: 0.25,
+              guardrails: { abandonRate: 0.08, abandonRateSuppressed: false },
+            },
+            {
+              arm: "treatment",
+              sampleSize: 65,
+              rate: 0.33,
+              guardrails: { abandonRate: 0.06, abandonRateSuppressed: false },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  const ffStage = ov.watchFunnel?.stages.find((s) => s.id === "firstFrame");
+  assert.equal(ffStage?.conversionFromStart, 0.9);
+  assert.equal(ov.watchlistAndFollowing?.watchlistToPlayRate, 0.4);
+  assert.equal(ov.watchlistAndFollowing?.releaseRadarConversionRate, 0.25);
+  assert.equal(ov.experiments?.items[0].arms[1].deltaVsHoldout, 0.08);
+  assert.equal(ov.experiments?.items[0].guardrails[0].value, null);
+  assert.deepEqual(ov.experiments?.items[0].arms.map((arm) => arm.abandonRate), [0.08, 0.06]);
+});
+
+test("notification byCategory numeric suppressed count does not trigger cohort privacy suppression", () => {
+  const ov = normalizeWatchRetentionOverview({
+    days: 30,
+    notificationEffectiveness: {
+      postedToOs: 144,
+      opened: 4,
+      suppressed: 1071,
+      byCategory: [
+        {
+          category: "movies_resume",
+          postedToOs: 52,
+          opened: 2,
+          dismissed: 38,
+          suppressed: 228, // numeric count of held-back notifications, NOT privacy flag!
+          openRate: 0.0385,
+        },
+        {
+          category: "movies_new_season",
+          postedToOs: 5,
+          opened: 0,
+          dismissed: 4,
+          suppressed: 187,
+          openRate: 0,
+        },
+        {
+          category: "explicit_privacy_flag",
+          postedToOs: 25,
+          opened: 3,
+          dismissed: 2,
+          suppressed: true,
+          openRate: 0.12,
+        },
+      ],
+    },
+  });
+
+  const rows = ov.notificationEffectiveness?.byCategory ?? [];
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].category, "movies_resume");
+  assert.equal(rows[0].suppressed, false);
+  assert.equal(rows[0].openRate, 0.0385);
+  assert.equal(rows[1].category, "movies_new_season");
+  assert.equal(rows[1].suppressed, true);
+  assert.equal(rows[1].openRate, null);
+  assert.equal(rows[2].category, "explicit_privacy_flag");
+  assert.equal(rows[2].suppressed, true);
+  assert.equal(rows[2].openRate, null);
+});
+
+test("experiment abandonment is displayed per arm and respects guardrail privacy", () => {
+  const { items: [experiment] } = normalizeExperimentsResponse({
+    items: [{
+      id: "ranking",
+      guardrails: ["abandonRate"],
+      arms: [
+        { arm: "control", sampleSize: 1_000, guardrails: { abandonRate: 0.04 } },
+        { arm: "treatment", sampleSize: 25, guardrails: { abandonRate: 0.48 } },
+        { arm: "zero", sampleSize: 25, guardrails: { abandonRate: 0 } },
+        { arm: "private_events", sampleSize: 200,
+          guardrails: { abandonRate: 0.9, abandonRateSuppressed: true } },
+        { arm: "private_arm", sampleSize: 2, guardrails: { abandonRate: 0.8 } },
+        { arm: "missing", sampleSize: 200 },
+      ],
+    }],
+  });
+  assert.deepEqual(experiment.guardrails, [
+    { name: "abandonRate", value: null, threshold: null, status: "tracked" },
+  ]);
+  assert.deepEqual(experiment.arms.map((arm) => arm.abandonRate), [0.04, 0.48, 0, null, null, null]);
+  assert.deepEqual(experiment.arms.map(formatExperimentArmAbandonment),
+    ["4.0%", "48.0%", "0.0%", "Suppressed", "Suppressed", "N/A"]);
+});
+
+test("Hides displays explicit zero and leaves unreported counts as N/A", () => {
+  for (const [reactionCounts, hides, label] of [
+    [{ likes: 1, hides: 0 }, 0, "0"],
+    [{ likes: 1, hides: 3 }, 3, "3"],
+    [{ likes: 1 }, null, "N/A"],
+    [{ likes: 1, hides: null }, null, "N/A"],
+    [{ likes: 1, hides: undefined }, null, "N/A"],
+  ] as const) {
+    const overview = normalizeWatchRetentionOverview({ recommendationQuality: { reactionCounts } });
+    assert.equal(overview.recommendationQuality?.reactionCounts?.hides, hides);
+    assert.equal(formatCountOrNA(overview.recommendationQuality?.reactionCounts?.hides), label);
+  }
+  assert.equal(formatCountOrNA(normalizeWatchRetentionOverview({}).recommendationQuality?.reactionCounts?.hides),
+    "N/A");
 });

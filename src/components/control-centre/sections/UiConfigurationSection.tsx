@@ -250,13 +250,30 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
         method: "POST",
         body: formData,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(
-          typeof json?.detail === "string" ? json.detail : "Could not upload image."
-        );
+      const rawText = await res.text();
+      let json: Record<string, unknown> | null = null;
+      try {
+        json = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
+      } catch {
+        json = null;
       }
-      const meta = json as HeroAssetUploadResult;
+      if (!res.ok) {
+        const detail = json?.detail;
+        const msg =
+          typeof detail === "string"
+            ? detail
+            : detail &&
+              typeof detail === "object" &&
+              typeof (detail as { message?: unknown }).message === "string"
+            ? String((detail as { message: string }).message)
+            : res.status === 401
+            ? "Your administrator session expired. Please refresh and sign in again."
+            : res.status === 413
+            ? "Image file size exceeds the 650 KB limit."
+            : "Could not upload image.";
+        throw new Error(msg);
+      }
+      const meta = json as unknown as HeroAssetUploadResult;
       setUploadedDimensionsByUrl((prev) => ({
         ...prev,
         [meta.url]: {
@@ -725,11 +742,16 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                                   { value: "__custom__", label: "External web link (https://)" },
                                 ]}
                                 onChange={(val) => {
-                                  if (val === "__custom__") return;
+                                  const nextDest =
+                                    val === "__custom__"
+                                      ? slide.actionDestination.startsWith("https://")
+                                        ? slide.actionDestination
+                                        : "https://"
+                                      : val;
                                   updateSlides((list) =>
                                     list.map((item) =>
                                       item.id === slide.id
-                                        ? { ...item, actionDestination: val }
+                                        ? { ...item, actionDestination: nextDest }
                                         : item
                                     )
                                   );
@@ -862,8 +884,13 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                         { value: "__custom__", label: "External web link (https://)" },
                       ]}
                       onChange={(val) => {
-                        if (val === "__custom__") return;
-                        updateFeaturedCard({ actionDestination: val });
+                        const nextDest =
+                          val === "__custom__"
+                            ? featured.actionDestination.startsWith("https://")
+                              ? featured.actionDestination
+                              : "https://"
+                            : val;
+                        updateFeaturedCard({ actionDestination: nextDest });
                       }}
                     />
                     <input

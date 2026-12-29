@@ -567,7 +567,7 @@ export function NotificationIntelligenceSection({
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 pt-2">
             <FormField
-              label="Daily Tier-3 cap (ceiling, 0–10)"
+              label="Daily Tier-3 cap (ceiling, 0–20)"
               htmlFor="field-notifications.dailyTier3Cap"
               error={fieldErrors["notifications.dailyTier3Cap"]}
               tooltip="Aligned server ceiling for total proactive Tier-3 notifications per device per day."
@@ -577,7 +577,7 @@ export function NotificationIntelligenceSection({
                 id="field-notifications.dailyTier3Cap"
                 type="number"
                 min={0}
-                max={10}
+                max={20}
                 className={`${inputClassName(Boolean(fieldErrors["notifications.dailyTier3Cap"]))} font-mono-meta`}
                 value={cfg.dailyTier3Cap ?? cfg.defaultDailyTier3Cap}
                 onChange={(e) =>
@@ -633,13 +633,13 @@ export function NotificationIntelligenceSection({
               htmlFor="field-notifications.minMoviesTvSpacingSeconds"
               error={fieldErrors["notifications.minMoviesTvSpacingSeconds"]}
               tooltip="Minimum wait time between two Watch Tab proactive notifications."
-              helperText={`Currently ${formatDurationHuman(cfg.minMoviesTvSpacingSeconds ?? 64800)} (300–2,592,000s).`}
+              helperText={`Currently ${formatDurationHuman(cfg.minMoviesTvSpacingSeconds ?? 64800)} (300–604,800s).`}
             >
               <input
                 id="field-notifications.minMoviesTvSpacingSeconds"
                 type="number"
                 min={300}
-                max={2592000}
+                max={604800}
                 className={`${inputClassName(Boolean(fieldErrors["notifications.minMoviesTvSpacingSeconds"]))} font-mono-meta`}
                 value={cfg.minMoviesTvSpacingSeconds ?? 64800}
                 onChange={(e) =>
@@ -658,13 +658,13 @@ export function NotificationIntelligenceSection({
               htmlFor="field-notifications.minInboxSpacingSeconds"
               error={fieldErrors["notifications.minInboxSpacingSeconds"]}
               tooltip="Minimum wait time between two Inbox proactive notifications."
-              helperText={`Currently ${formatDurationHuman(cfg.minInboxSpacingSeconds ?? 43200)} (300–2,592,000s).`}
+              helperText={`Currently ${formatDurationHuman(cfg.minInboxSpacingSeconds ?? 43200)} (300–604,800s).`}
             >
               <input
                 id="field-notifications.minInboxSpacingSeconds"
                 type="number"
                 min={300}
-                max={2592000}
+                max={604800}
                 className={`${inputClassName(Boolean(fieldErrors["notifications.minInboxSpacingSeconds"]))} font-mono-meta`}
                 value={cfg.minInboxSpacingSeconds ?? 43200}
                 onChange={(e) =>
@@ -683,13 +683,13 @@ export function NotificationIntelligenceSection({
               htmlFor="field-notifications.globalAntiBurstSpacingSeconds"
               error={fieldErrors["notifications.globalAntiBurstSpacingSeconds"]}
               tooltip="Minimum gap enforced between any two proactive notifications across all categories."
-              helperText={`Currently ${formatDurationHuman(cfg.globalAntiBurstSpacingSeconds ?? 10800)} (300–604,800s).`}
+              helperText={`Currently ${formatDurationHuman(cfg.globalAntiBurstSpacingSeconds ?? 10800)} (0–86,400s).`}
             >
               <input
                 id="field-notifications.globalAntiBurstSpacingSeconds"
                 type="number"
-                min={300}
-                max={604800}
+                min={0}
+                max={86400}
                 className={`${inputClassName(Boolean(fieldErrors["notifications.globalAntiBurstSpacingSeconds"]))} font-mono-meta`}
                 value={cfg.globalAntiBurstSpacingSeconds ?? 10800}
                 onChange={(e) =>
