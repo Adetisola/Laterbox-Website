@@ -613,3 +613,52 @@ test("audit regressions: >100% ratios, authoritative experiment status, funnel a
   assert.equal(ov.experiments?.items[0].arms[1].deltaVsHoldout, 0.08);
   assert.equal(ov.experiments?.items[0].guardrails[0].value, 0.07);
 });
+
+test("notification byCategory numeric suppressed count does not trigger cohort privacy suppression", () => {
+  const ov = normalizeWatchRetentionOverview({
+    days: 30,
+    notificationEffectiveness: {
+      postedToOs: 144,
+      opened: 4,
+      suppressed: 1071,
+      byCategory: [
+        {
+          category: "movies_resume",
+          postedToOs: 52,
+          opened: 2,
+          dismissed: 38,
+          suppressed: 228, // numeric count of held-back notifications, NOT privacy flag!
+          openRate: 0.0385,
+        },
+        {
+          category: "movies_new_season",
+          postedToOs: 5,
+          opened: 0,
+          dismissed: 4,
+          suppressed: 187,
+          openRate: 0,
+        },
+        {
+          category: "explicit_privacy_flag",
+          postedToOs: 25,
+          opened: 3,
+          dismissed: 2,
+          suppressed: true,
+          openRate: 0.12,
+        },
+      ],
+    },
+  });
+
+  const rows = ov.notificationEffectiveness?.byCategory ?? [];
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].category, "movies_resume");
+  assert.equal(rows[0].suppressed, false);
+  assert.equal(rows[0].openRate, 0.0385);
+  assert.equal(rows[1].category, "movies_new_season");
+  assert.equal(rows[1].suppressed, true);
+  assert.equal(rows[1].openRate, null);
+  assert.equal(rows[2].category, "explicit_privacy_flag");
+  assert.equal(rows[2].suppressed, true);
+  assert.equal(rows[2].openRate, null);
+});

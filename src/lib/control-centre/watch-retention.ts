@@ -679,7 +679,12 @@ function normalizeNotificationEffectiveness(
       delivered: asNullableNumber(c.delivered),
       posted: asNullableNumber(c.posted),
     });
-    const suppressed = Boolean(c.suppressed) || (postedToOs > 0 && postedToOs < minCohortSize);
+    // Backend byCategory rows include numeric `suppressed` (count of held-back notifications),
+    // which must NOT be coerced with Boolean(...) into a cohort privacy-suppression flag.
+    const suppressed =
+      c.suppressed === true ||
+      c.openRateSuppressed === true ||
+      (postedToOs > 0 && postedToOs < minCohortSize);
     byCategory.push({
       category,
       label: asString(c.label) || humanizeSlug(category),
