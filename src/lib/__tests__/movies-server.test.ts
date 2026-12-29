@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import {
+  getPlaybackAudio,
+  resolveMovieEpisode,
+  resolveMovieWatchStart,
+} from "../movie-watch-selection.ts";
 import {
   getFallbackCatalogue,
   getFallbackDetail,
@@ -9,10 +14,12 @@ import {
   serializeCuesToVtt,
 } from "../movies-catalogue-fallback.ts";
 import {
+  fetchMoviesCatalogue,
   isSafePublicMediaUrl,
   parseMovieBoxDetailPayload,
   parseMovieBoxHomePayload,
   parseMovieBoxStreamPayload,
+  resolveMoviePlayback,
 } from "../movies-server.ts";
 
 test("isSafePublicMediaUrl blocks private networks, localhost, IPv6 local, and credentials", () => {
@@ -194,4 +201,94 @@ test("parseMovieBoxDetailPayload parses real seasons, episodes > 12, cast stars,
   assert.equal(detail.dubOptions[0].id, "series_901");
   assert.equal(detail.dubOptions[1].id, "series_901_hi");
   assert.equal(detail.dubOptions[1].detailPath, "long-running-drama-hi");
+});
+
+const guest = { uid: "test", idToken: "fixture-token", clientIp: "192.0.2.1", issuedAt: 0, expiresAt: 60 };
+
+function toUrl(input: Parameters<typeof fetch>[0]) {
+  return new URL(input instanceof Request ? input.url : input);
+}
+
+function mockMovieBox(t: TestContext, handler: (url: URL) => Response) {
+  const priorKey = process.env.LATERBOX_WEB_SERVICE_KEY;
+  process.env.LATERBOX_WEB_SERVICE_KEY = "fixture-service-key";
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.LATERBOX_WEB_SERVICE_KEY;
+    else process.env.LATERBOX_WEB_SERVICE_KEY = priorKey;
+  });
+  return t.mock.method(globalThis, "fetch", async (url: Parameters<typeof fetch>[0]) => handler(toUrl(url)));
+}
+
+test("browse and search classify Short Dramas before applying the catalogue tab", async (t) => {
+  const rows = [
+    { subject_id: "series", subject_type: 2, type: "tv_series", title: "Series" },
+    { subject_id: "short-7", subject_type: "7", type: "series", title: "Mini Series" },
+    { subjectId: "short-label", subjectType: 2, type: "short_drama", title: "Short with a label" },
+  ];
+  const fetch = mockMovieBox(t, (url) => url.pathname === "/search"
+    ? Response.json({ results: rows })
+    : Response.json({ items: rows }));
+
+  for (const q of [undefined, "series"]) {
+    const shorts = await fetchMoviesCatalogue({ kind: "short_drama", q }, guest);
+    const series = await fetchMoviesCatalogue({ kind: "tv_series", q }, guest);
+    assert.deepEqual(shorts.items.map(({ id, kind }) => [id, kind]),
+      [["short-7", "short_drama"], ["short-label", "short_drama"]]);
+    assert.deepEqual(series.items.map(({ id }) => id), ["series"]);
+  }
+  assert.deepEqual(fetch.mock.calls.map(({ arguments: [url] }) => toUrl(url).pathname),
+    ["/tv-series", "/tv-series", "/search", "/search"]);
+  assert.equal(parseMovieBoxDetailPayload({ subject: rows[1] })?.kind, "short_drama");
+});
+
+test("season switches and progress restore use real sparse episode numbers", () => {
+  const detail = parseMovieBoxDetailPayload({
+    subject_id: "series", subject_type: 2, title: "Sparse Series",
+    seasons: [
+      { season: 2, episode_count: 21, all_ep: [4, 9] },
+      { season: 3, episode_count: 12, episodes: [{ episode_number: 7 }, { episode_number: 11 }] },
+      { season: 4, episode_count: 2, all_ep: [] },
+    ],
+  });
+  assert.ok(detail);
+  assert.deepEqual(resolveMovieWatchStart(detail), { seasonNumber: 2, episodeNumber: 4, resumeAt: null });
+  assert.equal(resolveMovieEpisode(detail.seasons, 3)?.episodeNumber, 7);
+  assert.equal(resolveMovieEpisode(detail.seasons, 3, 1)?.episodeNumber, 7);
+  assert.deepEqual(resolveMovieWatchStart(detail, { seasonNumber: 3, episodeNumber: 11, positionSec: 83 }),
+    { seasonNumber: 3, episodeNumber: 11, resumeAt: 83 });
+  assert.deepEqual(resolveMovieWatchStart(detail, { seasonNumber: 3, episodeNumber: 9, positionSec: 83 }),
+    { seasonNumber: 3, episodeNumber: 7, resumeAt: null });
+  for (const missingSeason of [4, 8]) {
+    assert.deepEqual(resolveMovieWatchStart(detail, { seasonNumber: missingSeason, episodeNumber: 9, positionSec: 83 }),
+      { seasonNumber: 2, episodeNumber: 4, resumeAt: null });
+  }
+});
+
+test("HTTP 200 fallback streams preserve the resolved audio identity and use its captions", async (t) => {
+  const fetch = mockMovieBox(t, (url) => {
+    if (url.pathname.endsWith("/captions")) return Response.json({ captions: [] });
+    return Response.json({
+      subject_id: "spanish-track",
+      fallback_dub_subject_id: "english-track",
+      fallback_dub: "English",
+      streams: [{ url: "https://cdn.example.com/stream.mp4" }],
+    });
+  });
+  const result = await resolveMoviePlayback({ id: "spanish-track", kind: "tv_series", season: 2, episode: 7 }, guest);
+  assert.ok(result);
+  assert.equal(result.fallbackDubSubjectId, "english-track");
+  assert.deepEqual(result.resolvedAudio, { subjectId: "english-track", label: "English" });
+  assert.deepEqual(getPlaybackAudio(result, { id: "spanish-track", label: "Spanish" }, []),
+    { subjectId: "english-track", label: "English", mismatch: true });
+  const captionsRequest = toUrl(fetch.mock.calls[1].arguments[0]);
+  assert.equal(captionsRequest.searchParams.get("dub_subject_id"), "english-track");
+  assert.equal(captionsRequest.searchParams.get("se"), "2");
+  assert.equal(captionsRequest.searchParams.get("ep"), "7");
+
+  const direct = parseMovieBoxStreamPayload({
+    subject_id: "spanish-track", streams: [{ url: "https://cdn.example.com/spanish.mp4" }],
+  }, "spanish-track");
+  assert.ok(direct);
+  assert.deepEqual(getPlaybackAudio(direct, { id: "spanish-track", label: "Spanish" }, []),
+    { subjectId: "spanish-track", label: "Spanish", mismatch: false });
 });

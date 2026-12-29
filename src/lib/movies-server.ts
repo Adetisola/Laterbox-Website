@@ -88,15 +88,16 @@ function parseMediaKindWire(
   subjectType: number | null,
   rawType: string | null
 ): MediaKind {
-  const norm = (rawType || "").trim().toLowerCase();
-  if (norm === "tv_series" || norm === "tv" || norm === "series") {
-    return "tv_series";
-  }
-  if (norm === "short_drama" || norm === "short_tv" || norm === "short") {
+  const norm = (rawType || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (
+    ["short_drama", "short_tv", "short"].includes(norm) ||
+    subjectType === 4 || subjectType === 5 || subjectType === 7
+  ) {
     return "short_drama";
   }
-  if (subjectType === 2) return "tv_series";
-  if (subjectType === 4 || subjectType === 5) return "short_drama";
+  if (norm === "tv_series" || norm === "tv" || norm === "series" || subjectType === 2) {
+    return "tv_series";
+  }
   return "movie";
 }
 
@@ -118,7 +119,7 @@ export function parseSubjectSummary(
   const title = asString(obj.title) || asString(obj.name);
   if (!id || id === "0" || !title) return null;
 
-  const subjectType = asNumber(obj.subjectType ?? obj.subject_type);
+  const subjectType = asNumber(obj.subjectType ?? obj.subject_type ?? obj.type);
   const kind = parseMediaKindWire(subjectType, asString(obj.type));
 
   const coverObj =
@@ -438,6 +439,10 @@ export function parseMovieBoxStreamPayload(
     asString(raw.subtitleHeading) ||
     (isEpisodic ? `Season ${seasonNumber} · Episode ${episodeNumber}` : null);
 
+  const fallbackDubSubjectId = asString(raw.fallback_dub_subject_id);
+  const fallbackLabel = asString(raw.fallback_dub);
+  const resolvedSubjectId = fallbackDubSubjectId ?? asString(raw.subject_id) ?? titleId;
+
   return {
     available: true,
     title: asString(raw.title) || titleId,
@@ -446,7 +451,9 @@ export function parseMovieBoxStreamPayload(
     subtitles: [],
     introWindow: parseMarkerWindow(raw, "intro"),
     recapWindow: parseMarkerWindow(raw, "recap"),
-    dubs: [{ id: "orig", label: "Original" }],
+    dubs: [{ id: resolvedSubjectId, label: fallbackLabel ?? (fallbackDubSubjectId ? "Alternate audio" : "Original") }],
+    fallbackDubSubjectId: fallbackDubSubjectId ?? undefined,
+    resolvedAudio: { subjectId: resolvedSubjectId, label: fallbackLabel },
     sourceBadge: "Laterbox",
   };
 }
@@ -553,6 +560,12 @@ export async function fetchMoviesCatalogue(
   const q = (options.q ?? "").trim();
   const genre = (options.genre ?? "").trim();
 
+  const parseItems = (list: Record<string, unknown>[]) => list
+    .map((item) => parseSubjectSummary(item))
+    .filter((item): item is MovieTitleSummary =>
+      item !== null && (kind === "all" || item.kind === kind)
+    );
+
   if (guestSession) {
     const sortWire =
       sort === "top_rated"
@@ -587,9 +600,7 @@ export async function fetchMoviesCatalogue(
         ? (dataObj.subjectList as Record<string, unknown>[])
         : null;
       if (!list) return null;
-      return list
-        .map((item) => parseSubjectSummary(item))
-        .filter((x): x is MovieTitleSummary => Boolean(x));
+      return parseItems(list);
     };
 
     if (q) {
@@ -612,16 +623,7 @@ export async function fetchMoviesCatalogue(
         ? (raw.results as Record<string, unknown>[])
         : null;
       if (list) {
-        let items = list
-          .map((item) => parseSubjectSummary(item))
-          .filter((x): x is MovieTitleSummary => Boolean(x));
-        if (kind !== "all") {
-          items = items.filter((item) =>
-            kind === "short_drama"
-              ? item.kind === "short_drama" || item.kind === "tv_series"
-              : item.kind === kind
-          );
-        }
+        let items = parseItems(list);
         if (genre && genre !== "all") {
           const gLower = genre.toLowerCase();
           items = items.filter((item) =>
@@ -630,12 +632,12 @@ export async function fetchMoviesCatalogue(
         }
         return { items, sourceBadge: "Laterbox" };
       }
-    } else if (kind === "movie" || kind === "tv_series") {
+    } else if (kind !== "all") {
       const items = await fetchListing(kind === "movie" ? "/movies" : "/tv-series");
       if (items !== null) {
         return { items, sourceBadge: "Laterbox" };
       }
-    } else if (kind === "all") {
+    } else {
       const [movies, series] = await Promise.all([
         fetchListing("/movies"),
         fetchListing("/tv-series"),
@@ -655,11 +657,6 @@ export async function fetchMoviesCatalogue(
           }
         }
         return { items: merged, sourceBadge: "Laterbox" };
-      }
-    } else if (kind === "short_drama") {
-      const series = await fetchListing("/tv-series");
-      if (series !== null) {
-        return { items: series, sourceBadge: "Laterbox" };
       }
     }
   }
@@ -806,28 +803,30 @@ export function parseMovieBoxDetailPayload(
     ? raw.seasons
     : Array.isArray(subject.seasons)
     ? subject.seasons
-    : [];
+    : null;
   const parsedSeasons: SeasonSummary[] = [];
   if (summary.kind !== "movie") {
-    for (const sEntry of rawSeasons) {
+    for (const sEntry of rawSeasons ?? []) {
       if (!sEntry || typeof sEntry !== "object") continue;
       const rec = sEntry as Record<string, unknown>;
       const seasonNumber = asNumber(rec.season ?? rec.se);
       if (!seasonNumber || seasonNumber <= 0) continue;
 
-      const rawAllEp = Array.isArray(rec.all_ep)
+      const episodes = Array.isArray(rec.all_ep)
         ? rec.all_ep
-            .map((n) => asNumber(n))
-            .filter((n): n is number => n !== null && n > 0)
-            .sort((a, b) => a - b)
-        : [];
+        : Array.isArray(rec.episodes) ? rec.episodes : null;
       const explicitCount = asNumber(rec.episode_count ?? rec.maxEp) ?? 0;
-      const epNumbers =
-        rawAllEp.length > 0
-          ? Array.from(new Set(rawAllEp))
-          : explicitCount > 0
-          ? Array.from({ length: Math.min(500, explicitCount) }, (_, i) => i + 1)
-          : [];
+      const epNumbers = episodes
+        ? [...new Set(episodes.map((episode: unknown) => {
+            if (episode && typeof episode === "object") {
+              const row = episode as Record<string, unknown>;
+              return asNumber(row.episodeNumber ?? row.episode_number ?? row.episode ?? row.ep);
+            }
+            return asNumber(episode);
+          }).filter((number): number is number =>
+            number !== null && Number.isInteger(number) && number > 0
+          ))].sort((a, b) => a - b)
+        : Array.from({ length: Math.min(500, explicitCount) }, (_, i) => i + 1);
       if (epNumbers.length === 0) continue;
 
       parsedSeasons.push({
@@ -849,7 +848,7 @@ export function parseMovieBoxDetailPayload(
   const seasons: SeasonSummary[] =
     summary.kind === "movie"
       ? []
-      : parsedSeasons.length > 0
+      : rawSeasons
       ? parsedSeasons
       : Array.from({ length: Math.max(1, summary.seasonsCount || 1) }, (_, idx) => {
           const epCount = Math.max(1, summary.episodesCount || 8);
@@ -940,13 +939,19 @@ export async function resolveMoviePlayback(
         options.kind === "movie" ? 0 : episode
       );
       if (parsed) {
+        const captionsParams = new URLSearchParams(params);
+        if (parsed.fallbackDubSubjectId) {
+          captionsParams.set("dub_subject_id", parsed.fallbackDubSubjectId);
+        }
+        const captionsQuery = captionsParams.toString();
+        const captionsPath = `/api/stream/${encodeURIComponent(options.id)}/captions`;
         const captionsRaw = await fetchUpstreamWithGuestSession(
-          `/api/stream/${encodeURIComponent(options.id)}/captions${qs}`,
+          captionsQuery ? `${captionsPath}?${captionsQuery}` : captionsPath,
           guestSession,
           {
             method: "GET",
-            path: `/api/stream/${encodeURIComponent(options.id)}/captions`,
-            query: qs ? qs.slice(1) : "",
+            path: captionsPath,
+            query: captionsQuery,
           }
         );
         const captionList = Array.isArray(captionsRaw?.captions)

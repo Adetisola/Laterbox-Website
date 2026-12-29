@@ -117,6 +117,8 @@ export interface PlaybackResolution {
   introWindow: MarkerWindow | null;
   recapWindow: MarkerWindow | null;
   dubs: DubOption[];
+  fallbackDubSubjectId?: string;
+  resolvedAudio?: { subjectId: string; label: string | null };
   sourceBadge: MovieSourceBadge;
   notice?: string;
 }

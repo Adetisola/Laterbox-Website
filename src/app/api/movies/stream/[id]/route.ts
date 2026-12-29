@@ -36,11 +36,11 @@ export async function GET(
         : undefined;
     const parsedSeason = Math.floor(Number(sp.get("season") || "1"));
     const season = Number.isFinite(parsedSeason)
-      ? Math.max(1, Math.min(100, parsedSeason))
+      ? Math.max(1, Math.min(200, parsedSeason))
       : 1;
     const parsedEpisode = Math.floor(Number(sp.get("episode") || "1"));
     const episode = Number.isFinite(parsedEpisode)
-      ? Math.max(1, Math.min(500, parsedEpisode))
+      ? Math.max(1, Math.min(2000, parsedEpisode))
       : 1;
     const detailPath = sp.get("detailPath");
 
