@@ -67,6 +67,7 @@ export interface SeasonSummary {
 export interface DubOption {
   id: string;
   label: string;
+  detailPath?: string | null;
 }
 
 export interface MediaDetails extends MovieTitleSummary {
@@ -116,6 +117,8 @@ export interface PlaybackResolution {
   introWindow: MarkerWindow | null;
   recapWindow: MarkerWindow | null;
   dubs: DubOption[];
+  fallbackDubSubjectId?: string;
+  resolvedAudio?: { subjectId: string; label: string | null };
   sourceBadge: MovieSourceBadge;
   notice?: string;
 }

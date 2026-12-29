@@ -375,10 +375,9 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
                     alt={shot.alt}
                     width={720}
                     height={1530}
-                    priority
-                    unoptimized
-                    loading="eager"
-                    decoding="sync"
+                    sizes="(max-width: 640px) 264px, 278px"
+                    preload={shot.id === "inbox"}
+                    loading={isActive ? "eager" : "lazy"}
                     className="h-full w-full object-cover"
                   />
                 </div>
@@ -403,51 +402,34 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
         className="chip-marquee-viewport no-scrollbar -mx-4 mt-6 w-[calc(100%+2rem)] max-w-[100vw] overflow-hidden py-1.5 md:hidden"
       >
         <div className="chip-marquee-track flex w-max flex-nowrap items-stretch">
-          <div className="flex shrink-0 gap-3 pr-3">
-            {MOBILE_PILLAR_CHIPS.map((chip) => (
-              <div
-                key={chip.id}
-                className="surface-elevated flex w-max shrink-0 items-center gap-3 rounded-2xl px-3.5 py-3 text-left"
-              >
-                <span
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
+          {[false, true].map((isDuplicate) => (
+            <div
+              key={isDuplicate ? "dup" : "primary"}
+              aria-hidden={isDuplicate || undefined}
+              className={`${isDuplicate ? "chip-marquee-duplicate " : ""}flex shrink-0 gap-3 pr-3`}
+            >
+              {MOBILE_PILLAR_CHIPS.map((chip) => (
+                <div
+                  key={`${isDuplicate ? "dup-" : ""}${chip.id}`}
+                  className="surface-elevated flex w-max shrink-0 items-center gap-3 rounded-2xl px-3.5 py-3 text-left"
                 >
-                  {chip.icon}
-                </span>
-                <div>
-                  <p className="whitespace-nowrap text-xs font-medium text-[var(--text-primary)]">
-                    {chip.title}
-                  </p>
-                  <p className="mt-0.5 whitespace-nowrap text-[11px] leading-snug text-[var(--text-secondary)]">
-                    {chip.subtitle}
-                  </p>
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
+                  >
+                    {chip.icon}
+                  </span>
+                  <div>
+                    <p className="whitespace-nowrap text-xs font-medium text-[var(--text-primary)]">
+                      {chip.title}
+                    </p>
+                    <p className="mt-0.5 whitespace-nowrap text-[11px] leading-snug text-[var(--text-secondary)]">
+                      {chip.subtitle}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-
-          <div aria-hidden="true" className="chip-marquee-duplicate flex shrink-0 gap-3 pr-3">
-            {MOBILE_PILLAR_CHIPS.map((chip) => (
-              <div
-                key={`dup-${chip.id}`}
-                className="surface-elevated flex w-max shrink-0 items-center gap-3 rounded-2xl px-3.5 py-3 text-left"
-              >
-                <span
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
-                >
-                  {chip.icon}
-                </span>
-                <div>
-                  <p className="whitespace-nowrap text-xs font-medium text-[var(--text-primary)]">
-                    {chip.title}
-                  </p>
-                  <p className="mt-0.5 whitespace-nowrap text-[11px] leading-snug text-[var(--text-secondary)]">
-                    {chip.subtitle}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ))}
         </div>
       </div>
     </div>

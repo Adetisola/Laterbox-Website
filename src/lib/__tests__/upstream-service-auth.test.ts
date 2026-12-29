@@ -315,3 +315,10 @@ test("canonicalizeQuery handles empty values", () => {
 test("canonicalizeQuery handles parameters with no explicit value", () => {
   assert.equal(canonicalizeQuery("flag"), "flag=");
 });
+
+test("canonicalizeQuery matches Python quote semantics and sorts decoded pairs before encoding", () => {
+  // Matches Python 3.7+ Laterbox-API security._canonicalize_query (quote safe="!'()*", '~' always safe)
+  assert.equal(canonicalizeQuery("q=foo~bar"), "q=foo~bar");
+  // Decoded ' ' (0x20) sorts before '!' (0x21), unlike encoded '%20' (0x25)
+  assert.equal(canonicalizeQuery("k=!&k=%20"), "k=%20&k=!");
+});

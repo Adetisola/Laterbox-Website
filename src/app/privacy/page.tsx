@@ -7,7 +7,7 @@ import { SUPPORT_EMAIL } from "@/lib/releases";
 export const metadata: Metadata = {
   title: "Privacy Policy",
   description:
-    "How Laterbox handles local-first data, optional user accounts and cloud sync, Experience Intelligence 3.0 cloud personalization, Movies & Library search queries, Google Gemini processing, consent opt-out, and deletion rights.",
+    "How Laterbox handles local-first data, optional user accounts and cloud sync, Experience Intelligence 3.0 cloud personalization, Movies & Library search queries, Google Gemini processing, Assistant preference controls, and deletion rights.",
 };
 
 export default function PrivacyPolicyPage() {
@@ -25,16 +25,16 @@ export default function PrivacyPolicyPage() {
               Laterbox Privacy Policy
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-              Last updated: December 1, 2026
+              Last updated: December 24, 2026
             </p>
             <p className="mt-4 text-base leading-relaxed text-[var(--text-secondary)]">
-              Laterbox is a local-first Android application with optional user accounts, Cloud
-              Personalization powered by Experience Intelligence 3.0, and zero advertising SDKs or
-              third-party ad trackers. By using Laterbox, you confirm that you are at least 18 years
-              of age. This policy explains what remains locally on your device, what behavioral
-              telemetry and search queries are processed when Cloud Personalization is enabled, how
-              our backend Model Gateway works with Google Gemini models, and how you can opt out or
-              delete your cloud data.
+              Laterbox is a local-first Android application with optional user accounts, built-in
+              Cloud Personalization powered by Experience Intelligence 3.0, and zero advertising
+              SDKs or third-party ad trackers. By using Laterbox, you confirm that you are at least
+              18 years of age. This policy explains what remains locally on your device, what
+              behavioral telemetry and search queries are processed for Cloud Personalization, how
+              our backend Model Gateway works with Google Gemini models, how to control preference
+              sharing with Laterbox Assistant, and how to delete your cloud data.
             </p>
           </header>
 
@@ -81,14 +81,13 @@ export default function PrivacyPolicyPage() {
             <ul className="list-disc pl-5 space-y-2 text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
-                  Behavioral Telemetry &amp; Search Queries (When Consented):
+                  Behavioral Telemetry &amp; Search Queries:
                 </strong>{" "}
-                When{" "}
+                As part of{" "}
                 <strong className="font-medium text-[var(--text-primary)]">
                   Cloud Personalization
-                </strong>{" "}
-                is enabled (on by default for new installs), Laterbox collects and uploads
-                behavioral events—including{" "}
+                </strong>
+                , Laterbox collects and uploads behavioral events—including{" "}
                 <strong className="font-medium text-[var(--text-primary)]">
                   Movies and personal Library search queries
                 </strong>{" "}
@@ -97,7 +96,8 @@ export default function PrivacyPolicyPage() {
                 signals (starts, pauses, seeks, segment skips, completion, actual watch duration,
                 autoplay acceptance/rejection, and abandonment), downloads, collections organization,
                 session boundaries, and recommendation impressions/outcomes. Private user notes remain
-                excluded from behavioral signals.
+                excluded from behavioral signals. Local intelligence and recommendation fallbacks
+                continue operating whenever your device is offline.
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
@@ -111,31 +111,34 @@ export default function PrivacyPolicyPage() {
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
-                  Consent Control &amp; Effect of Withdrawal:
+                  Core Feature Status &amp; Prior Opt-Out Migration:
                 </strong>{" "}
-                You may opt out of Cloud Personalization at any time via the disclosure banner in
-                Movies, under{" "}
+                Cloud Personalization is a permanent core part of the Laterbox experience and is
+                always enabled. There is no in-app toggle to disable Cloud Personalization; any
+                prior explicit Cloud Personalization opt-out setting stored on older versions is
+                retired on upgrade so all installations use the standard Experience Intelligence 3.0
+                pipeline. You can still delete previously collected cloud personalization data at
+                any time under{" "}
                 <strong className="font-medium text-[var(--text-primary)]">
-                  Settings → About Laterbox → Cloud Personalization
+                  Settings → Reminders &amp; AI → Delete Cloud Personalization Data
                 </strong>
-                , or under{" "}
-                <strong className="font-medium text-[var(--text-primary)]">
-                  Settings → Reminders &amp; AI → Cloud Personalization
-                </strong>
-                . Withdrawing consent immediately stops pending cloud behavioral/search uploads,
-                invalidates cached personalized cloud homepage snapshots, and falls back cleanly to
-                local / non-personalized discovery. Dismissing the introductory banner acknowledges
-                the notice without withdrawing or altering your consent choice.
+                ; deleting past data clears your stored cloud history and snapshots without
+                disabling future personalization.
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
-                  Opt-In Assistant Taste Context (Separate Control):
+                  Share my preferences with Laterbox Assistant (Separate Control):
                 </strong>{" "}
-                Sharing your synthesized taste summary with Laterbox Assistant under{" "}
+                Sharing your privacy-safe viewing interests and preferences summary with Laterbox
+                Assistant under{" "}
                 <strong className="font-medium text-[var(--text-primary)]">
-                  Settings → Reminders &amp; AI → Share Taste Context with Assistant
+                  Settings → Reminders &amp; AI → Share my preferences with Laterbox Assistant
                 </strong>{" "}
-                is disabled by default and operates independently from Cloud Personalization.
+                is enabled by default and can be turned off at any time. Turning it off prevents
+                Laterbox Assistant from receiving your taste profile, preference profile, liked or
+                recently viewed history cues, or derived recommendation context while keeping the
+                Assistant functional and without affecting Cloud Personalization. Raw search queries
+                are never injected into Assistant prompts.
               </li>
               <li>
                 <strong className="font-medium text-[var(--text-primary)]">
@@ -225,19 +228,16 @@ export default function PrivacyPolicyPage() {
               deleted by you. You can permanently erase your synced cloud personalization data at any
               time via{" "}
               <strong className="font-medium text-[var(--text-primary)]">
-                Settings → About Laterbox → Delete Cloud Personalization Data
-              </strong>
-              ,{" "}
-              <strong className="font-medium text-[var(--text-primary)]">
                 Settings → Reminders &amp; AI → Delete Cloud Personalization Data
-              </strong>
-              , or{" "}
+              </strong>{" "}
+              or{" "}
               <strong className="font-medium text-[var(--text-primary)]">
                 Settings → Account &amp; Cloud Sync → Delete Cloud Sync &amp; Intelligence Data
               </strong>{" "}
               (powered by <code>DELETE /ei/v3/account/data</code>). Deletion purges active
               profiles, ingested signals, search records, cached snapshots, and feedback immediately
               from active storage; temporary encrypted backups expire on standard rotation.
+              Deleting stored data does not disable future Cloud Personalization.
             </p>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
               Cloud AI inference, semantic embeddings, and storage rely on third-party infrastructure
@@ -245,7 +245,8 @@ export default function PrivacyPolicyPage() {
               APIs routed exclusively via Laterbox&apos;s backend). Processing may occur on servers
               outside your home country subject to Google&apos;s security and privacy commitments.
               Local database signals are bounded to 30 days / 500 records on-device and can be wiped
-              cleanly by opting out, signing out, or clearing Android app data.
+              cleanly by deleting cloud personalization data, signing out, or clearing Android app
+              data.
             </p>
             <p className="text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
               Operational analytics records carry a 45-day expiration target (<code>expireAt</code>)

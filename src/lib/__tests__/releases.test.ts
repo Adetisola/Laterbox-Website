@@ -3,10 +3,12 @@ import test from "node:test";
 import {
   canDownloadReleaseApks,
   compareSemverDesc,
+  DEFAULT_PUBLIC_SITE_URL,
   fetchChangelogPage,
   fetchLatestRelease,
   fetchReleaseByTag,
   formatBytes,
+  getSiteBaseUrl,
   normalizeGitHubRelease,
   normalizeGitHubReleaseSummary,
   parseGitHubPagination,
@@ -318,5 +320,32 @@ test("fetchChangelogPage requests bounded page and strips full notes and APKs", 
     }
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("getSiteBaseUrl falls back to production domain when NODE_ENV=production without Vercel env", () => {
+  const keys = [
+    "NEXT_PUBLIC_SITE_URL",
+    "VERCEL_ENV",
+    "VERCEL_PROJECT_PRODUCTION_URL",
+    "VERCEL_URL",
+    "NODE_ENV",
+  ] as const;
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  try {
+    for (const k of keys) delete process.env[k];
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    assert.equal(getSiteBaseUrl(), DEFAULT_PUBLIC_SITE_URL);
+
+    process.env.VERCEL_URL = "preview-123.vercel.app";
+    assert.equal(getSiteBaseUrl(), "https://preview-123.vercel.app");
+
+    process.env.NEXT_PUBLIC_SITE_URL = "https://staging.laterbox.xyz/";
+    assert.equal(getSiteBaseUrl(), "https://staging.laterbox.xyz");
+  } finally {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else (process.env as Record<string, string | undefined>)[k] = saved[k];
+    }
   }
 });

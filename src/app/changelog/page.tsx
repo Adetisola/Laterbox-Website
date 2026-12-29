@@ -7,7 +7,6 @@ import {
   canDownloadReleaseApks,
   fetchChangelogPage,
   fetchLatestRelease,
-  getPublicDistributionRepoUrl,
 } from "@/lib/releases";
 
 export const revalidate = 300;
@@ -31,7 +30,6 @@ export default async function ChangelogPage({
   ]);
   const latest = latestResult.ok ? latestResult.latest : null;
   const releases = pageResult.ok ? pageResult.releases : [];
-  const publicRepoUrl = getPublicDistributionRepoUrl();
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -62,14 +60,6 @@ export default async function ChangelogPage({
                 Could not retrieve release history
               </p>
               <p className="mt-1">{pageResult.message}</p>
-              <a
-                href={`${publicRepoUrl}/releases`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-3 inline-flex items-center gap-1 font-medium text-[var(--accent-primary)] hover:underline"
-              >
-                Open GitHub Releases ↗
-              </a>
             </div>
           ) : releases.length === 0 ? (
             <div className="surface-folio mt-8 rounded-[24px] p-6 text-sm text-[var(--text-secondary)]">

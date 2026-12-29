@@ -182,13 +182,39 @@ export function mapResolvedInboxPayloadToPreview(
   };
 }
 
+export function isUnsupportedInboxResolverPayload(
+  platform: InboxResolverPlatform,
+  payload: Record<string, unknown>
+): boolean {
+  if (payload.type === "unsupported") return true;
+  if (platform === "spotify") {
+    const spotifyObj =
+      payload.spotify && typeof payload.spotify === "object"
+        ? (payload.spotify as Record<string, unknown>)
+        : null;
+    if (!spotifyObj || typeof spotifyObj.title !== "string" || !spotifyObj.title.trim()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function callUpstreamInboxResolver(
   platform: InboxResolverPlatform,
   targetUrl: URL,
   guestSession: VerifiedGuestSession
 ): Promise<
-  | { status: 200; payload: Record<string, unknown>; preview: ExtractedLinkPreview }
-  | { status: 404; detail: string }
+  | {
+      status: 200;
+      payload: Record<string, unknown>;
+      preview: ExtractedLinkPreview;
+      cacheable: boolean;
+    }
+  | {
+      status: 404;
+      detail: string;
+      unsupportedPayload?: Record<string, unknown>;
+    }
 > {
   const baseUrl = getUpstreamMovieBoxBaseUrl();
   const body = JSON.stringify({ url: targetUrl.toString() });
@@ -253,6 +279,15 @@ export async function callUpstreamInboxResolver(
   }
 
   const payload = (await res.json()) as Record<string, unknown>;
+  if (isUnsupportedInboxResolverPayload(platform, payload)) {
+    const reason =
+      typeof payload.reason === "string" && payload.reason.trim()
+        ? payload.reason.trim()
+        : "unsupported";
+    return { status: 404, detail: reason, unsupportedPayload: payload };
+  }
+  const upstreamCacheControl = (res.headers.get("cache-control") || "").toLowerCase();
+  const cacheable = !upstreamCacheControl.includes("no-store");
   const preview = mapResolvedInboxPayloadToPreview(platform, targetUrl, payload);
-  return { status: 200, payload, preview };
+  return { status: 200, payload, preview, cacheable };
 }

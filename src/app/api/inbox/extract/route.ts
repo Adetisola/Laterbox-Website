@@ -8,12 +8,16 @@ import {
   inferPlatformAndType,
   validatePublicWebUrl,
 } from "@/lib/inbox-utils";
+import { fetchPinnedPublicUrl } from "@/lib/pinned-public-fetch";
 import {
   authenticateWebGuestRequest,
   GuestAuthError,
 } from "@/lib/web-guest-auth";
 
+export const runtime = "nodejs";
+
 const MAX_HTML_BYTES = 1_500_000;
+const MAX_REDIRECT_HOPS = 5;
 
 export async function POST(request: NextRequest) {
   let guestSession = null;
@@ -82,49 +86,51 @@ export async function POST(request: NextRequest) {
   const fallbackMeta = inferPlatformAndType(validated);
 
   try {
-    const res = await fetch(validated.toString(), {
+    const fetched = await fetchPinnedPublicUrl(validated, {
+      validateUrl: validatePublicWebUrl,
       headers: {
         "User-Agent": "LaterboxWeb/1.0 (+https://laterbox.xyz)",
         Accept: "text/html,application/xhtml+xml",
       },
-      redirect: "follow",
-      signal: AbortSignal.timeout(5000),
+      maxRedirects: MAX_REDIRECT_HOPS,
+      timeoutMs: 5000,
+      maxBytes: MAX_HTML_BYTES,
+      truncateAtMaxBytes: true,
     });
+    if (!fetched) {
+      return NextResponse.json(
+        { error: "Unable to safely fetch that URL." },
+        { status: 400 }
+      );
+    }
+    const { status, headers: responseHeaders, body: rawBody, finalUrl } = fetched;
 
-    const contentType = res.headers.get("content-type") || "";
-    if (!res.ok || !contentType.toLowerCase().includes("html")) {
+    const rawContentType = responseHeaders["content-type"];
+    const contentType = Array.isArray(rawContentType)
+      ? rawContentType[0] || ""
+      : rawContentType || "";
+    if (status < 200 || status >= 300 || !contentType.toLowerCase().includes("html")) {
       return NextResponse.json({
         ok: true,
         extracted: {
-          url: validated.toString(),
+          url: finalUrl.toString(),
           domain: fallbackMeta.domain,
           platform: fallbackMeta.platform,
           title: `Saved from ${fallbackMeta.domain}`,
-          description: validated.toString(),
+          description: finalUrl.toString(),
           thumbnailUrl: null,
           contentType: fallbackMeta.contentType,
           mediaReady: fallbackMeta.mediaReady,
           articleParagraphs: [
-            `Saved offline reference to ${validated.toString()}.`,
+            `Saved offline reference to ${finalUrl.toString()}.`,
           ],
           readMinutes: 1,
         },
       });
     }
 
-    const reader = res.body?.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    if (reader) {
-      while (total < MAX_HTML_BYTES) {
-        const { done, value } = await reader.read();
-        if (done || !value) break;
-        chunks.push(value);
-        total += value.byteLength;
-      }
-    }
-    const html = Buffer.concat(chunks).toString("utf8");
-    const extracted = extractMetadataAndReaderFromHtml(html, validated);
+    const html = Buffer.from(rawBody).toString("utf8");
+    const extracted = extractMetadataAndReaderFromHtml(html, finalUrl);
 
     return NextResponse.json({ ok: true, extracted });
   } catch {

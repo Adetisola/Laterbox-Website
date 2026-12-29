@@ -8,7 +8,6 @@ interface DownloadSelectorProps {
   primaryApk: ReleaseApkAsset | null;
   version: string | null;
   errorMessage?: string | null;
-  fallbackReleasesUrl?: string;
 }
 
 export function DownloadSelector({
@@ -16,7 +15,6 @@ export function DownloadSelector({
   primaryApk,
   version,
   errorMessage,
-  fallbackReleasesUrl,
 }: DownloadSelectorProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -58,17 +56,6 @@ export function DownloadSelector({
         <p className="mt-1">
           {errorMessage || "No compatible APK assets were found for the latest release."}
         </p>
-        {fallbackReleasesUrl && (
-          <a
-            href={fallbackReleasesUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mt-3 inline-flex items-center gap-1.5 font-medium text-[var(--accent-primary)] hover:underline underline-offset-4"
-          >
-            Check GitHub Releases directly
-            <span aria-hidden="true">↗</span>
-          </a>
-        )}
       </div>
     );
   }

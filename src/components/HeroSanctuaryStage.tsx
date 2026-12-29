@@ -98,7 +98,6 @@ export function HeroSanctuaryStage({ className = "", children }: HeroSanctuarySt
               alt=""
               fill
               sizes="100vw"
-              loading="eager"
               className="hero-sanctuary-img"
             />
           </div>

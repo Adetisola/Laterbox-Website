@@ -124,24 +124,32 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
     if (!q) {
       return;
     }
+    const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
         const res = await laterboxAuthenticatedFetch(
-          `/api/movies/suggest?q=${encodeURIComponent(q)}`
+          `/api/movies/suggest?q=${encodeURIComponent(q)}`,
+          { signal: controller.signal }
         );
-        if (!res.ok) return;
+        if (!res.ok || controller.signal.aborted) return;
         const data = (await res.json()) as {
           suggestions?: MovieTitleSummary[];
         };
+        if (controller.signal.aborted) return;
         setSuggestions(data.suggestions ?? []);
         setSuggestOpen(true);
       } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof Error && err.name === "AbortError") return;
         if (err instanceof LaterboxApiClientError) {
           setApiNotice(err.message);
         }
       }
     }, 180);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [searchQuery]);
 
   const isDefaultHome =
@@ -179,7 +187,17 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
           `/api/movies/catalogue?${sp.toString()}`,
           { signal: controller.signal }
         );
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (active) {
+            setCatalogueItems([]);
+            setApiNotice(
+              res.status === 429
+                ? "Too many requests right now. Please try again in a moment."
+                : "Unable to load catalogue titles right now. Please try again."
+            );
+          }
+          return;
+        }
         const data = (await res.json()) as {
           items?: MovieTitleSummary[];
           sourceBadge?: string;
@@ -248,32 +266,45 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
   const activeBanner = banners[bannerIndex % Math.max(1, banners.length)];
 
   const displayedGridItems: MovieTitleSummary[] = useMemo(() => {
+    const sortLocalItems = (items: MovieTitleSummary[]): MovieTitleSummary[] => {
+      if (sort === "top_rated") {
+        return [...items].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+      }
+      if (sort === "newest") {
+        return [...items].sort((a, b) => (b.releaseYear ?? 0) - (a.releaseYear ?? 0));
+      }
+      return items;
+    };
     if (category === "watchlist") {
-      return watchlist.filter((item) => {
-        if (
-          genre !== "all" &&
-          !item.genres.some((g) => g.toLowerCase() === genre.toLowerCase())
-        ) {
-          return false;
-        }
-        if (
-          searchQuery.trim() &&
-          !item.title.toLowerCase().includes(searchQuery.trim().toLowerCase())
-        ) {
-          return false;
-        }
-        return true;
-      });
+      return sortLocalItems(
+        watchlist.filter((item) => {
+          if (
+            genre !== "all" &&
+            !item.genres.some((g) => g.toLowerCase() === genre.toLowerCase())
+          ) {
+            return false;
+          }
+          if (
+            searchQuery.trim() &&
+            !item.title.toLowerCase().includes(searchQuery.trim().toLowerCase())
+          ) {
+            return false;
+          }
+          return true;
+        })
+      );
     }
     if (category === "history") {
-      return historySummaries.filter((item) =>
-        searchQuery.trim()
-          ? item.title.toLowerCase().includes(searchQuery.trim().toLowerCase())
-          : true
+      return sortLocalItems(
+        historySummaries.filter((item) =>
+          searchQuery.trim()
+            ? item.title.toLowerCase().includes(searchQuery.trim().toLowerCase())
+            : true
+        )
       );
     }
     return catalogueItems;
-  }, [category, watchlist, historySummaries, catalogueItems, genre, searchQuery]);
+  }, [category, watchlist, historySummaries, catalogueItems, genre, sort, searchQuery]);
 
   async function handleToggleBannerWatchlist(item: MovieTitleSummary) {
     const result = await toggleWatchlistItem(item);
@@ -368,19 +399,36 @@ export function MoviesHub({ initialFeed }: MoviesHubProps) {
               {suggestOpen && searchQuery.trim() ? (
                 <div className="surface-elevated absolute inset-x-0 top-[calc(100%+6px)] z-30 rounded-[16px] border border-[var(--border-strong)] p-1.5 shadow-2xl">
                   {suggestions.length > 0 ? (
-                    suggestions.map((sug) => (
-                      <Link
-                        key={sug.id}
-                        href={`/movies/watch/${sug.kind}/${encodeURIComponent(sug.id)}`}
-                        onClick={() => setSuggestOpen(false)}
-                        className="flex items-center justify-between gap-3 rounded-[10px] px-3 py-2 text-[13px] text-[var(--text-primary)] hover:bg-[var(--surface-secondary)]"
-                      >
-                        <span className="truncate font-medium">{sug.title}</span>
-                        <span className="font-mono-meta shrink-0 text-[11px] text-[var(--text-secondary)]">
-                          {sug.releaseYear ?? ""}
-                        </span>
-                      </Link>
-                    ))
+                    suggestions.map((sug) =>
+                      sug.id.startsWith("kw:") ? (
+                        <button
+                          key={sug.id}
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery(sug.title);
+                            setSuggestOpen(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-3 rounded-[10px] px-3 py-2 text-left text-[13px] text-[var(--text-primary)] hover:bg-[var(--surface-secondary)]"
+                        >
+                          <span className="truncate font-medium">{sug.title}</span>
+                          <span className="font-mono-meta shrink-0 text-[11px] text-[var(--text-secondary)]">
+                            Search
+                          </span>
+                        </button>
+                      ) : (
+                        <Link
+                          key={sug.id}
+                          href={`/movies/watch/${sug.kind}/${encodeURIComponent(sug.id)}`}
+                          onClick={() => setSuggestOpen(false)}
+                          className="flex items-center justify-between gap-3 rounded-[10px] px-3 py-2 text-[13px] text-[var(--text-primary)] hover:bg-[var(--surface-secondary)]"
+                        >
+                          <span className="truncate font-medium">{sug.title}</span>
+                          <span className="font-mono-meta shrink-0 text-[11px] text-[var(--text-secondary)]">
+                            {sug.releaseYear ?? ""}
+                          </span>
+                        </Link>
+                      )
+                    )
                   ) : (
                     <p className="px-3 py-2 text-xs text-[var(--text-secondary)]">
                       Filtering results below for &ldquo;{searchQuery.trim()}&rdquo;

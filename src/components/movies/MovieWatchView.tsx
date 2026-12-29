@@ -17,10 +17,18 @@ import {
   toggleWatchlistItem,
 } from "@/lib/laterbox-db";
 import {
+  getFallbackPlayback,
   parseSubtitleText,
   serializeCuesToVtt,
 } from "@/lib/movies-catalogue-fallback";
+import {
+  getPlaybackAudio,
+  getTitleAudio,
+  resolveMovieEpisode,
+  resolveMovieWatchStart,
+} from "@/lib/movie-watch-selection";
 import type {
+  DubOption,
   MediaDetails,
   PlaybackResolution,
   SubtitleCue,
@@ -57,8 +65,8 @@ export function MovieWatchView({
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const [detail, setDetail] = useState<MediaDetails>(initialDetail);
-  const [seasonNumber, setSeasonNumber] = useState(1);
-  const [episodeNumber, setEpisodeNumber] = useState(1);
+  const [seasonNumber, setSeasonNumber] = useState(() => resolveMovieWatchStart(initialDetail)?.seasonNumber ?? 1);
+  const [episodeNumber, setEpisodeNumber] = useState(() => resolveMovieWatchStart(initialDetail)?.episodeNumber ?? 1);
   const [playback, setPlayback] = useState<PlaybackResolution | null>(
     initialPlayback
   );
@@ -73,11 +81,8 @@ export function MovieWatchView({
     initialPlayback?.subtitles[0]?.lang ?? "Off"
   );
   const [remoteVttCues, setRemoteVttCues] = useState<Record<string, SubtitleCue[]>>({});
-  const [activeDub, setActiveDub] = useState<string>(
-    initialPlayback?.dubs[0]?.label ??
-      detail.dubOptions[0]?.label ??
-      "English (Original)"
-  );
+  const [requestedAudio, setRequestedAudio] = useState(() => getTitleAudio(initialDetail));
+  const activeAudio = getPlaybackAudio(playback, requestedAudio, detail.dubOptions);
 
   // Saved user prefs
   const [speed, setSpeed] = useState<number>(DEFAULT_PREFS.playbackSpeed);
@@ -98,6 +103,8 @@ export function MovieWatchView({
   const [isSaved, setIsSaved] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const resumeSeekRef = useRef<number | null>(null);
+  const episodeReqSeqRef = useRef(0);
+  const episodeAbortRef = useRef<AbortController | null>(null);
 
   const isEpisodic = detail.kind !== "movie";
 
@@ -128,33 +135,42 @@ export function MovieWatchView({
       setSubOpacity(savedOpacity);
       setAmbientGlow(savedGlow);
 
-      let initSeason = 1;
-      let initEp = 1;
-      const prev = hist.find((h) => h.id === initialDetail.id);
-      if (prev && prev.positionSec > 5) {
-        resumeSeekRef.current = prev.positionSec;
-        if (isEpisodic && prev.seasonNumber && prev.episodeNumber) {
-          initSeason = prev.seasonNumber;
-          initEp = prev.episodeNumber;
-          setSeasonNumber(initSeason);
-          setEpisodeNumber(initEp);
+      const restorePosition = (resolution: PlaybackResolution, position: number | null) => {
+        resumeSeekRef.current = position;
+        const video = videoRef.current;
+        if (position !== null && video?.readyState && video.currentSrc === resolution.sources[0]?.url) {
+          video.currentTime = Math.min(position, video.duration || position);
+          resumeSeekRef.current = null;
         }
-      }
-
+      };
+      const prev = hist.find((record) => record.id === initialDetail.id);
       if (needsLiveHydration || isFirebaseWebConfigured()) {
         try {
           const detailRes = await laterboxAuthenticatedFetch(
             `/api/movies/detail/${encodeURIComponent(initialDetail.id)}`
           );
-          let resolvedDetail = initialDetail;
-          if (detailRes.ok && active) {
-            resolvedDetail = (await detailRes.json()) as MediaDetails;
-            setDetail(resolvedDetail);
+          const resolvedDetail = detailRes.ok
+            ? (await detailRes.json()) as MediaDetails
+            : initialDetail;
+          if (!active) return;
+          if (!detailRes.ok && needsLiveHydration) {
+            setStreamErrorNotice("Could not load title details right now. Please try again.");
+            return;
           }
+
+          const selection = resolveMovieWatchStart(resolvedDetail, prev);
+          setDetail(resolvedDetail);
+          setRequestedAudio(getTitleAudio(resolvedDetail));
+          if (!selection) {
+            setPlayback(null);
+            setStreamErrorNotice("No episodes are available for this title.");
+            return;
+          }
+
           const sp = new URLSearchParams({
             kind: resolvedDetail.kind,
-            season: String(initSeason),
-            episode: String(initEp),
+            season: String(selection.seasonNumber),
+            episode: String(selection.episodeNumber),
           });
           if (resolvedDetail.detailPath) {
             sp.set("detailPath", resolvedDetail.detailPath);
@@ -162,15 +178,20 @@ export function MovieWatchView({
           const streamRes = await laterboxAuthenticatedFetch(
             `/api/movies/stream/${encodeURIComponent(resolvedDetail.id)}?${sp.toString()}`
           );
-          if (streamRes.ok && active) {
+          if (streamRes.ok) {
             const livePlay = (await streamRes.json()) as PlaybackResolution;
+            if (!active) return;
+            restorePosition(livePlay, selection.resumeAt);
+            setSeasonNumber(selection.seasonNumber);
+            setEpisodeNumber(selection.episodeNumber);
             setPlayback(livePlay);
             setSelectedSourceId(livePlay.sources[0]?.id ?? "");
-            if (livePlay.subtitles[0]?.lang) {
-              setActiveSubLang(livePlay.subtitles[0].lang);
-            }
+            setActiveSubLang(livePlay.subtitles[0]?.lang ?? "Off");
             setFailedSourceIds({});
             setStreamErrorNotice(null);
+          } else if (active) {
+            setPlayback(null);
+            setStreamErrorNotice("Playback sources are temporarily unavailable for this title.");
           }
         } catch (err) {
           if (active && err instanceof LaterboxApiClientError) {
@@ -179,12 +200,27 @@ export function MovieWatchView({
         } finally {
           if (active) setLoadingEpisode(false);
         }
+      } else {
+        const first = resolveMovieWatchStart(initialDetail);
+        const selection = resolveMovieWatchStart(initialDetail, prev);
+        if (!selection) return;
+        const changed = selection.seasonNumber !== first?.seasonNumber
+          || selection.episodeNumber !== first?.episodeNumber;
+        const restored = changed
+          ? getFallbackPlayback(initialDetail.id, selection.seasonNumber, selection.episodeNumber)
+          : initialPlayback;
+        if (!restored) return;
+        restorePosition(restored, selection.resumeAt);
+        setSeasonNumber(selection.seasonNumber);
+        setEpisodeNumber(selection.episodeNumber);
+        setPlayback(restored);
+        setSelectedSourceId(restored.sources[0]?.id ?? "");
       }
     })();
     return () => {
       active = false;
     };
-  }, [initialDetail, isEpisodic, needsLiveHydration]);
+  }, [initialDetail, initialPlayback, needsLiveHydration]);
 
   const activeSource = useMemo(() => {
     const list = playback?.sources ?? [];
@@ -285,7 +321,15 @@ export function MovieWatchView({
   }, [playing, duration, persistProgress]);
 
   // Switch episode cleanly
-  async function handleSelectEpisode(nextSeason: number, nextEp: number) {
+  async function handleSelectEpisode(season: number, episode?: number) {
+    const selection = resolveMovieEpisode(detail.seasons, season, episode);
+    if (!selection) return;
+    const { seasonNumber: nextSeason, episodeNumber: nextEp } = selection;
+    episodeAbortRef.current?.abort();
+    const controller = new AbortController();
+    episodeAbortRef.current = controller;
+    const seq = ++episodeReqSeqRef.current;
+
     setSeasonNumber(nextSeason);
     setEpisodeNumber(nextEp);
     setLoadingEpisode(true);
@@ -295,14 +339,20 @@ export function MovieWatchView({
         season: String(nextSeason),
         episode: String(nextEp),
       });
-      if (detail.detailPath) sp.set("detailPath", detail.detailPath);
+      if (requestedAudio.detailPath) sp.set("detailPath", requestedAudio.detailPath);
       const res = await laterboxAuthenticatedFetch(
-        `/api/movies/stream/${encodeURIComponent(detail.id)}?${sp.toString()}`
+        `/api/movies/stream/${encodeURIComponent(requestedAudio.id)}?${sp.toString()}`,
+        { signal: controller.signal }
       );
+      if (seq !== episodeReqSeqRef.current) return;
       if (res.ok) {
         const next = (await res.json()) as PlaybackResolution;
+        if (seq !== episodeReqSeqRef.current) return;
+        resumeSeekRef.current = null;
         setPlayback(next);
         setSelectedSourceId(next.sources[0]?.id ?? "");
+        setActiveSubLang((lang) => lang === "Off" || next.subtitles.some((track) => track.lang === lang)
+          ? lang : next.subtitles[0]?.lang ?? "Off");
         setFailedSourceIds({});
         setStreamErrorNotice(null);
         setCurrentTime(0);
@@ -310,13 +360,91 @@ export function MovieWatchView({
           videoRef.current.currentTime = 0;
         }
         showToast(`Loaded S${nextSeason} · E${nextEp}`);
+      } else {
+        setPlayback(null);
+        setSelectedSourceId("");
+        setStreamErrorNotice(`Could not load S${nextSeason} · E${nextEp}. Please try again.`);
       }
     } catch (err) {
+      if (seq !== episodeReqSeqRef.current) return;
+      if (err instanceof Error && err.name === "AbortError") return;
       if (err instanceof LaterboxApiClientError) {
+        setPlayback(null);
+        setSelectedSourceId("");
         setStreamErrorNotice(err.message);
       }
     } finally {
-      setLoadingEpisode(false);
+      if (seq === episodeReqSeqRef.current) {
+        setLoadingEpisode(false);
+      }
+    }
+  }
+
+  async function handleSelectDub(dub: DubOption) {
+    setOpenPop(null);
+    const targetId = dub.id && dub.id !== "orig" ? dub.id : detail.id;
+    const targetPath = dub.detailPath ?? (targetId === detail.id ? detail.detailPath : null);
+    if (targetId === requestedAudio.id && !activeAudio.mismatch && playback) {
+      return;
+    }
+
+    const vid = videoRef.current;
+    const prevTime = vid ? vid.currentTime : currentTime;
+    const wasPlaying = vid ? !vid.paused : playing;
+
+    episodeAbortRef.current?.abort();
+    const controller = new AbortController();
+    episodeAbortRef.current = controller;
+    const seq = ++episodeReqSeqRef.current;
+
+    setLoadingEpisode(true);
+    try {
+      const sp = new URLSearchParams({
+        kind: detail.kind,
+        season: String(seasonNumber),
+        episode: String(episodeNumber),
+      });
+      if (targetPath) sp.set("detailPath", targetPath);
+      const res = await laterboxAuthenticatedFetch(
+        `/api/movies/stream/${encodeURIComponent(targetId)}?${sp.toString()}`,
+        { signal: controller.signal }
+      );
+      if (seq !== episodeReqSeqRef.current) return;
+      if (res.ok) {
+        const next = (await res.json()) as PlaybackResolution;
+        if (seq !== episodeReqSeqRef.current) return;
+        const requested = { id: targetId, label: dub.label, detailPath: targetPath };
+        const resolvedAudio = getPlaybackAudio(next, requested, detail.dubOptions);
+        const sameSource = next.sources[0]?.url === vid?.currentSrc;
+        resumeSeekRef.current = sameSource ? null : prevTime;
+        setRequestedAudio(requested);
+        setPlayback(next);
+        setSelectedSourceId(next.sources[0]?.id ?? "");
+        setActiveSubLang((lang) => lang === "Off" || next.subtitles.some((track) => track.lang === lang)
+          ? lang : next.subtitles[0]?.lang ?? "Off");
+        setFailedSourceIds({});
+        setStreamErrorNotice(null);
+        if (!resolvedAudio.mismatch) showToast(`Audio track: ${resolvedAudio.label}`);
+        if (wasPlaying) {
+          window.setTimeout(() => {
+            void videoRef.current?.play().catch(() => {});
+          }, 150);
+        }
+      } else {
+        showToast(`Could not switch audio to ${dub.label}`);
+      }
+    } catch (err) {
+      if (seq !== episodeReqSeqRef.current) return;
+      if (err instanceof Error && err.name === "AbortError") return;
+      showToast(
+        err instanceof LaterboxApiClientError
+          ? err.message
+          : `Could not switch audio to ${dub.label}`
+      );
+    } finally {
+      if (seq === episodeReqSeqRef.current) {
+        setLoadingEpisode(false);
+      }
     }
   }
 
@@ -385,6 +513,9 @@ export function MovieWatchView({
   // Keyboard shortcuts
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -787,7 +918,7 @@ export function MovieWatchView({
                 onClick={() => setOpenPop((p) => (p === "dub" ? null : "dub"))}
                 className="rounded-[10px] border border-white/15 bg-white/10 px-2.5 py-1 text-xs font-medium text-[#EDEDEA] hover:bg-white/20"
               >
-                Dub: {activeDub.split(" ")[0]}
+                Dub: {activeAudio.label}
               </button>
               <button
                 type="button"
@@ -922,17 +1053,13 @@ export function MovieWatchView({
           <div className="absolute bottom-16 right-4 z-30 w-60 rounded-[16px] border border-[#3A3936] bg-[#1C1C1B] p-3 text-[#EDEDEA] shadow-2xl">
             <p className="mb-2 text-xs font-semibold">Audio Dubs</p>
             <div className="flex flex-col gap-1.5">
-              {(playback?.dubs ?? detail.dubOptions).map((dub) => (
+              {(detail.dubOptions.length > 0 ? detail.dubOptions : playback?.dubs ?? []).map((dub) => (
                 <button
-                  key={dub.id}
+                  key={`${dub.id}-${dub.label}`}
                   type="button"
-                  onClick={() => {
-                    setActiveDub(dub.label);
-                    setOpenPop(null);
-                    showToast(`Audio track: ${dub.label}`);
-                  }}
+                  onClick={() => void handleSelectDub(dub)}
                   className={`rounded-[10px] border px-3 py-1.5 text-left text-xs ${
-                    activeDub === dub.label
+                    activeAudio.subjectId === (dub.id === "orig" ? detail.id : dub.id)
                       ? "border-[#EB815A] bg-[#E07048] font-semibold text-white"
                       : "border-[#282826] bg-[#242422] text-[#EDEDEA]"
                   }`}
@@ -970,6 +1097,12 @@ export function MovieWatchView({
           </div>
         ) : null}
       </div>
+
+      {playback && activeAudio.mismatch ? (
+        <p role="status" className="mt-2 text-sm text-[var(--text-secondary)]">
+          The requested audio ({requestedAudio.label}) is unavailable. Playing {activeAudio.label}.
+        </p>
+      ) : null}
 
       {/* Details & Episodes Two-Column Grid */}
       <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-[1.35fr_0.9fr]">
@@ -1070,7 +1203,7 @@ export function MovieWatchView({
                       type="button"
                       data-active={seasonNumber === s.seasonNumber}
                       onClick={() =>
-                        void handleSelectEpisode(s.seasonNumber, 1)
+                        void handleSelectEpisode(s.seasonNumber)
                       }
                       className="lb-chip px-2.5 py-1 text-xs font-medium"
                     >

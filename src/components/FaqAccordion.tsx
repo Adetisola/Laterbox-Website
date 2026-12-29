@@ -186,6 +186,26 @@ const FAQ_ITEMS: FaqItem[] = [
     ),
   },
   {
+    id: "personalization-controls",
+    question: "How do Cloud Personalization and Assistant preferences differ?",
+    answer: (
+      <p>
+        Cloud Personalization (powered by Experience Intelligence 3.0) is a permanent core feature
+        that improves Movies &amp; TV discovery and works with local fallbacks when offline. You can
+        permanently delete previously collected cloud personalization data anytime under{" "}
+        <strong className="font-medium text-[var(--text-primary)]">
+          Settings → Reminders &amp; AI → Delete Cloud Personalization Data
+        </strong>{" "}
+        (without disabling future personalization). Separately,{" "}
+        <strong className="font-medium text-[var(--text-primary)]">
+          Share my preferences with Laterbox Assistant
+        </strong>{" "}
+        is enabled by default and can be turned off anytime—turning it off stops Laterbox Assistant
+        from receiving your taste profile while keeping normal recommendations working.
+      </p>
+    ),
+  },
+  {
     id: "offline-playback",
     question: "Does Laterbox support offline playback?",
     answer: (

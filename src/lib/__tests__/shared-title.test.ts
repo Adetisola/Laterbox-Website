@@ -379,7 +379,7 @@ test("resolveSharedTitleMetadata supports tmdb and canonical providers via backe
   }
 });
 
-test("assetlinks.json declares com.laterbox.app with production SHA-256 fingerprint", () => {
+test("assetlinks.json declares com.laterbox.app and com.laterbox.app.debug with expected SHA-256 fingerprints", () => {
   const assetLinksPath = path.resolve(
     process.cwd(),
     "public/.well-known/assetlinks.json"
@@ -394,7 +394,7 @@ test("assetlinks.json declares com.laterbox.app with production SHA-256 fingerpr
     };
   }>;
 
-  assert.equal(parsed.length, 1);
+  assert.equal(parsed.length, 2);
   assert.deepEqual(parsed[0].relation, [
     "delegate_permission/common.handle_all_urls",
   ]);
@@ -402,5 +402,14 @@ test("assetlinks.json declares com.laterbox.app with production SHA-256 fingerpr
   assert.equal(parsed[0].target.package_name, "com.laterbox.app");
   assert.deepEqual(parsed[0].target.sha256_cert_fingerprints, [
     "67:38:8D:12:F9:6D:7B:15:17:9E:F0:23:54:84:2F:AA:BF:AF:F9:44:A4:9C:46:6A:D3:F5:39:D2:A2:06:3E:32",
+  ]);
+
+  assert.deepEqual(parsed[1].relation, [
+    "delegate_permission/common.handle_all_urls",
+  ]);
+  assert.equal(parsed[1].target.namespace, "android_app");
+  assert.equal(parsed[1].target.package_name, "com.laterbox.app.debug");
+  assert.deepEqual(parsed[1].target.sha256_cert_fingerprints, [
+    "68:63:56:87:51:E2:0E:EA:D8:57:6F:69:2B:0B:89:10:26:58:1E:F7:FA:59:AC:58:8A:11:2F:01:3B:13:67:56",
   ]);
 });

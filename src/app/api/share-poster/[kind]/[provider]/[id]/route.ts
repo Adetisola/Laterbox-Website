@@ -1,5 +1,5 @@
-import dns from "node:dns/promises";
 import { NextRequest, NextResponse } from "next/server";
+import { fetchPinnedPublicUrl } from "@/lib/pinned-public-fetch";
 import {
   getOptimizedFallbackPoster,
   MAX_UPSTREAM_POSTER_BYTES,
@@ -7,7 +7,6 @@ import {
   optimizePosterToOgJpeg,
 } from "@/lib/share-poster-optimizer";
 import {
-  isPrivateOrLocalIpLiteral,
   isPublicHttpsImageUrl,
   resolveSharedTitleMetadata,
   validateSharedTitleParams,
@@ -40,53 +39,6 @@ async function fallbackImageResponse(): Promise<NextResponse> {
   });
 }
 
-async function hostnameResolvesToPublicIp(hostname: string): Promise<boolean> {
-  if (isPrivateOrLocalIpLiteral(hostname)) return false;
-  try {
-    const records = await dns.lookup(hostname, { all: true, verbatim: true });
-    if (!records || records.length === 0) return false;
-    return records.every((rec) => !isPrivateOrLocalIpLiteral(rec.address));
-  } catch {
-    return false;
-  }
-}
-
-async function fetchSafeRemoteImage(initialUrl: string): Promise<Response | null> {
-  let currentUrl = initialUrl;
-
-  for (let hop = 0; hop <= 2; hop += 1) {
-    if (!isPublicHttpsImageUrl(currentUrl)) return null;
-    const host = new URL(currentUrl).hostname;
-    if (!(await hostnameResolvesToPublicIp(host))) return null;
-
-    const res = await fetch(currentUrl, {
-      method: "GET",
-      redirect: "manual",
-      signal: AbortSignal.timeout(6000),
-      headers: {
-        Accept: "image/jpeg,image/png,image/webp,image/avif,image/gif,*/*;q=0.5",
-        Referer: "https://moviebox.ph/",
-        "User-Agent": "Mozilla/5.0 (compatible; LaterboxPosterProxy/2.0)",
-      },
-    });
-
-    if (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get("location");
-      if (!location) return null;
-      try {
-        currentUrl = new URL(location, currentUrl).toString();
-      } catch {
-        return null;
-      }
-      continue;
-    }
-
-    return res;
-  }
-
-  return null;
-}
-
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ kind: string; provider: string; id: string }> }
@@ -112,25 +64,30 @@ export async function GET(
       return fallbackImageResponse();
     }
 
-    const upstream = await fetchSafeRemoteImage(meta.posterUrl);
-    if (!upstream || !upstream.ok) {
+    const upstream = await fetchPinnedPublicUrl(meta.posterUrl, {
+      validateUrl: (rawUrl) => (isPublicHttpsImageUrl(rawUrl) ? new URL(rawUrl) : null),
+      headers: {
+        Accept: "image/jpeg,image/png,image/webp,image/avif,image/gif,*/*;q=0.5",
+        Referer: "https://moviebox.ph/",
+        "User-Agent": "Mozilla/5.0 (compatible; LaterboxPosterProxy/2.0)",
+      },
+      maxRedirects: 2,
+      timeoutMs: 6000,
+      maxBytes: MAX_UPSTREAM_POSTER_BYTES,
+      truncateAtMaxBytes: false,
+      rejectOnOversizeHeader: true,
+    });
+    if (!upstream || upstream.status < 200 || upstream.status >= 300) {
       return fallbackImageResponse();
     }
 
-    const contentType = upstream.headers.get("content-type")?.trim() || "";
+    const rawContentType = upstream.headers["content-type"];
+    const contentType = (Array.isArray(rawContentType) ? rawContentType[0] : rawContentType)?.trim() || "";
     if (!ALLOWED_IMAGE_MIME.test(contentType)) {
       return fallbackImageResponse();
     }
 
-    const contentLengthHeader = upstream.headers.get("content-length");
-    if (contentLengthHeader) {
-      const declaredSize = Number(contentLengthHeader);
-      if (Number.isFinite(declaredSize) && declaredSize > MAX_UPSTREAM_POSTER_BYTES) {
-        return fallbackImageResponse();
-      }
-    }
-
-    const rawBytes = await upstream.arrayBuffer();
+    const rawBytes = upstream.body;
     if (rawBytes.byteLength === 0 || rawBytes.byteLength > MAX_UPSTREAM_POSTER_BYTES) {
       return fallbackImageResponse();
     }

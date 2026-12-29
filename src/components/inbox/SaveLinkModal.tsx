@@ -31,7 +31,8 @@ export function SaveLinkModal({
   const [urlInput, setUrlInput] = useState(initialUrl);
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
-  const [contentType, setContentType] = useState<InboxContentType>("ARTICLE");
+  const [contentTypeOverride, setContentTypeOverride] =
+    useState<InboxContentType | null>(null);
   const [collection, setCollection] = useState<string>(
     collections[0]?.name ?? ""
   );
@@ -40,6 +41,14 @@ export function SaveLinkModal({
   const [extracting, setExtracting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const previewValidatedUrl = validatePublicWebUrl(urlInput);
+  const displayedContentType: InboxContentType =
+    contentTypeOverride ??
+    extracted?.contentType ??
+    (previewValidatedUrl
+      ? inferPlatformAndType(previewValidatedUrl).contentType
+      : "ARTICLE");
 
   async function handleFetchMetadata(rawOverride?: string) {
     const raw = (rawOverride ?? urlInput).trim();
@@ -64,7 +73,9 @@ export function SaveLinkModal({
       setExtracted(data.extracted);
       setUrlInput(data.extracted.url);
       if (!title.trim()) setTitle(data.extracted.title);
-      setContentType(data.extracted.contentType);
+      if (!contentTypeOverride) {
+        // Keep auto-detected type reactive unless user explicitly overrode the selector
+      }
     } catch (err) {
       if (err instanceof LaterboxApiClientError) {
         setErrorMsg(err.message);
@@ -117,6 +128,9 @@ export function SaveLinkModal({
         latestExtract?.title ||
         `Saved from ${inferred.domain}`;
 
+      const resolvedContentType: InboxContentType =
+        contentTypeOverride ?? latestExtract?.contentType ?? inferred.contentType;
+
       const record: SavedLinkRecord = {
         id: `link-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         url: validated.toString(),
@@ -126,11 +140,11 @@ export function SaveLinkModal({
         description:
           latestExtract?.description || validated.toString(),
         thumbnailUrl: latestExtract?.thumbnailUrl ?? null,
-        contentType: contentType || latestExtract?.contentType || inferred.contentType,
+        contentType: resolvedContentType,
         isUnread: true,
         isArchived: false,
         mediaReady:
-          contentType === "VIDEO" ||
+          resolvedContentType === "VIDEO" ||
           Boolean(latestExtract?.mediaReady) ||
           inferred.mediaReady,
         scheduledLabel: null,
@@ -179,7 +193,8 @@ export function SaveLinkModal({
         <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
           <div className="flex gap-2">
             <input
-              type="url"
+              type="text"
+              inputMode="url"
               required
               autoFocus
               value={urlInput}
@@ -215,8 +230,10 @@ export function SaveLinkModal({
 
           <div className="grid grid-cols-2 gap-2">
             <select
-              value={contentType}
-              onChange={(e) => setContentType(e.target.value as InboxContentType)}
+              value={displayedContentType}
+              onChange={(e) =>
+                setContentTypeOverride(e.target.value as InboxContentType)
+              }
               aria-label="Content type"
               className="lb-input h-10 px-2.5 text-[13px]"
             >

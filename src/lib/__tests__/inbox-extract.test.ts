@@ -7,6 +7,7 @@ import {
   inferPlatformAndType,
   validatePublicWebUrl,
 } from "../inbox-utils.ts";
+import { isPrivateOrLocalIpLiteral } from "../shared-title.ts";
 
 test("validatePublicWebUrl accepts public urls and blocks private or dangerous protocols", () => {
   const ok = validatePublicWebUrl("example.com/posts/calm-ui");
@@ -19,6 +20,16 @@ test("validatePublicWebUrl accepts public urls and blocks private or dangerous p
   assert.equal(validatePublicWebUrl("http://127.0.0.1/inbox"), null);
   assert.equal(validatePublicWebUrl("https://192.168.0.10/admin"), null);
   assert.equal(validatePublicWebUrl("https://10.2.3.4/secret"), null);
+  assert.equal(validatePublicWebUrl("https://100.64.0.1/internal"), null);
+  assert.equal(validatePublicWebUrl("https://[::1]/secret"), null);
+  assert.equal(validatePublicWebUrl("https://[fc00::1]/secret"), null);
+  assert.equal(validatePublicWebUrl("https://[fe80::1]/secret"), null);
+  assert.equal(validatePublicWebUrl("https://[::ffff:127.0.0.1]/secret"), null);
+  assert.equal(validatePublicWebUrl("https://[0:0:0:0:0:ffff:7f00:1]/secret"), null);
+  assert.equal(validatePublicWebUrl("https://2130706433/secret"), null);
+  assert.equal(isPrivateOrLocalIpLiteral("0:0:0:0:0:ffff:127.0.0.1"), true);
+  assert.equal(isPrivateOrLocalIpLiteral("0:0:0:0:0:ffff:7f00:1"), true);
+  assert.equal(isPrivateOrLocalIpLiteral("93.184.216.34"), false);
 });
 
 test("inferPlatformAndType maps YouTube, X, GitHub, and articles accurately", () => {
@@ -92,4 +103,33 @@ test("getDateGroupLabel and getSeedInboxLinks group items accurately", () => {
   const seed = getSeedInboxLinks(fixedNow);
   assert.equal(seed.length, 4);
   assert.equal(seed.some((s) => s.title.toLowerCase().includes("ask laterbox")), false);
+});
+
+test("extractMetadataAndReaderFromHtml preserves apostrophes inside double-quoted meta tags", () => {
+  const html = `
+    <html>
+      <head>
+        <meta property="og:title" content="Don't Make Me Think: Steve Krug's Classic" />
+        <meta content="It's a timeless UX guide &amp; handbook." name="description" />
+      </head>
+      <body><article><p>Reading paragraph with enough characters to be included in reader extraction cleanly.</p></article></body>
+    </html>
+  `;
+  const extracted = extractMetadataAndReaderFromHtml(
+    html,
+    new URL("https://example.org/dont-make-me-think")
+  );
+  assert.equal(extracted.title, "Don't Make Me Think: Steve Krug's Classic");
+  assert.equal(extracted.description, "It's a timeless UX guide & handbook.");
+});
+
+test("meta content preserves quoted > and only uses the exact content attribute", () => {
+  const preview = extractMetadataAndReaderFromHtml(
+    `<meta DATA-PROPERTY="og:description" property="og:title"
+       data-content="Wrong title" content="One > Two">
+     <meta name='description' data-content='Wrong description' content='A "quote" > B'>`,
+    new URL("https://example.com/article"),
+  );
+  assert.equal(preview.title, "One > Two");
+  assert.equal(preview.description, 'A "quote" > B');
 });

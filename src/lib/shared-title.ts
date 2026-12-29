@@ -38,16 +38,6 @@ const ALLOWED_PROVIDERS = new Set([
   "fixture",
 ]);
 
-const RESERVED_PROVIDER_SEGMENTS = new Set([
-  "moviebox",
-  "catalogue",
-  "ia",
-  "tmdb",
-  "tvmaze",
-  "canonical",
-  "fixture",
-]);
-
 const ID_REGEX = /^[A-Za-z0-9._:-]{1,120}$/;
 const INVALID_LITERALS = new Set(["0", "null", "none", "undefined", ".", ".."]);
 
@@ -99,7 +89,7 @@ export function validateNeutralSharedTitleParams(
 ): SharedTitleParams | null {
   const id = validateIdSegment(rawId);
   if (!id) return null;
-  if (RESERVED_PROVIDER_SEGMENTS.has(id.toLowerCase())) return null;
+  if (ALLOWED_PROVIDERS.has(id.toLowerCase())) return null;
   return { kind, provider: "moviebox", id };
 }
 
@@ -260,8 +250,8 @@ export function isPrivateOrLocalIpLiteral(hostOrIp: string): boolean {
     if (clean.startsWith("fc") || clean.startsWith("fd")) return true;
     if (/^fe[89ab][0-9a-f]?:/i.test(clean)) return true;
     if (clean.startsWith("ff")) return true;
-    if (clean.includes("::ffff:") || clean.startsWith("::ffff:")) {
-      const mapped = clean.split("::ffff:").pop() || "";
+    if (clean.includes("::ffff:") || clean.startsWith("::ffff:") || /(?:^|:)ffff:/i.test(clean)) {
+      const mapped = clean.split(/ffff:/i).pop() || "";
       return mapped.includes(".") ? isPrivateOrLocalIpLiteral(mapped) : true;
     }
     return false;
