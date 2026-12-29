@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
+import { InstallingPartyBanner } from "@/components/InstallingPartyBanner";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import { fetchLatestRelease, SIGNING_CERT_SHA256, SUPPORT_EMAIL } from "@/lib/releases";
@@ -53,6 +55,10 @@ export default async function InstallingLaterboxPage() {
 
       <main className="hero-ambient-wash flex-1 pb-12 pt-24 sm:pb-16 sm:pt-28">
         <article className="mx-auto max-w-3xl space-y-10 px-4 sm:px-6">
+          <Suspense fallback={null}>
+            <InstallingPartyBanner />
+          </Suspense>
+
           <header className="border-b border-[var(--border-subtle)] pb-8">
             <p className="text-sm font-medium text-[var(--accent-primary)]">
               Installation &amp; Play Protect Guide

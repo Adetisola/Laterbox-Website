@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { MovieWatchView } from "@/components/movies/MovieWatchView";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
+import { resolveMovieWatchStart } from "@/lib/movie-watch-selection";
 import {
   fetchMovieDetails,
   resolveMoviePlayback,
@@ -97,12 +98,13 @@ export default async function MovieWatchPage({ params }: WatchRouteProps) {
     fetchLatestRelease(),
   ]);
 
-  const initialPlayback = ssrDetail
+  const firstEpisode = ssrDetail ? resolveMovieWatchStart(ssrDetail) : null;
+  const initialPlayback = ssrDetail && firstEpisode
     ? await resolveMoviePlayback({
         id: ssrDetail.id,
         kind: ssrDetail.kind,
-        season: 1,
-        episode: 1,
+        season: firstEpisode.seasonNumber,
+        episode: firstEpisode.episodeNumber,
         detailPath: ssrDetail.detailPath,
       })
     : null;
