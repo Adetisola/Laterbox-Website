@@ -101,7 +101,7 @@ export function SiteHeader({ primaryDownloadUrl }: SiteHeaderProps) {
             width={30}
             height={30}
             className="h-7 w-7 rounded-lg"
-            priority
+            loading="eager"
           />
           <span className="font-editorial text-lg font-medium tracking-tight text-[var(--text-primary)] sm:text-xl">
             Laterbox

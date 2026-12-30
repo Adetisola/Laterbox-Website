@@ -7,6 +7,7 @@ import {
   optimizePosterToOgJpeg,
 } from "@/lib/share-poster-optimizer";
 import {
+  isHotlinkSensitivePosterHost,
   isPublicHttpsImageUrl,
   resolveSharedTitleMetadata,
   validateSharedTitleParams,
@@ -64,13 +65,17 @@ export async function GET(
       return fallbackImageResponse();
     }
 
+    const requestHeaders: Record<string, string> = {
+      Accept: "image/jpeg,image/png,image/webp,image/avif,image/gif,*/*;q=0.5",
+      "User-Agent": "Mozilla/5.0 (compatible; LaterboxPosterProxy/2.0)",
+    };
+    if (isHotlinkSensitivePosterHost(meta.posterUrl)) {
+      requestHeaders.Referer = "https://moviebox.ph/";
+    }
+
     const upstream = await fetchPinnedPublicUrl(meta.posterUrl, {
       validateUrl: (rawUrl) => (isPublicHttpsImageUrl(rawUrl) ? new URL(rawUrl) : null),
-      headers: {
-        Accept: "image/jpeg,image/png,image/webp,image/avif,image/gif,*/*;q=0.5",
-        Referer: "https://moviebox.ph/",
-        "User-Agent": "Mozilla/5.0 (compatible; LaterboxPosterProxy/2.0)",
-      },
+      headers: requestHeaders,
       maxRedirects: 2,
       timeoutMs: 6000,
       maxBytes: MAX_UPSTREAM_POSTER_BYTES,

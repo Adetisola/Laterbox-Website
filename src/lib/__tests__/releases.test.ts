@@ -9,6 +9,7 @@ import {
   fetchReleaseByTag,
   formatBytes,
   getSiteBaseUrl,
+  isAllowedGitHubAssetUrl,
   normalizeGitHubRelease,
   normalizeGitHubReleaseSummary,
   parseGitHubPagination,
@@ -348,4 +349,52 @@ test("getSiteBaseUrl falls back to production domain when NODE_ENV=production wi
       else (process.env as Record<string, string | undefined>)[k] = saved[k];
     }
   }
+});
+
+test("isAllowedGitHubAssetUrl and normalizeGitHubRelease reject non-GitHub asset and checksum URLs", () => {
+  assert.equal(
+    isAllowedGitHubAssetUrl(
+      "https://github.com/Adetisola/Laterbox/releases/download/v1.0.61/Laterbox-Universal.apk"
+    ),
+    true
+  );
+  assert.equal(
+    isAllowedGitHubAssetUrl("https://objects.githubusercontent.com/github-production-release-asset/foo"),
+    true
+  );
+  assert.equal(isAllowedGitHubAssetUrl("http://github.com/Adetisola/Laterbox/releases/u.apk"), false);
+  assert.equal(isAllowedGitHubAssetUrl("https://evil.example.com/Laterbox-Universal.apk"), false);
+  assert.equal(isAllowedGitHubAssetUrl("https://github.com.evil.com/Laterbox-Universal.apk"), false);
+  assert.equal(isAllowedGitHubAssetUrl("https://github.com:8443/Laterbox-Universal.apk"), false);
+  assert.equal(isAllowedGitHubAssetUrl("https://user:pass@github.com/Laterbox-Universal.apk"), false);
+
+  const untrustedApkOnly = normalizeGitHubRelease({
+    tag_name: "v1.0.70",
+    assets: [
+      {
+        name: "Laterbox-Universal.apk",
+        size: 100_000_000,
+        browser_download_url: "https://evil.example.com/Laterbox-Universal.apk",
+      },
+    ],
+  });
+  assert.equal(untrustedApkOnly, null);
+
+  const withUntrustedChecksums = normalizeGitHubRelease({
+    tag_name: "v1.0.70",
+    assets: [
+      {
+        name: "Laterbox-Universal.apk",
+        size: 100_000_000,
+        browser_download_url: "https://github.com/Adetisola/Laterbox/releases/download/v1.0.70/Laterbox-Universal.apk",
+      },
+      {
+        name: "checksums.sha256",
+        size: 512,
+        browser_download_url: "https://evil.example.com/checksums.sha256",
+      },
+    ],
+  });
+  assert.ok(withUntrustedChecksums);
+  assert.equal(withUntrustedChecksums.checksumsUrl, null);
 });

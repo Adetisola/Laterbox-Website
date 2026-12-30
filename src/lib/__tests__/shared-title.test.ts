@@ -8,6 +8,7 @@ import {
   buildNotFoundTitleMetadata,
   buildPosterProxyUrl,
   buildSharedTitleNextMetadata,
+  isPrivateOrLocalIpLiteral,
   isPublicHttpsImageUrl,
   parseBackendDetailPayload,
   resolveSharedTitleMetadata,
@@ -76,7 +77,11 @@ test("neutral canonical URL, intent URL, and proxy URL never expose moviebox", (
   );
   assert.equal(
     buildAndroidIntentUrl(movieboxParams),
-    "intent://laterbox.xyz/series/abc_42#Intent;scheme=https;package=com.laterbox.app;end"
+    `intent://laterbox.xyz/series/abc_42#Intent;scheme=https;package=com.laterbox.app;S.browser_fallback_url=${encodeURIComponent("https://laterbox.xyz/#download")};end`
+  );
+  assert.equal(
+    buildAndroidIntentUrl(movieboxParams, "https://staging.laterbox.xyz/"),
+    `intent://laterbox.xyz/series/abc_42#Intent;scheme=https;package=com.laterbox.app;S.browser_fallback_url=${encodeURIComponent("https://staging.laterbox.xyz/#download")};end`
   );
   assert.equal(
     buildPosterProxyUrl(SITE_ORIGIN, movieboxParams),
@@ -152,7 +157,7 @@ test("buildSharedTitleNextMetadata emits dynamic OG & Twitter metadata for movie
     rating: "8.5",
     genres: ["Sci-Fi"],
     canonicalUrl: `${SITE_ORIGIN}/movie/9988`,
-    androidIntentUrl: "intent://laterbox.xyz/movie/9988#Intent;scheme=https;package=com.laterbox.app;end",
+    androidIntentUrl: buildAndroidIntentUrl({ kind: "movie", provider: "moviebox", id: "9988" }),
   };
 
   const movieHead = buildSharedTitleNextMetadata(movieMeta, SITE_ORIGIN);
@@ -215,7 +220,7 @@ test("buildSharedTitleNextMetadata emits dynamic OG & Twitter metadata for movie
     rating: "9.5",
     genres: ["Drama", "Crime"],
     canonicalUrl: `${SITE_ORIGIN}/series/tvmaze/169`,
-    androidIntentUrl: "intent://laterbox.xyz/series/tvmaze/169#Intent;scheme=https;package=com.laterbox.app;end",
+    androidIntentUrl: buildAndroidIntentUrl({ kind: "series", provider: "tvmaze", id: "169" }),
   };
   const seriesHead = buildSharedTitleNextMetadata(seriesMeta, SITE_ORIGIN);
   const ogSeries = seriesHead.openGraph as {
@@ -315,21 +320,88 @@ test("resolveSharedTitleMetadata fetches /share/v1/title with X-Laterbox-Share-K
 
 test("isPublicHttpsImageUrl blocks non-https, localhost, metadata, and private IP SSRF targets", () => {
   assert.equal(isPublicHttpsImageUrl("https://cdn.example.com/poster.jpg"), true);
+  assert.equal(isPublicHttpsImageUrl("https://cdn.example.com:443/poster.jpg"), true);
+  assert.equal(isPublicHttpsImageUrl("https://cdn.example.com:8443/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://cdn.example.com:8080/poster.jpg"), false);
   assert.equal(isPublicHttpsImageUrl("http://cdn.example.com/poster.jpg"), false);
   assert.equal(isPublicHttpsImageUrl("https://localhost/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://localhost./poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://sub.localhost/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://sub.localhost./poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://service.internal./poster.jpg"), false);
   assert.equal(isPublicHttpsImageUrl("https://127.0.0.1/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://127.1/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://0177.0.0.1/poster.jpg"), false);
   assert.equal(isPublicHttpsImageUrl("https://169.254.169.254/latest/meta-data"), false);
   assert.equal(isPublicHttpsImageUrl("https://10.0.0.1/internal.png"), false);
   assert.equal(isPublicHttpsImageUrl("https://172.16.5.4/internal.png"), false);
   assert.equal(isPublicHttpsImageUrl("https://192.168.1.1/internal.png"), false);
+  assert.equal(isPublicHttpsImageUrl("https://192.0.0.1/internal.png"), false);
+  assert.equal(isPublicHttpsImageUrl("https://198.18.0.1/internal.png"), false);
+  assert.equal(isPublicHttpsImageUrl("https://198.19.255.254/internal.png"), false);
+  assert.equal(isPublicHttpsImageUrl("https://192.0.2.1/doc.png"), false);
+  assert.equal(isPublicHttpsImageUrl("https://198.51.100.1/doc.png"), false);
+  assert.equal(isPublicHttpsImageUrl("https://203.0.113.1/doc.png"), false);
   assert.equal(isPublicHttpsImageUrl("https://user:pass@cdn.example.com/poster.jpg"), false);
   assert.equal(isPublicHttpsImageUrl("https://[::1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[::127.0.0.1]/poster.jpg"), false);
   assert.equal(isPublicHttpsImageUrl("https://[fc00::1]/poster.jpg"), false);
   assert.equal(isPublicHttpsImageUrl("https://[fd12:3456:789a::1]/poster.jpg"), false);
   assert.equal(isPublicHttpsImageUrl("https://[fe80::1]/poster.jpg"), false);
   assert.equal(isPublicHttpsImageUrl("https://[::ffff:127.0.0.1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[::ffff:7f00:1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[64:ff9b::169.254.169.254]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[2002:7f00:1::1]/poster.jpg"), false);
+  assert.equal(isPublicHttpsImageUrl("https://[2001:db8::1]/poster.jpg"), false);
   assert.equal(isPublicHttpsImageUrl("https://2130706433/poster.jpg"), false);
   assert.equal(isPublicHttpsImageUrl("https://0x7f000001/poster.jpg"), false);
+
+  // Direct IP literal checks including public IPv6 pass-through
+  assert.equal(isPrivateOrLocalIpLiteral("93.184.216.34"), false);
+  assert.equal(isPrivateOrLocalIpLiteral("2606:4700:4700::1111"), false);
+  assert.equal(isPrivateOrLocalIpLiteral("0x7f.0.0.1"), true);
+  assert.equal(isPrivateOrLocalIpLiteral("64:ff9b::8.8.8.8"), true);
+  assert.equal(isPrivateOrLocalIpLiteral("2002:c0a8:0101::1"), true);
+  assert.equal(isPrivateOrLocalIpLiteral("::7f00:1"), true);
+});
+
+test("resolveSharedTitleMetadata ignores LATERBOX_MOVIEBOX_API_KEY and sets redirect: error", async () => {
+  const prevUrl = process.env.LATERBOX_MOVIEBOX_API_URL;
+  const prevShareKey = process.env.LATERBOX_SHARE_METADATA_KEY;
+  const prevLegacyKey = process.env.LATERBOX_MOVIEBOX_API_KEY;
+  const origFetch = globalThis.fetch;
+  let capturedHeaders: Record<string, string> = {};
+  let capturedRedirect: RequestRedirect | undefined;
+
+  process.env.LATERBOX_MOVIEBOX_API_URL = "https://api.laterbox.xyz";
+  delete process.env.LATERBOX_SHARE_METADATA_KEY;
+  process.env.LATERBOX_MOVIEBOX_API_KEY = "stale-legacy-secret";
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+    capturedRedirect = init?.redirect;
+    return new Response(
+      JSON.stringify({ title: "Arrival", release_date: "2016-11-11" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const resolved = await resolveSharedTitleMetadata(
+      { kind: "movie", provider: "moviebox", id: "arr1" },
+      SITE_ORIGIN
+    );
+    assert.equal(resolved.title, "Arrival");
+    assert.equal("X-Laterbox-Share-Key" in capturedHeaders, false);
+    assert.equal(capturedRedirect, "error");
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevUrl === undefined) delete process.env.LATERBOX_MOVIEBOX_API_URL;
+    else process.env.LATERBOX_MOVIEBOX_API_URL = prevUrl;
+    if (prevShareKey === undefined) delete process.env.LATERBOX_SHARE_METADATA_KEY;
+    else process.env.LATERBOX_SHARE_METADATA_KEY = prevShareKey;
+    if (prevLegacyKey === undefined) delete process.env.LATERBOX_MOVIEBOX_API_KEY;
+    else process.env.LATERBOX_MOVIEBOX_API_KEY = prevLegacyKey;
+  }
 });
 
 test("resolveSharedTitleMetadata supports tmdb and canonical providers via backend share endpoint", async () => {

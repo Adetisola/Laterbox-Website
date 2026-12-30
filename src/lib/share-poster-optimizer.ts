@@ -42,6 +42,7 @@ const ENCODE_STEPS: ReadonlyArray<{
 ];
 
 const FALLBACK_BG = { r: 20, g: 20, b: 20 } as const;
+const MAX_INPUT_PIXELS = 25_000_000;
 
 export interface OptimizedOgPoster {
   buffer: Buffer;
@@ -82,22 +83,55 @@ export async function optimizePosterToOgJpeg(
     throw new Error("Cannot optimize an empty poster buffer");
   }
 
+  // Decode, auto-orient, flatten, and downscale to the largest OG tier once,
+  // enforcing limitInputPixels to guard against decompression bombs.
+  const baseTier = await sharp(input, {
+    failOn: "none",
+    animated: false,
+    limitInputPixels: MAX_INPUT_PIXELS,
+  })
+    .rotate()
+    .flatten({ background: FALLBACK_BG })
+    .resize({
+      width: OG_PRIMARY_MAX_WIDTH,
+      height: OG_PRIMARY_MAX_HEIGHT,
+      fit: "inside",
+      withoutEnlargement: true,
+    })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
   let lastResult: OptimizedOgPoster | null = null;
 
-  for (const step of ENCODE_STEPS) {
+  for (let stepIdx = 0; stepIdx < ENCODE_STEPS.length; stepIdx += 1) {
+    const step = ENCODE_STEPS[stepIdx];
+    const tierPixels =
+      stepIdx === 0
+        ? baseTier
+        : await sharp(baseTier.data, {
+            raw: {
+              width: baseTier.info.width,
+              height: baseTier.info.height,
+              channels: baseTier.info.channels,
+            },
+          })
+            .resize({
+              width: step.maxWidth,
+              height: step.maxHeight,
+              fit: "inside",
+              withoutEnlargement: true,
+            })
+            .raw()
+            .toBuffer({ resolveWithObject: true });
+
     for (const quality of step.qualities) {
-      const { data, info } = await sharp(input, {
-        failOn: "none",
-        animated: false,
+      const { data, info } = await sharp(tierPixels.data, {
+        raw: {
+          width: tierPixels.info.width,
+          height: tierPixels.info.height,
+          channels: tierPixels.info.channels,
+        },
       })
-        .rotate()
-        .flatten({ background: FALLBACK_BG })
-        .resize({
-          width: step.maxWidth,
-          height: step.maxHeight,
-          fit: "inside",
-          withoutEnlargement: true,
-        })
         .jpeg({
           quality,
           progressive: false,

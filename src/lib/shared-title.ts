@@ -136,9 +136,18 @@ export function buildCanonicalTitleUrl(
   return `${origin}/${buildPublicRelativePath(params)}`;
 }
 
-export function buildAndroidIntentUrl(params: SharedTitleParams): string {
+export function buildAndroidIntentUrl(
+  params: SharedTitleParams,
+  siteBaseUrl = "https://laterbox.xyz"
+): string {
   const path = buildPublicRelativePath(params);
-  return `intent://laterbox.xyz/${path}#Intent;scheme=https;package=com.laterbox.app;end`;
+  const origin = siteBaseUrl.replace(/\/+$/, "");
+  const safeOrigin =
+    origin.startsWith("https://") || origin.startsWith("http://")
+      ? origin
+      : "https://laterbox.xyz";
+  const fallbackUrl = encodeURIComponent(`${safeOrigin}/#download`);
+  return `intent://laterbox.xyz/${path}#Intent;scheme=https;package=com.laterbox.app;S.browser_fallback_url=${fallbackUrl};end`;
 }
 
 export function computePosterCacheVersion(posterUrl: string): string {
@@ -193,8 +202,88 @@ function defaultMetadata(
     rating: null,
     genres: [],
     canonicalUrl: buildCanonicalTitleUrl(siteBaseUrl, params),
-    androidIntentUrl: buildAndroidIntentUrl(params),
+    androidIntentUrl: buildAndroidIntentUrl(params, siteBaseUrl),
   };
+}
+
+function isPrivateOrSpecialIpv4(a: number, b: number, c: number, d: number): boolean {
+  if (
+    !Number.isInteger(a) ||
+    !Number.isInteger(b) ||
+    !Number.isInteger(c) ||
+    !Number.isInteger(d) ||
+    a < 0 || a > 255 ||
+    b < 0 || b > 255 ||
+    c < 0 || c > 255 ||
+    d < 0 || d > 255
+  ) {
+    return true;
+  }
+  return (
+    a === 0 || // 0.0.0.0/8 ("this network")
+    a === 10 || // 10.0.0.0/8 (RFC 1918)
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 (CGNAT)
+    a === 127 || // 127.0.0.0/8 (loopback)
+    (a === 169 && b === 254) || // 169.254.0.0/16 (link-local & cloud metadata)
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12 (RFC 1918)
+    (a === 192 && b === 0 && c === 0) || // 192.0.0.0/24 (IETF protocol assignments)
+    (a === 192 && b === 0 && c === 2) || // 192.0.2.0/24 (TEST-NET-1)
+    (a === 192 && b === 88 && c === 99) || // 192.88.99.0/24 (6to4 relay anycast)
+    (a === 192 && b === 168) || // 192.168.0.0/16 (RFC 1918)
+    (a === 198 && (b === 18 || b === 19)) || // 198.18.0.0/15 (benchmarking)
+    (a === 198 && b === 51 && c === 100) || // 198.51.100.0/24 (TEST-NET-2)
+    (a === 203 && b === 0 && c === 113) || // 203.0.113.0/24 (TEST-NET-3)
+    a >= 224 // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved + broadcast
+  );
+}
+
+function parseStrictCanonicalIpv4(raw: string): [number, number, number, number] | null {
+  const parts = raw.split(".");
+  if (parts.length !== 4) return null;
+  const nums: number[] = [];
+  for (const part of parts) {
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return null;
+    const n = Number(part);
+    if (n < 0 || n > 255) return null;
+    nums.push(n);
+  }
+  return [nums[0], nums[1], nums[2], nums[3]];
+}
+
+function parseIpv6ToGroups(addr: string): number[] | null {
+  const doubleColonParts = addr.split("::");
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSegment = (segment: string, allowEmbeddedIpv4: boolean): number[] | null => {
+    if (!segment) return [];
+    const tokens = segment.split(":");
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (!token) return null;
+      if (allowEmbeddedIpv4 && i === tokens.length - 1 && token.includes(".")) {
+        const ipv4 = parseStrictCanonicalIpv4(token);
+        if (!ipv4) return null;
+        out.push((ipv4[0] << 8) | ipv4[1], (ipv4[2] << 8) | ipv4[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(token)) return null;
+        out.push(Number.parseInt(token, 16));
+      }
+    }
+    return out;
+  };
+
+  if (doubleColonParts.length === 1) {
+    const groups = parseSegment(doubleColonParts[0], true);
+    return groups && groups.length === 8 ? groups : null;
+  }
+
+  const head = parseSegment(doubleColonParts[0], false);
+  const tail = parseSegment(doubleColonParts[1], true);
+  if (!head || !tail) return null;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return null;
+  return [...head, ...new Array<number>(missing).fill(0), ...tail];
 }
 
 export function isPrivateOrLocalIpLiteral(hostOrIp: string): boolean {
@@ -206,10 +295,12 @@ export function isPrivateOrLocalIpLiteral(hostOrIp: string): boolean {
   if (zoneIdx !== -1) {
     clean = clean.slice(0, zoneIdx);
   }
+  clean = clean.replace(/\.+$/, "");
   if (!clean) return true;
 
   if (
     clean === "localhost" ||
+    clean.endsWith(".localhost") ||
     clean.endsWith(".local") ||
     clean.endsWith(".internal") ||
     clean.endsWith(".localdomain")
@@ -222,37 +313,67 @@ export function isPrivateOrLocalIpLiteral(hostOrIp: string): boolean {
     return true;
   }
 
-  // IPv4 literal checks
-  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(clean);
-  if (ipv4Match) {
-    const a = Number(ipv4Match[1]);
-    const b = Number(ipv4Match[2]);
+  // IPv4 literal checks (including blocking non-canonical octal/hex/shortened dotted IPv4 like 127.1 or 0177.0.0.1)
+  const dotParts = clean.split(".");
+  if (
+    dotParts.length >= 2 &&
+    dotParts.length <= 4 &&
+    dotParts.every((p) => /^(?:\d+|0x[0-9a-f]+)$/i.test(p))
+  ) {
+    const canonical = parseStrictCanonicalIpv4(clean);
+    if (!canonical) return true;
+    return isPrivateOrSpecialIpv4(canonical[0], canonical[1], canonical[2], canonical[3]);
+  }
+
+  // IPv6 literal checks (fail-closed on malformed/non-canonical IPv6)
+  if (clean.includes(":")) {
+    const groups = parseIpv6ToGroups(clean);
+    if (!groups) return true;
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+
+    // ::/96 covers unspecified (::), loopback (::1), and IPv4-compatible IPv6 (::w.x.y.z)
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+      return true;
+    }
+    // ::ffff:0:0/96 IPv4-mapped IPv6
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+      return isPrivateOrSpecialIpv4(g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff);
+    }
+    // ::ffff:0:0:0/96 IPv4-translated IPv6
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) {
+      return true;
+    }
+    // 64:ff9b::/96 (NAT64 well-known) and 64:ff9b:1::/48 (NAT64 local-use)
     if (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) || // CGNAT 100.64.0.0/10
-      (a === 169 && b === 254) || // Link-local & cloud metadata
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      a >= 224
+      g0 === 0x0064 &&
+      g1 === 0xff9b &&
+      ((g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) || g2 === 0x0001)
     ) {
       return true;
     }
-    return false;
-  }
-
-  // IPv6 literal checks (loopback ::1, unspecified ::, ULA fc00::/7, link-local fe80::/10, multicast ff00::/8, IPv4-mapped ::ffff:...)
-  if (clean.includes(":")) {
-    if (clean === "::" || clean === "::1" || clean === "0:0:0:0:0:0:0:1" || clean === "0:0:0:0:0:0:0:0") {
+    // 100::/64 (discard-only)
+    if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) {
       return true;
     }
-    if (clean.startsWith("fc") || clean.startsWith("fd")) return true;
-    if (/^fe[89ab][0-9a-f]?:/i.test(clean)) return true;
-    if (clean.startsWith("ff")) return true;
-    if (clean.includes("::ffff:") || clean.startsWith("::ffff:") || /(?:^|:)ffff:/i.test(clean)) {
-      const mapped = clean.split(/ffff:/i).pop() || "";
-      return mapped.includes(".") ? isPrivateOrLocalIpLiteral(mapped) : true;
+    // 2001::/32 (Teredo), 2001:2::/48 (benchmarking), 2001:db8::/32 (documentation)
+    if (
+      g0 === 0x2001 &&
+      (g1 === 0 || (g1 === 0x0002 && g2 === 0) || g1 === 0x0db8)
+    ) {
+      return true;
+    }
+    // 2002::/16 (6to4)
+    if (g0 === 0x2002) {
+      return true;
+    }
+    // fc00::/7 (ULA), fe80::/10 (link-local), fec0::/10 (site-local), ff00::/8 (multicast)
+    if (
+      (g0 & 0xfe00) === 0xfc00 ||
+      (g0 & 0xffc0) === 0xfe80 ||
+      (g0 & 0xffc0) === 0xfec0 ||
+      (g0 & 0xff00) === 0xff00
+    ) {
+      return true;
     }
     return false;
   }
@@ -268,6 +389,7 @@ export function isPublicHttpsImageUrl(raw: unknown): raw is string {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:") return false;
     if (parsed.username || parsed.password) return false;
+    if (parsed.port !== "" && parsed.port !== "443") return false;
     const host = parsed.hostname.toLowerCase();
     if (!host) return false;
     if (isPrivateOrLocalIpLiteral(host)) {
@@ -611,11 +733,7 @@ async function fetchBackendDetailMetadata(
 
   try {
     const headers: Record<string, string> = { Accept: "application/json" };
-    const shareKey = (
-      process.env.LATERBOX_SHARE_METADATA_KEY ||
-      process.env.LATERBOX_MOVIEBOX_API_KEY ||
-      ""
-    ).trim();
+    const shareKey = (process.env.LATERBOX_SHARE_METADATA_KEY || "").trim();
     if (shareKey) {
       headers["X-Laterbox-Share-Key"] = shareKey;
     }
@@ -629,6 +747,7 @@ async function fetchBackendDetailMetadata(
       `${apiBase}/share/v1/title/${encodeURIComponent(params.id)}${qs ? `?${qs}` : ""}`,
       {
         headers,
+        redirect: "error",
         next: { revalidate: 1800 },
         signal: AbortSignal.timeout(5500),
       }

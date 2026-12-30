@@ -9,6 +9,28 @@ export const CHANGELOG_PAGE_SIZE = 15;
 
 const MAX_RELEASE_NOTES_CHARS = 65_536;
 const MAX_SUMMARY_POINT_CHARS = 240;
+const MAX_CHECKSUMS_BYTES = 64 * 1024;
+
+export function isAllowedGitHubAssetUrl(rawUrl: string | null | undefined): boolean {
+  if (typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port !== "" && parsed.port !== "443") return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+    return (
+      host === "github.com" ||
+      host.endsWith(".github.com") ||
+      host === "githubusercontent.com" ||
+      host.endsWith(".githubusercontent.com")
+    );
+  } catch {
+    return false;
+  }
+}
 
 export type ApkVariantKey = "universal" | "arm64" | "arm32";
 
@@ -269,7 +291,13 @@ function classifyApkAsset(asset: GitHubAssetRaw, extraHashes: Record<string, str
   const name = (asset.name || "").trim();
   const downloadUrl = (asset.browser_download_url || "").trim();
   const size = Number(asset.size || 0);
-  if (!name || !downloadUrl || !name.toLowerCase().endsWith(".apk") || size <= 0) {
+  if (
+    !name ||
+    !downloadUrl ||
+    !isAllowedGitHubAssetUrl(downloadUrl) ||
+    !name.toLowerCase().endsWith(".apk") ||
+    size <= 0
+  ) {
     return null;
   }
 
@@ -390,7 +418,11 @@ function extractNormalizedCore(
     notesMarkdown,
     apks,
     primaryApk,
-    checksumsUrl: checksumsAsset?.browser_download_url || null,
+    checksumsUrl:
+      checksumsAsset?.browser_download_url &&
+      isAllowedGitHubAssetUrl(checksumsAsset.browser_download_url)
+        ? checksumsAsset.browser_download_url.trim()
+        : null,
   };
 }
 
@@ -480,6 +512,42 @@ function buildGitHubHeaders(): HeadersInit {
   return headers;
 }
 
+async function readResponseTextCapped(
+  resp: Response,
+  maxBytes: number
+): Promise<string | null> {
+  const rawLen = resp.headers.get("content-length");
+  if (rawLen) {
+    const parsed = Number(rawLen);
+    if (Number.isFinite(parsed) && parsed > maxBytes) {
+      return null;
+    }
+  }
+  if (!resp.body) {
+    const text = await resp.text();
+    return Buffer.byteLength(text, "utf8") <= maxBytes ? text : null;
+  }
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
+}
+
 async function fetchChecksumsFallback(assets: GitHubAssetRaw[]): Promise<Record<string, string>> {
   const hasAllDigests = assets
     .filter((a) => (a.name || "").toLowerCase().endsWith(".apk"))
@@ -489,15 +557,19 @@ async function fetchChecksumsFallback(assets: GitHubAssetRaw[]): Promise<Record<
   const checksumsAsset = assets.find(
     (a) => (a.name || "").trim().toLowerCase() === "checksums.sha256"
   );
-  if (!checksumsAsset?.browser_download_url) return {};
+  const checksumsUrl = checksumsAsset?.browser_download_url?.trim();
+  if (!checksumsUrl || !isAllowedGitHubAssetUrl(checksumsUrl)) return {};
 
   try {
-    const resp = await fetch(checksumsAsset.browser_download_url, {
+    const resp = await fetch(checksumsUrl, {
       cache: "no-store",
       headers: { "User-Agent": "Laterbox-Website/1.0" },
+      signal: AbortSignal.timeout(5000),
     });
     if (!resp.ok) return {};
-    const text = await resp.text();
+    if (resp.url && !isAllowedGitHubAssetUrl(resp.url)) return {};
+    const text = await readResponseTextCapped(resp, MAX_CHECKSUMS_BYTES);
+    if (!text) return {};
     return parseChecksumsText(text);
   } catch {
     return {};
@@ -526,6 +598,7 @@ async function fetchGitHubJson<T>(
     resp = await fetch(url, {
       headers: buildGitHubHeaders(),
       cache: "no-store",
+      signal: AbortSignal.timeout(5000),
     });
   } catch {
     throw new ReleaseFetchFailure(
