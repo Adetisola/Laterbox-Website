@@ -398,3 +398,115 @@ test("isAllowedGitHubAssetUrl and normalizeGitHubRelease reject non-GitHub asset
   assert.ok(withUntrustedChecksums);
   assert.equal(withUntrustedChecksums.checksumsUrl, null);
 });
+
+test("fetchLatestRelease validates checksums.sha256 redirects manually and bounds redirect hops", async () => {
+  const validHash = "a".repeat(64);
+  const origFetch = globalThis.fetch;
+
+  const makeReleaseJson = () => ({
+    tag_name: "v1.0.80",
+    name: "Laterbox v1.0.80",
+    published_at: "2026-12-30T00:00:00Z",
+    body: "- Security improvements",
+    assets: [
+      {
+        name: "Laterbox-Universal.apk",
+        size: 100_000_000,
+        browser_download_url:
+          "https://github.com/Adetisola/Laterbox/releases/download/v1.0.80/Laterbox-Universal.apk",
+      },
+      {
+        name: "checksums.sha256",
+        size: 128,
+        browser_download_url:
+          "https://github.com/Adetisola/Laterbox/releases/download/v1.0.80/checksums.sha256",
+      },
+    ],
+  });
+
+  try {
+    // 1. Valid GitHub -> objects.githubusercontent.com redirect follows manually and parses checksum
+    const seenValid: Array<{ url: string; redirect?: RequestRedirect }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      seenValid.push({ url, redirect: init?.redirect });
+      if (url.startsWith("https://api.github.com/")) {
+        return new Response(JSON.stringify(makeReleaseJson()), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/releases/download/")) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: "https://objects.githubusercontent.com/github-production-release-asset/checksums.sha256",
+          },
+        });
+      }
+      return new Response(`${validHash}  Laterbox-Universal.apk\n`, { status: 200 });
+    }) as typeof fetch;
+
+    const okRes = await fetchLatestRelease();
+    assert.equal(okRes.ok, true);
+    if (okRes.ok && okRes.latest) {
+      assert.equal(okRes.latest.apks[0].sha256, validHash);
+    }
+    const checksumCalls = seenValid.filter((c) => !c.url.startsWith("https://api.github.com/"));
+    assert.equal(checksumCalls.length, 2);
+    assert.equal(checksumCalls[0].redirect, "manual");
+    assert.equal(checksumCalls[1].redirect, "manual");
+
+    // 2. Redirect to disallowed host is blocked before fetching it
+    const seenBlocked: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      seenBlocked.push(url);
+      if (url.startsWith("https://api.github.com/")) {
+        return new Response(JSON.stringify(makeReleaseJson()), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "https://evil.example.com/checksums.sha256" },
+      });
+    }) as typeof fetch;
+
+    const blockedRes = await fetchLatestRelease();
+    assert.equal(blockedRes.ok, true);
+    if (blockedRes.ok && blockedRes.latest) {
+      assert.equal(blockedRes.latest.apks[0].sha256, null);
+    }
+    assert.equal(seenBlocked.some((u) => u.includes("evil.example.com")), false);
+
+    // 3. Redirect loop exceeding max 5 hops stops cleanly
+    let hopCount = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("https://api.github.com/")) {
+        return new Response(JSON.stringify(makeReleaseJson()), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      hopCount += 1;
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: `https://objects.githubusercontent.com/hop-${hopCount}`,
+        },
+      });
+    }) as typeof fetch;
+
+    const loopRes = await fetchLatestRelease();
+    assert.equal(loopRes.ok, true);
+    if (loopRes.ok && loopRes.latest) {
+      assert.equal(loopRes.latest.apks[0].sha256, null);
+    }
+    assert.equal(hopCount, 6);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

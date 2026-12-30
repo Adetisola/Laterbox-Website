@@ -8,6 +8,7 @@ import {
   buildNotFoundTitleMetadata,
   buildPosterProxyUrl,
   buildSharedTitleNextMetadata,
+  isHotlinkSensitivePosterHost,
   isPrivateOrLocalIpLiteral,
   isPublicHttpsImageUrl,
   parseBackendDetailPayload,
@@ -484,4 +485,23 @@ test("assetlinks.json declares com.laterbox.app and com.laterbox.app.debug with 
   assert.deepEqual(parsed[1].target.sha256_cert_fingerprints, [
     "68:63:56:87:51:E2:0E:EA:D8:57:6F:69:2B:0B:89:10:26:58:1E:F7:FA:59:AC:58:8A:11:2F:01:3B:13:67:56",
   ]);
+});
+
+test("isHotlinkSensitivePosterHost matches only genuine MovieBox and poster CDN domains", () => {
+  assert.equal(isHotlinkSensitivePosterHost("https://pbcdnw.aoneroom.com/posters/dune2.jpg"), true);
+  assert.equal(isHotlinkSensitivePosterHost("https://pbcdn.aoneroom.com/posters/interstellar.jpg"), true);
+  assert.equal(isHotlinkSensitivePosterHost("https://bcdn.hakunaymatata.com/posters/x.jpg"), true);
+  assert.equal(isHotlinkSensitivePosterHost("https://api.inmoviebox.com/posters/x.jpg"), true);
+  assert.equal(isHotlinkSensitivePosterHost("https://moviebox.ph/posters/x.jpg"), true);
+  assert.equal(isHotlinkSensitivePosterHost("https://cdn.moviebox.ph./posters/x.jpg"), true);
+  assert.equal(isHotlinkSensitivePosterHost("https://movieboxonline.net/posters/x.jpg"), true);
+  assert.equal(isHotlinkSensitivePosterHost("https://movieboxhd.net/posters/x.jpg"), true);
+
+  // Must NOT send MovieBox Referer to lookalike or third-party hosts
+  assert.equal(isHotlinkSensitivePosterHost("https://moviebox.evil.com/posters/x.jpg"), false);
+  assert.equal(isHotlinkSensitivePosterHost("https://evil.moviebox.example.net/posters/x.jpg"), false);
+  assert.equal(isHotlinkSensitivePosterHost("https://evil-pbcdn.example.com/posters/x.jpg"), false);
+  assert.equal(isHotlinkSensitivePosterHost("https://aoneroom.com.evil.com/posters/x.jpg"), false);
+  assert.equal(isHotlinkSensitivePosterHost("https://not-aoneroom.com/posters/x.jpg"), false);
+  assert.equal(isHotlinkSensitivePosterHost("https://image.tmdb.org/t/p/w1280/x.jpg"), false);
 });

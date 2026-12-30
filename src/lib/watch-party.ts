@@ -245,6 +245,7 @@ async function fetchWatchPartyFromOrigin(
       {
         headers,
         cache: "no-store",
+        redirect: "error",
         signal: AbortSignal.timeout(4500),
       }
     );
@@ -275,20 +276,16 @@ export async function fetchWatchPartyPreviewResult(
     return { status: "error" };
   }
 
-  const headers: Record<string, string> = { Accept: "application/json" };
-  const shareKey = (
-    process.env.LATERBOX_SHARE_METADATA_KEY ||
-    process.env.LATERBOX_MOVIEBOX_API_KEY ||
-    ""
-  ).trim();
+  const primaryHeaders: Record<string, string> = { Accept: "application/json" };
+  const shareKey = (process.env.LATERBOX_SHARE_METADATA_KEY || "").trim();
   if (shareKey) {
-    headers["X-Laterbox-Share-Key"] = shareKey;
+    primaryHeaders["X-Laterbox-Share-Key"] = shareKey;
   }
 
   const primaryResult = await fetchWatchPartyFromOrigin(
     primaryBase,
     validToken,
-    headers,
+    primaryHeaders,
     "production"
   );
   if (primaryResult.status !== "not_found") {
@@ -300,7 +297,13 @@ export async function fetchWatchPartyPreviewResult(
     return { status: "not_found" };
   }
 
-  return fetchWatchPartyFromOrigin(stagingBase, validToken, headers, "staging");
+  const stagingHeaders: Record<string, string> = { Accept: "application/json" };
+  const stagingShareKey = (process.env.LATERBOX_STAGING_SHARE_METADATA_KEY || "").trim();
+  if (stagingShareKey) {
+    stagingHeaders["X-Laterbox-Share-Key"] = stagingShareKey;
+  }
+
+  return fetchWatchPartyFromOrigin(stagingBase, validToken, stagingHeaders, "staging");
 }
 
 export async function fetchWatchPartyPreview(

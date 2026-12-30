@@ -548,6 +548,8 @@ async function readResponseTextCapped(
   return Buffer.concat(chunks, totalBytes).toString("utf8");
 }
 
+const MAX_CHECKSUMS_REDIRECTS = 5;
+
 async function fetchChecksumsFallback(assets: GitHubAssetRaw[]): Promise<Record<string, string>> {
   const hasAllDigests = assets
     .filter((a) => (a.name || "").toLowerCase().endsWith(".apk"))
@@ -557,20 +559,44 @@ async function fetchChecksumsFallback(assets: GitHubAssetRaw[]): Promise<Record<
   const checksumsAsset = assets.find(
     (a) => (a.name || "").trim().toLowerCase() === "checksums.sha256"
   );
-  const checksumsUrl = checksumsAsset?.browser_download_url?.trim();
-  if (!checksumsUrl || !isAllowedGitHubAssetUrl(checksumsUrl)) return {};
+  const initialUrl = checksumsAsset?.browser_download_url?.trim();
+  if (!initialUrl || !isAllowedGitHubAssetUrl(initialUrl)) return {};
 
+  let currentUrl = initialUrl;
+  const deadlineMs = Date.now() + 5000;
   try {
-    const resp = await fetch(checksumsUrl, {
-      cache: "no-store",
-      headers: { "User-Agent": "Laterbox-Website/1.0" },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!resp.ok) return {};
-    if (resp.url && !isAllowedGitHubAssetUrl(resp.url)) return {};
-    const text = await readResponseTextCapped(resp, MAX_CHECKSUMS_BYTES);
-    if (!text) return {};
-    return parseChecksumsText(text);
+    for (let hop = 0; hop <= MAX_CHECKSUMS_REDIRECTS; hop += 1) {
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs <= 0) return {};
+
+      const resp = await fetch(currentUrl, {
+        cache: "no-store",
+        redirect: "manual",
+        headers: { "User-Agent": "Laterbox-Website/1.0" },
+        signal: AbortSignal.timeout(remainingMs),
+      });
+
+      if (resp.status >= 300 && resp.status < 400) {
+        const location = resp.headers.get("location")?.trim();
+        await resp.body?.cancel().catch(() => {});
+        if (!location || hop === MAX_CHECKSUMS_REDIRECTS) return {};
+        let nextUrl: string;
+        try {
+          nextUrl = new URL(location, currentUrl).toString();
+        } catch {
+          return {};
+        }
+        if (!isAllowedGitHubAssetUrl(nextUrl)) return {};
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      if (!resp.ok) return {};
+      const text = await readResponseTextCapped(resp, MAX_CHECKSUMS_BYTES);
+      if (!text) return {};
+      return parseChecksumsText(text);
+    }
+    return {};
   } catch {
     return {};
   }

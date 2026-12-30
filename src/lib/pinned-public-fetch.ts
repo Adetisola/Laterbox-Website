@@ -191,6 +191,8 @@ async function readResponseBodyBounded(
     });
 
     source.on("error", (err) => {
+      if (decompress) decompress.destroy();
+      res.destroy();
       finishErr(err);
     });
 
@@ -352,7 +354,7 @@ export async function fetchPinnedPublicUrl(
         if (!isRetryable) {
           throw err;
         }
-        if (remainingRecords === 1 && code === "ETIMEDOUT" && deadlineMs - Date.now() <= 0) {
+        if (remainingRecords === 1 && code === "ETIMEDOUT") {
           return null;
         }
       }

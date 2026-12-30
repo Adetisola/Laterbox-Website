@@ -311,3 +311,73 @@ test("fetchPinnedPublicUrl strips Referer, Authorization, and Cookie on cross-or
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("fetchPinnedPublicUrl destroys streams on decompression error and returns null on final record ETIMEDOUT", async () => {
+  let socketClosed = false;
+  let closeResolve: (() => void) | undefined;
+  const closePromise = new Promise<void>((resolve) => {
+    closeResolve = resolve;
+  });
+
+  const badGzipServer = http.createServer((_req, res) => {
+    res.socket?.once("close", () => {
+      socketClosed = true;
+      closeResolve?.();
+    });
+    res.writeHead(200, { "Content-Type": "text/plain", "Content-Encoding": "gzip" });
+    // Flush invalid gzip bytes while keeping response stream open to verify client destroys res + gunzip
+    res.write(Buffer.from([0x1f, 0x8b, 0xff, 0xff, 0x00, 0x00]));
+  });
+  await new Promise<void>((resolve) => badGzipServer.listen(0, "127.0.0.1", resolve));
+  const badPort = (badGzipServer.address() as AddressInfo).port;
+
+  try {
+    await assert.rejects(() =>
+      fetchPinnedPublicUrl(`http://corrupt-gzip.example:${badPort}/doc`, {
+        validateUrl: (raw) => new URL(raw),
+        maxRedirects: 0,
+        timeoutMs: 2000,
+        maxBytes: 1024,
+        truncateAtMaxBytes: false,
+        lookupAll: async () => [{ address: "127.0.0.1", family: 4 }],
+        isBlockedIp: () => false,
+      })
+    );
+    await Promise.race([
+      closePromise,
+      new Promise<void>((resolve) => setTimeout(resolve, 500)),
+    ]);
+    assert.equal(socketClosed, true);
+  } finally {
+    badGzipServer.closeAllConnections();
+    await new Promise<void>((resolve) => badGzipServer.close(() => resolve()));
+  }
+
+  // Final DNS record ETIMEDOUT with slight positive timer jitter (+5ms) must still return null
+  const openSockets = new Set<import("node:net").Socket>();
+  const stalledServer = http.createServer((req) => {
+    openSockets.add(req.socket);
+  });
+  await new Promise<void>((resolve) => stalledServer.listen(0, "127.0.0.1", resolve));
+  const stalledPort = (stalledServer.address() as AddressInfo).port;
+  const realDateNow = Date.now;
+  const frozenNow = realDateNow();
+  Date.now = () => frozenNow;
+
+  try {
+    const res = await fetchPinnedPublicUrl(`http://jitter-timeout.example:${stalledPort}/slow`, {
+      validateUrl: (raw) => new URL(raw),
+      maxRedirects: 0,
+      timeoutMs: 60,
+      maxBytes: 1024,
+      truncateAtMaxBytes: false,
+      lookupAll: async () => [{ address: "127.0.0.1", family: 4 }],
+      isBlockedIp: () => false,
+    });
+    assert.equal(res, null);
+  } finally {
+    Date.now = realDateNow;
+    for (const sock of openSockets) sock.destroy();
+    await new Promise<void>((resolve) => stalledServer.close(() => resolve()));
+  }
+});

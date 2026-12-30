@@ -54,8 +54,10 @@ const PROVIDER_LABELS: Record<string, string> = {
 const HOTLINK_SENSITIVE_HOST_PATTERNS = [
   /(^|\.)aoneroom\.com$/i,
   /(^|\.)hakunaymatata\.com$/i,
-  /(^|\.)moviebox\./i,
-  /pbcdn/i,
+  /(^|\.)inmoviebox\.com$/i,
+  /(^|\.)moviebox\.ph$/i,
+  /(^|\.)movieboxonline\.net$/i,
+  /(^|\.)movieboxhd\.net$/i,
 ];
 
 function normalizeCanonicalProvider(rawProvider: string): string {
@@ -417,7 +419,7 @@ export function safeImageUrl(raw: unknown): string | null {
 
 export function isHotlinkSensitivePosterHost(posterUrl: string): boolean {
   try {
-    const host = new URL(posterUrl).hostname.toLowerCase();
+    const host = new URL(posterUrl).hostname.toLowerCase().replace(/\.+$/, "");
     return HOTLINK_SENSITIVE_HOST_PATTERNS.some((pattern) => pattern.test(host));
   } catch {
     return false;
