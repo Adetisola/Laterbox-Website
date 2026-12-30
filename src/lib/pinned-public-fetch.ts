@@ -1,6 +1,7 @@
 import dns from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
+import net from "node:net";
 import { PassThrough, Transform } from "node:stream";
 import zlib from "node:zlib";
 import { isPrivateOrLocalIpLiteral } from "./shared-title.ts";
@@ -31,10 +32,22 @@ export interface PinnedPublicFetchResult {
   finalUrl: URL;
 }
 
-function stripIpv6Brackets(hostname: string): string {
-  return hostname.startsWith("[") && hostname.endsWith("]")
-    ? hostname.slice(1, -1)
-    : hostname;
+const RETRYABLE_HOP_ERROR_CODES = new Set([
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "ENETDOWN",
+  "EHOSTDOWN",
+  "EADDRNOTAVAIL",
+]);
+
+function normalizeHost(hostname: string): string {
+  const unbracketed =
+    hostname.startsWith("[") && hostname.endsWith("]")
+      ? hostname.slice(1, -1)
+      : hostname;
+  return unbracketed.replace(/\.+$/, "");
 }
 
 function defaultLookupAll(hostname: string): Promise<ResolvedAddress[]> {
@@ -42,6 +55,7 @@ function defaultLookupAll(hostname: string): Promise<ResolvedAddress[]> {
 }
 
 function isIpLiteral(value: string): boolean {
+  if (net.isIP(value) !== 0) return true;
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) return true;
   if (value.includes(":")) return true;
   return false;
@@ -54,6 +68,42 @@ function createDecompressStream(contentEncoding: string): Transform | null {
   if (normalized === "deflate") return zlib.createInflate();
   if (normalized === "br") return zlib.createBrotliDecompress();
   return null;
+}
+
+function stripCrossOriginSensitiveHeaders(
+  headers: Record<string, string>
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    const lower = key.toLowerCase();
+    if (lower === "referer" || lower === "authorization" || lower === "cookie") {
+      continue;
+    }
+    next[key] = value;
+  }
+  return next;
+}
+
+async function lookupAllWithTimeout(
+  lookupAll: (hostname: string) => Promise<ResolvedAddress[]>,
+  hostname: string,
+  timeoutMs: number
+): Promise<ResolvedAddress[] | null> {
+  if (timeoutMs <= 0) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs);
+    });
+    return await Promise.race([
+      lookupAll(hostname).catch(() => null),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 async function readResponseBodyBounded(
@@ -141,15 +191,24 @@ async function readResponseBodyBounded(
     });
 
     source.on("error", (err) => {
+      if (decompress) decompress.destroy();
+      res.destroy();
       finishErr(err);
     });
 
     res.on("close", () => {
       if (!res.complete) {
+        if (decompress) decompress.destroy();
         finishNull();
       }
     });
   });
+}
+
+function createTimeoutError(): NodeJS.ErrnoException {
+  const err = new Error("Request timed out") as NodeJS.ErrnoException;
+  err.code = "ETIMEDOUT";
+  return err;
 }
 
 function executePinnedHop(
@@ -205,7 +264,7 @@ function executePinnedHop(
     });
 
     const timer = setTimeout(() => {
-      req.destroy(new Error("Request timed out"));
+      req.destroy(createTimeoutError());
     }, timeoutMs);
 
     const clearTimer = () => clearTimeout(timer);
@@ -220,7 +279,7 @@ function executePinnedHop(
     });
     req.on("timeout", () => {
       clearTimer();
-      req.destroy(new Error("Request timed out"));
+      req.destroy(createTimeoutError());
     });
 
     req.end();
@@ -235,6 +294,7 @@ export async function fetchPinnedPublicUrl(
   const isBlockedIp = options.isBlockedIp ?? isPrivateOrLocalIpLiteral;
   const deadlineMs = Date.now() + options.timeoutMs;
   let currentRaw = typeof initialUrl === "string" ? initialUrl : initialUrl.toString();
+  let currentHeaders: Record<string, string> = { ...(options.headers ?? {}) };
 
   for (let hop = 0; hop <= options.maxRedirects; hop += 1) {
     const remainingMs = deadlineMs - Date.now();
@@ -243,18 +303,14 @@ export async function fetchPinnedPublicUrl(
     const validated = options.validateUrl(currentRaw);
     if (!validated) return null;
 
-    const cleanHost = stripIpv6Brackets(validated.hostname);
-    if (isBlockedIp(cleanHost)) return null;
+    const cleanHost = normalizeHost(validated.hostname);
+    if (!cleanHost || isBlockedIp(cleanHost)) return null;
 
-    let records: ResolvedAddress[];
+    let records: ResolvedAddress[] | null;
     if (isIpLiteral(cleanHost)) {
       records = [{ address: cleanHost, family: cleanHost.includes(":") ? 6 : 4 }];
     } else {
-      try {
-        records = await lookupAll(cleanHost);
-      } catch {
-        return null;
-      }
+      records = await lookupAllWithTimeout(lookupAll, cleanHost, remainingMs);
     }
 
     if (!records || records.length === 0) return null;
@@ -262,14 +318,53 @@ export async function fetchPinnedPublicUrl(
       return null;
     }
 
-    const pinned = records[0];
-    const res = await executePinnedHop(
-      validated,
-      pinned,
-      cleanHost,
-      options.headers ?? {},
-      Math.max(50, remainingMs)
+    // Prefer IPv4 records first for IPv4-only container bridges, and retry remaining validated records
+    // on transient reachability errors or per-attempt timeouts without re-resolving DNS.
+    const orderedRecords = [...records].sort(
+      (a, b) => (a.family === 4 ? 0 : 1) - (b.family === 4 ? 0 : 1)
     );
+    let res: http.IncomingMessage | null = null;
+    let lastHopErr: unknown = null;
+
+    for (let i = 0; i < orderedRecords.length; i += 1) {
+      const pinned = orderedRecords[i];
+      const attemptRemainingMs = deadlineMs - Date.now();
+      if (attemptRemainingMs <= 0) {
+        return null;
+      }
+      const remainingRecords = orderedRecords.length - i;
+      const attemptTimeoutMs =
+        remainingRecords > 1
+          ? Math.max(50, Math.floor(attemptRemainingMs / remainingRecords))
+          : Math.max(50, attemptRemainingMs);
+      try {
+        res = await executePinnedHop(
+          validated,
+          pinned,
+          cleanHost,
+          currentHeaders,
+          attemptTimeoutMs
+        );
+        break;
+      } catch (err) {
+        lastHopErr = err;
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        const isRetryable =
+          typeof code === "string" && RETRYABLE_HOP_ERROR_CODES.has(code);
+        if (!isRetryable) {
+          throw err;
+        }
+        if (remainingRecords === 1 && code === "ETIMEDOUT") {
+          return null;
+        }
+      }
+    }
+
+    if (!res) {
+      if (deadlineMs - Date.now() <= 0) return null;
+      if (lastHopErr) throw lastHopErr;
+      return null;
+    }
 
     const status = res.statusCode ?? 0;
     if (status >= 300 && status < 400) {
@@ -290,6 +385,9 @@ export async function fetchPinnedPublicUrl(
       }
       const nextValidated = options.validateUrl(nextUrl.toString());
       if (!nextValidated) return null;
+      if (nextValidated.origin !== validated.origin) {
+        currentHeaders = stripCrossOriginSensitiveHeaders(currentHeaders);
+      }
       currentRaw = nextValidated.toString();
       continue;
     }

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 
-const SAFE_PARTY_TOKEN_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const SAFE_PARTY_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 export function InstallingPartyBanner() {
   const searchParams = useSearchParams();

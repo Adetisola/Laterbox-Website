@@ -250,10 +250,18 @@ test("fetchWatchPartyPreviewResult handles prod-first, 404 staging fallback, 410
   const prevUrl = process.env.LATERBOX_MOVIEBOX_API_URL;
   const prevStaging = process.env.LATERBOX_STAGING_API_URL;
   const prevKey = process.env.LATERBOX_SHARE_METADATA_KEY;
+  const prevStagingKey = process.env.LATERBOX_STAGING_SHARE_METADATA_KEY;
+  const prevLegacyKey = process.env.LATERBOX_MOVIEBOX_API_KEY;
   const prevNodeEnv = process.env.NODE_ENV;
   const prevFetch = globalThis.fetch;
 
-  const calls: Array<{ url: string; key: string; cache: RequestCache | undefined }> = [];
+  const calls: Array<{
+    url: string;
+    key: string;
+    hasKey: boolean;
+    cache: RequestCache | undefined;
+    redirect: RequestRedirect | undefined;
+  }> = [];
 
   try {
     // Missing base URL in non-production -> error without calling fetch
@@ -267,13 +275,21 @@ test("fetchWatchPartyPreviewResult handles prod-first, 404 staging fallback, 410
     process.env.LATERBOX_MOVIEBOX_API_URL = "https://api.example.com/";
     process.env.LATERBOX_STAGING_API_URL = "http://api-staging:8000";
     process.env.LATERBOX_SHARE_METADATA_KEY = "test-share-key";
+    delete process.env.LATERBOX_STAGING_SHARE_METADATA_KEY;
+    delete process.env.LATERBOX_MOVIEBOX_API_KEY;
     assert.deepEqual(await fetchWatchPartyPreviewResult("bad/token"), { status: "not_found" });
 
-    // Prod 200 -> returns ok from production and does NOT hit staging
+    // Prod 200 -> returns ok from production, sets redirect: error, and does NOT hit staging
     calls.length = 0;
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
-      calls.push({ url: String(input), key: headers.get("X-Laterbox-Share-Key") ?? "", cache: init?.cache });
+      calls.push({
+        url: String(input),
+        key: headers.get("X-Laterbox-Share-Key") ?? "",
+        hasKey: headers.has("X-Laterbox-Share-Key"),
+        cache: init?.cache,
+        redirect: init?.redirect,
+      });
       return new Response(
         JSON.stringify({ ...makePreview(), passcode: "MUST-NOT-LEAK" }),
         { status: 200, headers: { "Content-Type": "application/json" } }
@@ -290,12 +306,19 @@ test("fetchWatchPartyPreviewResult handles prod-first, 404 staging fallback, 410
     assert.equal(calls[0].url, `https://api.example.com/share/v1/watch-party/${VALID_TOKEN}`);
     assert.equal(calls[0].key, "test-share-key");
     assert.equal(calls[0].cache, "no-store");
+    assert.equal(calls[0].redirect, "error");
 
-    // Prod 404 -> Staging 200 fallback
+    // Prod 404 -> Staging 200 fallback; production share key MUST NOT be forwarded to staging
     calls.length = 0;
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
-      calls.push({ url: String(input), key: headers.get("X-Laterbox-Share-Key") ?? "", cache: init?.cache });
+      calls.push({
+        url: String(input),
+        key: headers.get("X-Laterbox-Share-Key") ?? "",
+        hasKey: headers.has("X-Laterbox-Share-Key"),
+        cache: init?.cache,
+        redirect: init?.redirect,
+      });
       if (String(input).startsWith("https://api.example.com/")) {
         return new Response("Not found", { status: 404 });
       }
@@ -312,7 +335,29 @@ test("fetchWatchPartyPreviewResult handles prod-first, 404 staging fallback, 410
       assert.equal(stgRes.preview.party_name, "Staging Watch Party");
     }
     assert.equal(calls.length, 2);
+    assert.equal(calls[0].key, "test-share-key");
+    assert.equal(calls[0].redirect, "error");
     assert.equal(calls[1].url, `http://api-staging:8000/share/v1/watch-party/${VALID_TOKEN}`);
+    assert.equal(calls[1].hasKey, false);
+    assert.equal(calls[1].redirect, "error");
+
+    // Optional LATERBOX_STAGING_SHARE_METADATA_KEY IS sent to staging without leaking prod key
+    calls.length = 0;
+    process.env.LATERBOX_STAGING_SHARE_METADATA_KEY = "staging-only-key";
+    await fetchWatchPartyPreviewResult(VALID_TOKEN);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].key, "test-share-key");
+    assert.equal(calls[1].key, "staging-only-key");
+
+    // Legacy LATERBOX_MOVIEBOX_API_KEY MUST be ignored
+    calls.length = 0;
+    delete process.env.LATERBOX_SHARE_METADATA_KEY;
+    delete process.env.LATERBOX_STAGING_SHARE_METADATA_KEY;
+    process.env.LATERBOX_MOVIEBOX_API_KEY = "stale-legacy-secret";
+    await fetchWatchPartyPreviewResult(VALID_TOKEN);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].hasKey, false);
+    assert.equal(calls[1].hasKey, false);
 
     // Both 404 -> not_found
     globalThis.fetch = (async () => new Response("Not found", { status: 404 })) as typeof fetch;
@@ -321,7 +366,7 @@ test("fetchWatchPartyPreviewResult handles prod-first, 404 staging fallback, 410
     // Prod 410 -> expired (no staging call)
     calls.length = 0;
     globalThis.fetch = (async (input: string | URL | Request) => {
-      calls.push({ url: String(input), key: "", cache: undefined });
+      calls.push({ url: String(input), key: "", hasKey: false, cache: undefined, redirect: undefined });
       return new Response("Expired", { status: 410 });
     }) as typeof fetch;
     assert.deepEqual(await fetchWatchPartyPreviewResult(VALID_TOKEN), { status: "expired" });
@@ -330,7 +375,7 @@ test("fetchWatchPartyPreviewResult handles prod-first, 404 staging fallback, 410
     // Prod 500 -> error (does NOT fall back or claim invalid)
     calls.length = 0;
     globalThis.fetch = (async (input: string | URL | Request) => {
-      calls.push({ url: String(input), key: "", cache: undefined });
+      calls.push({ url: String(input), key: "", hasKey: false, cache: undefined, redirect: undefined });
       return new Response("Boom", { status: 500 });
     }) as typeof fetch;
     assert.deepEqual(await fetchWatchPartyPreviewResult(VALID_TOKEN), { status: "error" });
@@ -343,9 +388,16 @@ test("fetchWatchPartyPreviewResult handles prod-first, 404 staging fallback, 410
     assert.deepEqual(await fetchWatchPartyPreviewResult(VALID_TOKEN), { status: "error" });
   } finally {
     globalThis.fetch = prevFetch;
-    process.env.LATERBOX_MOVIEBOX_API_URL = prevUrl;
-    process.env.LATERBOX_STAGING_API_URL = prevStaging;
-    process.env.LATERBOX_SHARE_METADATA_KEY = prevKey;
+    if (prevUrl === undefined) delete process.env.LATERBOX_MOVIEBOX_API_URL;
+    else process.env.LATERBOX_MOVIEBOX_API_URL = prevUrl;
+    if (prevStaging === undefined) delete process.env.LATERBOX_STAGING_API_URL;
+    else process.env.LATERBOX_STAGING_API_URL = prevStaging;
+    if (prevKey === undefined) delete process.env.LATERBOX_SHARE_METADATA_KEY;
+    else process.env.LATERBOX_SHARE_METADATA_KEY = prevKey;
+    if (prevStagingKey === undefined) delete process.env.LATERBOX_STAGING_SHARE_METADATA_KEY;
+    else process.env.LATERBOX_STAGING_SHARE_METADATA_KEY = prevStagingKey;
+    if (prevLegacyKey === undefined) delete process.env.LATERBOX_MOVIEBOX_API_KEY;
+    else process.env.LATERBOX_MOVIEBOX_API_KEY = prevLegacyKey;
     (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
   }
 });

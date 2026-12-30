@@ -376,8 +376,9 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
                     width={720}
                     height={1530}
                     sizes="(max-width: 640px) 264px, 278px"
-                    preload={shot.id === "inbox"}
-                    loading={isActive ? "eager" : "lazy"}
+                    {...(shot.id === "inbox"
+                      ? { preload: true }
+                      : { loading: isActive ? "eager" : "lazy" })}
                     className="h-full w-full object-cover"
                   />
                 </div>

@@ -192,3 +192,192 @@ test("fetchPinnedPublicUrl supports truncation and strict byte-limit rejection",
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("fetchPinnedPublicUrl prefers IPv4 first and retries remaining records on timeout within shared budget", async () => {
+  const openSockets = new Set<import("node:net").Socket>();
+  const stalledServer = http.createServer((req) => {
+    // Intentionally never send headers/response to simulate a blackhole endpoint
+    openSockets.add(req.socket);
+  });
+  const healthyServer = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.end("healthy-fallback");
+  });
+
+  // Bind stalled server on 127.0.0.2 and healthy server on 127.0.0.1 on the SAME port
+  await new Promise<void>((resolve) => healthyServer.listen(0, "127.0.0.1", resolve));
+  const port = (healthyServer.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => stalledServer.listen(port, "127.0.0.2", resolve));
+
+  try {
+    // IPv6 listed first, stalled IPv4 second, healthy IPv4 third:
+    // IPv4 records are sorted first; stalled 127.0.0.2 times out within its capped slice,
+    // then healthy 127.0.0.1 succeeds without starving the overall timeout budget.
+    const result = await fetchPinnedPublicUrl(`http://multi.example.:${port}/poster`, {
+      validateUrl: (raw) => new URL(raw),
+      maxRedirects: 1,
+      timeoutMs: 900,
+      maxBytes: 1024,
+      truncateAtMaxBytes: false,
+      lookupAll: async (host) => {
+        // Trailing dot should be stripped before lookup
+        assert.equal(host, "multi.example");
+        return [
+          { address: "::1", family: 6 },
+          { address: "127.0.0.2", family: 4 },
+          { address: "127.0.0.1", family: 4 },
+        ];
+      },
+      isBlockedIp: () => false,
+    });
+    assert.ok(result);
+    assert.equal(result.status, 200);
+    assert.equal(Buffer.from(result.body).toString("utf8"), "healthy-fallback");
+  } finally {
+    for (const sock of openSockets) sock.destroy();
+    await Promise.all([
+      new Promise<void>((resolve) => stalledServer.close(() => resolve())),
+      new Promise<void>((resolve) => healthyServer.close(() => resolve())),
+    ]);
+  }
+});
+
+test("fetchPinnedPublicUrl strips Referer, Authorization, and Cookie on cross-origin redirects and bounds slow DNS", async () => {
+  const seenHeaders: Array<{ host?: string; referer?: string; auth?: string; cookie?: string; accept?: string }> = [];
+  const server = http.createServer((req, res) => {
+    seenHeaders.push({
+      host: req.headers.host,
+      referer: req.headers.referer,
+      auth: req.headers.authorization,
+      cookie: req.headers.cookie,
+      accept: req.headers.accept,
+    });
+    if (req.url === "/start") {
+      const port = (server.address() as AddressInfo).port;
+      res.writeHead(302, { Location: `http://other-cdn.example:${port}/final` });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.end("redirected-ok");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+
+  try {
+    const result = await fetchPinnedPublicUrl(`http://origin-a.example:${port}/start`, {
+      validateUrl: (raw) => new URL(raw),
+      headers: {
+        Accept: "image/jpeg",
+        Referer: "https://moviebox.ph/",
+        Authorization: "Bearer secret",
+        Cookie: "sid=abc",
+      },
+      maxRedirects: 2,
+      timeoutMs: 2000,
+      maxBytes: 1024,
+      truncateAtMaxBytes: false,
+      lookupAll: async () => [{ address: "127.0.0.1", family: 4 }],
+      isBlockedIp: () => false,
+    });
+    assert.ok(result);
+    assert.equal(seenHeaders.length, 2);
+    assert.equal(seenHeaders[0].referer, "https://moviebox.ph/");
+    assert.equal(seenHeaders[0].auth, "Bearer secret");
+    assert.equal(seenHeaders[0].cookie, "sid=abc");
+    // Cross-origin hop must strip sensitive headers while keeping Accept
+    assert.equal(seenHeaders[1].referer, undefined);
+    assert.equal(seenHeaders[1].auth, undefined);
+    assert.equal(seenHeaders[1].cookie, undefined);
+    assert.equal(seenHeaders[1].accept, "image/jpeg");
+
+    // Slow DNS lookup must abort cleanly within timeoutMs
+    let dnsTimer: ReturnType<typeof setTimeout> | undefined;
+    const dnsTimedOut = await fetchPinnedPublicUrl(`http://slow-dns.example:${port}/start`, {
+      validateUrl: (raw) => new URL(raw),
+      maxRedirects: 0,
+      timeoutMs: 120,
+      maxBytes: 1024,
+      truncateAtMaxBytes: false,
+      lookupAll: () =>
+        new Promise((resolve) => {
+          dnsTimer = setTimeout(() => resolve([{ address: "127.0.0.1", family: 4 }]), 2000);
+        }),
+      isBlockedIp: () => false,
+    });
+    if (dnsTimer) clearTimeout(dnsTimer);
+    assert.equal(dnsTimedOut, null);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("fetchPinnedPublicUrl destroys streams on decompression error and returns null on final record ETIMEDOUT", async () => {
+  let socketClosed = false;
+  let closeResolve: (() => void) | undefined;
+  const closePromise = new Promise<void>((resolve) => {
+    closeResolve = resolve;
+  });
+
+  const badGzipServer = http.createServer((_req, res) => {
+    res.socket?.once("close", () => {
+      socketClosed = true;
+      closeResolve?.();
+    });
+    res.writeHead(200, { "Content-Type": "text/plain", "Content-Encoding": "gzip" });
+    // Flush invalid gzip bytes while keeping response stream open to verify client destroys res + gunzip
+    res.write(Buffer.from([0x1f, 0x8b, 0xff, 0xff, 0x00, 0x00]));
+  });
+  await new Promise<void>((resolve) => badGzipServer.listen(0, "127.0.0.1", resolve));
+  const badPort = (badGzipServer.address() as AddressInfo).port;
+
+  try {
+    await assert.rejects(() =>
+      fetchPinnedPublicUrl(`http://corrupt-gzip.example:${badPort}/doc`, {
+        validateUrl: (raw) => new URL(raw),
+        maxRedirects: 0,
+        timeoutMs: 2000,
+        maxBytes: 1024,
+        truncateAtMaxBytes: false,
+        lookupAll: async () => [{ address: "127.0.0.1", family: 4 }],
+        isBlockedIp: () => false,
+      })
+    );
+    await Promise.race([
+      closePromise,
+      new Promise<void>((resolve) => setTimeout(resolve, 500)),
+    ]);
+    assert.equal(socketClosed, true);
+  } finally {
+    badGzipServer.closeAllConnections();
+    await new Promise<void>((resolve) => badGzipServer.close(() => resolve()));
+  }
+
+  // Final DNS record ETIMEDOUT with slight positive timer jitter (+5ms) must still return null
+  const openSockets = new Set<import("node:net").Socket>();
+  const stalledServer = http.createServer((req) => {
+    openSockets.add(req.socket);
+  });
+  await new Promise<void>((resolve) => stalledServer.listen(0, "127.0.0.1", resolve));
+  const stalledPort = (stalledServer.address() as AddressInfo).port;
+  const realDateNow = Date.now;
+  const frozenNow = realDateNow();
+  Date.now = () => frozenNow;
+
+  try {
+    const res = await fetchPinnedPublicUrl(`http://jitter-timeout.example:${stalledPort}/slow`, {
+      validateUrl: (raw) => new URL(raw),
+      maxRedirects: 0,
+      timeoutMs: 60,
+      maxBytes: 1024,
+      truncateAtMaxBytes: false,
+      lookupAll: async () => [{ address: "127.0.0.1", family: 4 }],
+      isBlockedIp: () => false,
+    });
+    assert.equal(res, null);
+  } finally {
+    Date.now = realDateNow;
+    for (const sock of openSockets) sock.destroy();
+    await new Promise<void>((resolve) => stalledServer.close(() => resolve()));
+  }
+});
