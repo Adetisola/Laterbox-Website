@@ -120,7 +120,7 @@ export function resolveNotificationConfig(
 function pct(r: number | null | undefined, denominator?: number | null): string {
   if (r === null || r === undefined || !Number.isFinite(r)) return "—";
   if (denominator !== undefined && denominator !== null && denominator <= 0) return "—";
-  return `${(Math.max(0, Math.min(1, r)) * 100).toFixed(1)}%`;
+  return `${(Math.max(0, r) * 100).toFixed(1)}%`;
 }
 
 function Metric({ label, value, tooltip }: { label: string; value: string; tooltip: string }) {
@@ -148,9 +148,14 @@ export function NotificationIntelligenceSection({
   onChange,
 }: Props) {
   const cfg = resolveNotificationConfig(draftConfig);
-  const livePaused = data?.globalPaused ?? Boolean(publishedConfig?.notifications?.globalPaused);
+  const livePaused =
+    publishedConfig?.notifications?.globalPaused !== undefined
+      ? Boolean(publishedConfig.notifications.globalPaused)
+      : Boolean(data?.globalPaused);
   const livePausedReason =
-    data?.pausedReason || publishedConfig?.notifications?.pausedReason || "";
+    publishedConfig?.notifications?.globalPaused !== undefined
+      ? publishedConfig.notifications.pausedReason ?? ""
+      : data?.pausedReason ?? "";
   const pauseChanged = Boolean(cfg.globalPaused) !== Boolean(livePaused);
   const matchingData = data?.range === range ? data : null;
 

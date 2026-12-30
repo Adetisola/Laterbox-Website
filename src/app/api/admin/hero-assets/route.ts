@@ -4,12 +4,51 @@ import {
   extractSessionCookie,
   getBackendApiBaseUrl,
   isSameOriginMutationAllowed,
+  isUpstreamTimeoutError,
 } from "@/lib/control-centre/bff-helpers";
 
 const ASSET_ID_RE = /^hero_[a-f0-9]{16,32}$/;
 const MAX_UPLOAD_BYTES = 650 * 1024;
+const MAX_MULTIPART_REQUEST_BYTES = MAX_UPLOAD_BYTES + 64 * 1024;
+const MAX_HERO_DOWNLOAD_BYTES = 2 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 export const maxDuration = 60;
+
+async function readResponseBytesWithLimit(
+  response: Response,
+  maxBytes: number
+): Promise<Uint8Array | null> {
+  const rawContentLen = response.headers.get("content-length");
+  if (rawContentLen) {
+    const contentLen = Number(rawContentLen);
+    if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+      return null;
+    }
+  }
+  if (!response.body) {
+    return new Uint8Array(0);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes);
+}
 
 export async function POST(req: NextRequest) {
   if (
@@ -17,6 +56,8 @@ export async function POST(req: NextRequest) {
       origin: req.headers.get("origin"),
       host: req.headers.get("host"),
       referer: req.headers.get("referer"),
+      forwardedProto: req.headers.get("x-forwarded-proto"),
+      protocol: req.nextUrl.protocol,
     })
   ) {
     return NextResponse.json(
@@ -31,6 +72,17 @@ export async function POST(req: NextRequest) {
       { detail: "Administrator session required." },
       { status: 401 }
     );
+  }
+
+  const rawContentLen = req.headers.get("content-length");
+  if (rawContentLen) {
+    const contentLen = Number(rawContentLen);
+    if (Number.isFinite(contentLen) && contentLen > MAX_MULTIPART_REQUEST_BYTES) {
+      return NextResponse.json(
+        { detail: "Image file size must be 650 KB or smaller." },
+        { status: 413 }
+      );
+    }
   }
 
   let formData: FormData;
@@ -48,6 +100,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { detail: "Please select a PNG, JPEG, or WebP image file." },
       { status: 400 }
+    );
+  }
+
+  const normalizedType = (file.type || "").split(";")[0].trim().toLowerCase();
+  if (!ALLOWED_IMAGE_TYPES.has(normalizedType)) {
+    return NextResponse.json(
+      { detail: "Only PNG, JPEG, and WebP images are supported." },
+      { status: 415 }
     );
   }
 
@@ -72,10 +132,8 @@ export async function POST(req: NextRequest) {
     const uploadHeaders: Record<string, string> = {
       "X-Firebase-Session": sessionCookie,
       Accept: "application/json",
+      "Content-Type": normalizedType,
     };
-    if (file.type && file.type.trim().length > 0 && file.type !== "application/octet-stream") {
-      uploadHeaders["Content-Type"] = file.type;
-    }
     if (file.name && file.name.trim().length > 0) {
       uploadHeaders["X-Asset-Filename"] = encodeURIComponent(file.name);
     }
@@ -84,8 +142,23 @@ export async function POST(req: NextRequest) {
       headers: uploadHeaders,
       body: bytes,
       cache: "no-store",
+      redirect: "manual",
       signal: AbortSignal.timeout(45_000),
     });
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      return NextResponse.json(
+        { detail: "Unexpected redirect from Laterbox Control Plane API." },
+        { status: 502, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    if (upstream.status === 204 || upstream.status === 205) {
+      return new NextResponse(null, {
+        status: upstream.status,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
 
     const text = await upstream.text();
     let jsonBody: unknown = null;
@@ -113,7 +186,18 @@ export async function POST(req: NextRequest) {
       );
     }
     return res;
-  } catch {
+  } catch (err) {
+    if (isUpstreamTimeoutError(err)) {
+      return NextResponse.json(
+        {
+          detail: {
+            code: "gateway_timeout",
+            message: "Timed out uploading hero image to Laterbox Control Plane API.",
+          },
+        },
+        { status: 504 }
+      );
+    }
     return NextResponse.json(
       { detail: "Unable to upload hero image to Laterbox Control Plane API." },
       { status: 502 }
@@ -140,8 +224,15 @@ export async function GET(req: NextRequest) {
     const upstream = await fetch(upstreamUrl, {
       method: "GET",
       cache: "no-store",
+      redirect: "manual",
       signal: AbortSignal.timeout(45_000),
     });
+    if (upstream.status >= 300 && upstream.status < 400) {
+      return NextResponse.json(
+        { detail: "Unexpected redirect while loading hero graphic." },
+        { status: 502 }
+      );
+    }
     if (!upstream.ok) {
       return NextResponse.json(
         { detail: "Hero graphic could not be loaded." },
@@ -152,10 +243,17 @@ export async function GET(req: NextRequest) {
       .split(";")[0]
       .trim()
       .toLowerCase();
-    const allowedImageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
-    const contentType = allowedImageTypes.has(rawContentType) ? rawContentType : "application/octet-stream";
-    const buffer = await upstream.arrayBuffer();
-    return new NextResponse(buffer, {
+    const contentType = ALLOWED_IMAGE_TYPES.has(rawContentType)
+      ? rawContentType
+      : "application/octet-stream";
+    const buffer = await readResponseBytesWithLimit(upstream, MAX_HERO_DOWNLOAD_BYTES);
+    if (!buffer) {
+      return NextResponse.json(
+        { detail: "Hero graphic exceeds maximum supported size." },
+        { status: 502 }
+      );
+    }
+    return new NextResponse(Buffer.from(buffer), {
       status: 200,
       headers: {
         "Content-Type": contentType,
@@ -163,7 +261,18 @@ export async function GET(req: NextRequest) {
         "X-Content-Type-Options": "nosniff",
       },
     });
-  } catch {
+  } catch (err) {
+    if (isUpstreamTimeoutError(err)) {
+      return NextResponse.json(
+        {
+          detail: {
+            code: "gateway_timeout",
+            message: "Timed out loading hero graphic.",
+          },
+        },
+        { status: 504 }
+      );
+    }
     return NextResponse.json(
       { detail: "Unable to load hero graphic." },
       { status: 502 }

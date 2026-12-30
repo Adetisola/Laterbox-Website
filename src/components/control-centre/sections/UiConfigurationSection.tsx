@@ -273,17 +273,27 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
             : "Could not upload image.";
         throw new Error(msg);
       }
-      const meta = json as unknown as HeroAssetUploadResult;
-      setUploadedDimensionsByUrl((prev) => ({
-        ...prev,
-        [meta.url]: {
-          width: meta.width,
-          height: meta.height,
-          sizeBytes: meta.sizeBytes,
-        },
-      }));
+      const meta = json as Partial<HeroAssetUploadResult> | null;
+      if (!meta || typeof meta.url !== "string" || !meta.url.trim()) {
+        throw new Error("Server did not return a valid uploaded image URL.");
+      }
+      const uploadedUrl = meta.url.trim();
+      if (
+        typeof meta.width === "number" &&
+        typeof meta.height === "number" &&
+        typeof meta.sizeBytes === "number"
+      ) {
+        setUploadedDimensionsByUrl((prev) => ({
+          ...prev,
+          [uploadedUrl]: {
+            width: meta.width!,
+            height: meta.height!,
+            sizeBytes: meta.sizeBytes!,
+          },
+        }));
+      }
       updateSlides((slides) =>
-        slides.map((s) => (s.id === slideId ? { ...s, imageUrl: meta.url } : s))
+        slides.map((s) => (s.id === slideId ? { ...s, imageUrl: uploadedUrl } : s))
       );
     } catch (err) {
       setUploadErrorBySlide((prev) => ({

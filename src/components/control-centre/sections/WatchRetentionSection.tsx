@@ -86,8 +86,8 @@ function CohortCellBadge({
   if (suppressed) {
     return <StatusBadge tone="warning">{label}</StatusBadge>;
   }
-  if (label === "N/A") {
-    return <span className="font-mono-meta text-[11px] text-[var(--text-tertiary)]">N/A</span>;
+  if (label === "N/A" || label === "Immature") {
+    return <span className="font-mono-meta text-[11px] text-[var(--text-tertiary)]">{label}</span>;
   }
   return (
     <span className="inline-flex flex-col">
@@ -172,10 +172,14 @@ function CohortTable({
 
 function NorthStarTrendSparkline({
   points,
+  minCohortSize,
 }: {
   points: NonNullable<WatchRetentionOverview["northStar"]>["trend"];
+  minCohortSize: number;
 }) {
-  const valid = points.filter((p) => !p.suppressed && p.returnWatcherRate != null);
+  const valid = points.filter(
+    (p) => !p.suppressed && p.returnWatcherRate != null && Number.isFinite(p.returnWatcherRate)
+  );
   if (points.length === 0) {
     return (
       <p className="text-xs text-[var(--text-tertiary)]">
@@ -186,17 +190,14 @@ function NorthStarTrendSparkline({
   if (valid.length === 0) {
     return (
       <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 px-3 py-2 text-xs text-[var(--text-secondary)]">
-        All {points.length} trend buckets are suppressed (&lt;{MIN_COHORT_SIZE_DEFAULT}) to protect privacy.
+        All {points.length} trend buckets are suppressed (&lt;{minCohortSize}) to protect privacy.
       </div>
     );
   }
 
   const maxRate = Math.max(
     0.01,
-    ...valid.map((p) => {
-      const r = p.returnWatcherRate ?? 0;
-      return r > 1 ? r / 100 : r;
-    })
+    ...valid.map((p) => Math.max(0, p.returnWatcherRate ?? 0))
   );
 
   return (
@@ -209,20 +210,18 @@ function NorthStarTrendSparkline({
         {points.map((pt) => {
           const rawRate = pt.returnWatcherRate;
           const normalized =
-            rawRate == null || pt.suppressed
+            rawRate == null || !Number.isFinite(rawRate) || pt.suppressed
               ? null
-              : rawRate > 1
-              ? rawRate / 100
-              : rawRate;
+              : Math.max(0, rawRate);
           const heightPct =
-            normalized == null ? 8 : Math.max(8, Math.round((normalized / maxRate) * 100));
+            normalized == null ? 8 : Math.max(8, Math.min(100, Math.round((normalized / maxRate) * 100)));
           return (
             <div
               key={pt.date}
               className="flex-1 min-w-0 flex flex-col items-center justify-end h-full gap-1"
               title={
                 pt.suppressed || normalized == null
-                  ? `${pt.date}: Suppressed (<${MIN_COHORT_SIZE_DEFAULT})`
+                  ? `${pt.date}: Suppressed (<${minCohortSize})`
                   : `${pt.date}: ${(normalized * 100).toFixed(1)}% (${formatCountOrNA(pt.weeklyQualifiedReturnWatchers)} / ${formatCountOrNA(pt.eligibleInstallations)})`
               }
             >
@@ -257,18 +256,33 @@ export function WatchRetentionSection({
   onRangeChange,
   onRefresh,
 }: WatchRetentionSectionProps) {
-  const [selectedEntryPoint, setSelectedEntryPoint] = useState<string>("all");
+  const [entryPointSelection, setEntryPointSelection] = useState<{
+    range: WatchRetentionRange;
+    entryPoint: string;
+  }>({ range, entryPoint: "all" });
 
-  const minCohortSize = data?.dataQuality.minCohortSize ?? MIN_COHORT_SIZE_DEFAULT;
-  const effectiveExperiments = experiments ?? data?.experiments?.items ?? [];
+  const matchingData = data && data.range === range ? data : null;
+  const minCohortSize = matchingData?.dataQuality.minCohortSize ?? MIN_COHORT_SIZE_DEFAULT;
+  const effectiveExperiments = experiments ?? matchingData?.experiments?.items ?? [];
+
+  const selectedEntryPoint = useMemo(() => {
+    const byEntryPoint = matchingData?.watchFunnel?.byEntryPoint;
+    if (!byEntryPoint) {
+      return entryPointSelection.range === range ? entryPointSelection.entryPoint : "all";
+    }
+    if (entryPointSelection.entryPoint === "all") return "all";
+    return byEntryPoint.some((ep) => ep.entryPoint === entryPointSelection.entryPoint)
+      ? entryPointSelection.entryPoint
+      : "all";
+  }, [entryPointSelection, matchingData?.watchFunnel?.byEntryPoint, range]);
 
   const activeFunnelStages = useMemo(() => {
-    const funnel = data?.watchFunnel;
+    const funnel = matchingData?.watchFunnel;
     if (!funnel) return [];
     if (selectedEntryPoint === "all") return funnel.stages;
     const match = funnel.byEntryPoint.find((ep) => ep.entryPoint === selectedEntryPoint);
     return match ? match.stages : funnel.stages;
-  }, [data?.watchFunnel, selectedEntryPoint]);
+  }, [matchingData?.watchFunnel, selectedEntryPoint]);
 
   const maxFunnelCount = useMemo(() => {
     const nums = activeFunnelStages
@@ -277,12 +291,12 @@ export function WatchRetentionSection({
     return nums.length > 0 ? Math.max(...nums) : 0;
   }, [activeFunnelStages]);
 
-  const northStar = data?.northStar ?? null;
-  const playback = data?.playbackQuality ?? null;
-  const rec = data?.recommendationQuality ?? null;
-  const notif = data?.notificationEffectiveness ?? null;
-  const wl = data?.watchlistAndFollowing ?? null;
-  const dq = data?.dataQuality ?? null;
+  const northStar = matchingData?.northStar ?? null;
+  const playback = matchingData?.playbackQuality ?? null;
+  const rec = matchingData?.recommendationQuality ?? null;
+  const notif = matchingData?.notificationEffectiveness ?? null;
+  const wl = matchingData?.watchlistAndFollowing ?? null;
+  const dq = matchingData?.dataQuality ?? null;
 
   return (
     <div className="space-y-6">
@@ -316,8 +330,8 @@ export function WatchRetentionSection({
       <SectionCard
         title="Weekly Qualified Return Watchers"
         description={
-          data?.generatedAt
-            ? `North Star retention metric · Updated ${formatDateTime(data.generatedAt)}`
+          matchingData?.generatedAt
+            ? `North Star retention metric · Updated ${formatDateTime(matchingData.generatedAt)}`
             : "Installations that completed a qualified watch in the week and returned to watch on a subsequent day."
         }
         tooltip={
@@ -361,15 +375,15 @@ export function WatchRetentionSection({
           </div>
         }
       >
-        {!data && loading && (
+        {!matchingData && loading && (
           <p className="text-xs text-[var(--text-secondary)]">Loading Watch &amp; Retention telemetry…</p>
         )}
-        {!data && !loading && !error && (
+        {!matchingData && !loading && !error && (
           <p className="text-xs text-[var(--text-secondary)]">
             No Watch &amp; Retention snapshot available yet. Events appear here after clients begin reporting watch-journey and playback telemetry.
           </p>
         )}
-        {data && (
+        {matchingData && (
           <div className="space-y-4">
             {!northStar ? (
               <p className="text-xs text-[var(--text-tertiary)]">
@@ -380,12 +394,20 @@ export function WatchRetentionSection({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <MetricTile
                     label="Weekly Qualified Return Watchers"
-                    value={formatCountOrNA(northStar.weeklyQualifiedReturnWatchers)}
+                    value={
+                      northStar.suppressed
+                        ? `Suppressed (<${northStar.minCohortSize})`
+                        : formatCountOrNA(northStar.weeklyQualifiedReturnWatchers)
+                    }
                     tooltip="Unique installations with qualified watching across separate days within the active 7-day window."
                   />
                   <MetricTile
                     label="Eligible Installations"
-                    value={formatCountOrNA(northStar.eligibleInstallations)}
+                    value={
+                      northStar.suppressed
+                        ? `Suppressed (<${northStar.minCohortSize})`
+                        : formatCountOrNA(northStar.eligibleInstallations)
+                    }
                     tooltip="Installations active or onboarded long enough to qualify for the return-watching window."
                   />
                   <MetricTile
@@ -414,7 +436,7 @@ export function WatchRetentionSection({
                     {northStar.qualifiedWatchPolicy}
                   </p>
                 )}
-                <NorthStarTrendSparkline points={northStar.trend} />
+                <NorthStarTrendSparkline points={northStar.trend} minCohortSize={minCohortSize} />
               </>
             )}
           </div>
@@ -431,13 +453,13 @@ export function WatchRetentionSection({
           <CohortTable
             title="Installation Cohorts"
             description="Grouped by first installation date; measures return watching after onboarding."
-            rows={data?.cohorts.installationCohorts ?? []}
+            rows={matchingData?.cohorts.installationCohorts ?? []}
             minCohortSize={minCohortSize}
           />
           <CohortTable
             title="First Qualified-Watch Cohorts"
             description="Grouped by first qualified watch date; isolates true playback retention."
-            rows={data?.cohorts.firstQualifiedWatchCohorts ?? []}
+            rows={matchingData?.cohorts.firstQualifiedWatchCohorts ?? []}
             minCohortSize={minCohortSize}
           />
         </div>
@@ -448,16 +470,18 @@ export function WatchRetentionSection({
         title="Watch Journey Funnel"
         description="Impression → Open → Playback Start → First Frame → Meaningful Watch → Qualified Watch → Return Day."
         actions={
-          data?.watchFunnel && data.watchFunnel.byEntryPoint.length > 0 ? (
+          matchingData?.watchFunnel && matchingData.watchFunnel.byEntryPoint.length > 0 ? (
             <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)]">
               <span>Entry point</span>
               <select
                 value={selectedEntryPoint}
-                onChange={(e) => setSelectedEntryPoint(e.target.value)}
+                onChange={(e) =>
+                  setEntryPointSelection({ range, entryPoint: e.target.value })
+                }
                 className="min-h-[34px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
               >
                 <option value="all">All entry points</option>
-                {data.watchFunnel.byEntryPoint.map((ep) => (
+                {matchingData.watchFunnel.byEntryPoint.map((ep) => (
                   <option key={ep.entryPoint} value={ep.entryPoint}>
                     {ep.label}
                   </option>
@@ -574,8 +598,24 @@ export function WatchRetentionSection({
                 }
               />
               <MetricTile
-                label="Rebuffer Rate"
-                value={formatRateOrNA(playback.rebuffering?.rebufferRate)}
+                label={
+                  playback.rebuffering?.rebufferRate != null
+                    ? "Rebuffer Rate"
+                    : playback.rebuffering?.rebufferEvents != null
+                      ? "Rebuffer Events"
+                      : playback.rebuffering?.sessionsWithRebuffer != null
+                        ? "Sessions w/ Rebuffer"
+                        : "Rebuffer Rate"
+                }
+                value={
+                  playback.rebuffering?.rebufferRate != null
+                    ? formatRateOrNA(playback.rebuffering.rebufferRate)
+                    : playback.rebuffering?.rebufferEvents != null
+                      ? formatCountOrNA(playback.rebuffering.rebufferEvents)
+                      : playback.rebuffering?.sessionsWithRebuffer != null
+                        ? formatCountOrNA(playback.rebuffering.sessionsWithRebuffer)
+                        : "N/A"
+                }
                 subtext={
                   playback.rebuffering?.avgRebufferDurationMs != null
                     ? `Avg duration ${formatLatencyMs(playback.rebuffering.avgRebufferDurationMs)}`
@@ -1181,7 +1221,7 @@ export function WatchRetentionSection({
                               <td className="py-2 pr-3 font-mono-meta">
                                 {arm.suppressed || arm.sampleSize == null ? (
                                   <StatusBadge tone="warning">
-                                    Suppressed (&lt;{MIN_COHORT_SIZE_DEFAULT})
+                                    Suppressed (&lt;{arm.minCohortSize ?? minCohortSize})
                                   </StatusBadge>
                                 ) : (
                                   arm.sampleSize.toLocaleString("en-US")
@@ -1190,7 +1230,7 @@ export function WatchRetentionSection({
                               <td className="py-2 pr-3 font-mono-meta">
                                 {arm.suppressed ? (
                                   <StatusBadge tone="warning">
-                                    Suppressed (&lt;{MIN_COHORT_SIZE_DEFAULT})
+                                    Suppressed (&lt;{arm.minCohortSize ?? minCohortSize})
                                   </StatusBadge>
                                 ) : (
                                   formatRateOrNA(arm.primaryRate)

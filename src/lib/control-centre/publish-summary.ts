@@ -297,19 +297,31 @@ export function summarizePendingConfigChanges(
   // 6. Analytics & Data Collection settings
   const prevAnalytics = published.analytics ?? { collectionEnabled: true, pausedReason: "" };
   const nextAnalytics = draft.analytics ?? { collectionEnabled: true, pausedReason: "" };
-  if (
-    Boolean(prevAnalytics.collectionEnabled) !== Boolean(nextAnalytics.collectionEnabled) ||
-    (prevAnalytics.pausedReason || "") !== (nextAnalytics.pausedReason || "")
-  ) {
+  const prevCollectionEnabled = prevAnalytics.collectionEnabled ?? true;
+  const nextCollectionEnabled = nextAnalytics.collectionEnabled ?? true;
+  const analyticsToggleChanged = prevCollectionEnabled !== nextCollectionEnabled;
+  const analyticsReasonChanged =
+    (prevAnalytics.pausedReason || "") !== (nextAnalytics.pausedReason || "");
+  if (analyticsToggleChanged || analyticsReasonChanged) {
     items.push({
       category: "Analytics",
-      title: nextAnalytics.collectionEnabled
-        ? "Resuming built-in product analytics"
-        : "Pausing built-in product analytics globally",
-      effect: nextAnalytics.collectionEnabled
-        ? "Android installations and the backend analytics ingestion endpoint will accept standard product and reliability signals."
-        : `Pauses analytics ingestion on the backend${nextAnalytics.pausedReason ? ` (${nextAnalytics.pausedReason})` : ""} while keeping all app features running normally.`,
-      tone: nextAnalytics.collectionEnabled ? "success" : "warning",
+      title: analyticsToggleChanged
+        ? nextCollectionEnabled
+          ? "Resuming built-in product analytics"
+          : "Pausing built-in product analytics globally"
+        : "Updating analytics settings",
+      effect: analyticsToggleChanged
+        ? nextCollectionEnabled
+          ? "Android installations and the backend analytics ingestion endpoint will accept standard product and reliability signals."
+          : `Pauses analytics ingestion on the backend${nextAnalytics.pausedReason ? ` (${nextAnalytics.pausedReason})` : ""} while keeping all app features running normally.`
+        : nextAnalytics.pausedReason
+          ? `Updates analytics pause reason (${nextAnalytics.pausedReason}).`
+          : "Clears analytics pause reason.",
+      tone: analyticsToggleChanged
+        ? nextCollectionEnabled
+          ? "success"
+          : "warning"
+        : "neutral",
     });
   }
 

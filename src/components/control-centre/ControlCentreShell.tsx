@@ -306,6 +306,7 @@ export function ControlCentreShell({
 }: ControlCentreShellProps) {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [principal, setPrincipal] = useState<AdminPrincipal | null>(null);
+  const principalUid = principal?.uid ?? null;
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [activeSection, setActiveSection] = useState<AdminSectionId>("overview");
@@ -418,6 +419,10 @@ export function ControlCentreShell({
   const statusAutoRefreshInFlightRef = useRef<boolean>(false);
   const lastEiFetchAtRef = useRef<number>(0);
   const staleWorkspaceKeyRef = useRef<string | null>(null);
+  const workspaceReqSeqRef = useRef<number>(0);
+  const workspaceAbortRef = useRef<AbortController | null>(null);
+  const openPublishInFlightRef = useRef<boolean>(false);
+  const watchRetentionMinCohortRef = useRef<number | undefined>(undefined);
   const analyticsReqSeqRef = useRef<number>(0);
   const analyticsAbortRef = useRef<AbortController | null>(null);
   const installsReqSeqRef = useRef<number>(0);
@@ -445,14 +450,33 @@ export function ControlCentreShell({
   }, []);
 
   const clearSessionAndWorkspace = useCallback((message: string | null = null) => {
+    workspaceReqSeqRef.current += 1;
+    workspaceAbortRef.current?.abort();
+    workspaceAbortRef.current = null;
+    analyticsReqSeqRef.current += 1;
     analyticsAbortRef.current?.abort();
+    analyticsAbortRef.current = null;
+    installsReqSeqRef.current += 1;
     installsAbortRef.current?.abort();
+    installsAbortRef.current = null;
+    trafficReqSeqRef.current += 1;
     trafficAbortRef.current?.abort();
+    trafficAbortRef.current = null;
     trafficInFlightRef.current = false;
+    statusReqSeqRef.current += 1;
     statusAbortRef.current?.abort();
+    statusAbortRef.current = null;
+    notifReqSeqRef.current += 1;
     notifAbortRef.current?.abort();
+    notifAbortRef.current = null;
+    watchRetentionReqSeqRef.current += 1;
     watchRetentionAbortRef.current?.abort();
+    watchRetentionAbortRef.current = null;
+    watchRetentionMinCohortRef.current = undefined;
+    eiReqSeqRef.current += 1;
     eiAbortRef.current?.abort();
+    eiAbortRef.current = null;
+    openPublishInFlightRef.current = false;
     pollBackoffRef.current = {};
     lastAnalyticsFetchAtRef.current = 0;
     lastTrafficFetchAtRef.current = 0;
@@ -484,6 +508,32 @@ export function ControlCentreShell({
     setValidationResult(null);
     setValidationErrors([]);
     setBannerMessage(null);
+    setPublishModalOpen(false);
+    setCommandPaletteOpen(false);
+    setMobileNavOpen(false);
+    setPendingLeaveTarget(null);
+    setPendingSectionAfterPublish(null);
+    setAnalyticsError(null);
+    setInstallsError(null);
+    setTrafficError(null);
+    setStatusError(null);
+    setStatusRefreshNote(null);
+    setTestAlertResult(null);
+    setNotifError(null);
+    setWatchRetentionError(null);
+    setEiError(null);
+    setCatalogActionMessage(null);
+    setReleasesError(null);
+    setAnalyticsLoading(false);
+    setInstallsLoading(false);
+    setTrafficLoading(false);
+    setStatusLoading(false);
+    setNotifLoading(false);
+    setWatchRetentionLoading(false);
+    setEiLoading(false);
+    setLoadingWorkspace(false);
+    setReleasesLoading(false);
+    setCheckingAuth(false);
     setUsingStaleWorkspace(false);
     setWorkspaceReadyUid(null);
     setAuthError(message);
@@ -492,7 +542,7 @@ export function ControlCentreShell({
 
   const triggerStatusRefresh = useCallback(
     async (range: StatusRange, force = false, silent = false) => {
-      if (!principal || statusAutoRefreshInFlightRef.current) return;
+      if (!principalUid || statusAutoRefreshInFlightRef.current) return;
       statusAutoRefreshInFlightRef.current = true;
       if (!silent) {
         setStatusRefreshing(true);
@@ -525,11 +575,11 @@ export function ControlCentreShell({
         if (!silent) setStatusRefreshing(false);
       }
     },
-    [principal, clearSessionAndWorkspace]
+    [principalUid, clearSessionAndWorkspace]
   );
 
   const handleSendTestWhatsAppAlert = useCallback(async () => {
-    if (!principal || sendingTestAlert) return;
+    if (!principalUid || sendingTestAlert) return;
     setSendingTestAlert(true);
     setTestAlertResult(null);
     try {
@@ -548,11 +598,17 @@ export function ControlCentreShell({
     } finally {
       setSendingTestAlert(false);
     }
-  }, [principal, sendingTestAlert, clearSessionAndWorkspace]);
+  }, [principalUid, sendingTestAlert, clearSessionAndWorkspace]);
 
   const loadSystemStatus = useCallback(
-    async (range: StatusRange, silent = false, allowAutoRefresh = true) => {
-      if (!principal) return;
+    async (
+      range: StatusRange,
+      silent = false,
+      allowAutoRefresh = true,
+      forceRefresh = false
+    ) => {
+      if (!principalUid) return;
+      if (isPollBackedOff("status", silent, forceRefresh)) return;
       if (statusAbortRef.current) {
         statusAbortRef.current.abort();
       }
@@ -565,7 +621,7 @@ export function ControlCentreShell({
           `status/overview?range=${encodeURIComponent(range)}`,
           { signal: controller.signal }
         );
-        if (seq !== statusReqSeqRef.current) return;
+        if (seq !== statusReqSeqRef.current || controller.signal.aborted) return;
         recordPollSuccess("status");
         setStatusData(res);
         setStatusError(null);
@@ -584,17 +640,22 @@ export function ControlCentreShell({
         }
       } finally {
         if (seq === statusReqSeqRef.current) {
-          lastStatusFetchAtRef.current = Date.now();
-          if (!silent) setStatusLoading(false);
+          if (statusAbortRef.current === controller) {
+            statusAbortRef.current = null;
+          }
+          if (!controller.signal.aborted) {
+            lastStatusFetchAtRef.current = Date.now();
+          }
+          setStatusLoading(false);
         }
       }
     },
-    [principal, triggerStatusRefresh, clearSessionAndWorkspace, recordPollSuccess, recordPollFailure]
+    [principalUid, triggerStatusRefresh, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
   );
 
   const loadAnalytics = useCallback(
     async (range: AnalyticsRange, silent = false, forceRefresh = false) => {
-      if (!principal) return;
+      if (!principalUid) return;
       if (isPollBackedOff("analytics", silent, forceRefresh)) return;
       if (analyticsAbortRef.current) {
         analyticsAbortRef.current.abort();
@@ -609,7 +670,7 @@ export function ControlCentreShell({
           `analytics/overview?range=${encodeURIComponent(range)}${refreshParam}`,
           { signal: controller.signal }
         );
-        if (seq !== analyticsReqSeqRef.current) return;
+        if (seq !== analyticsReqSeqRef.current || controller.signal.aborted) return;
         recordPollSuccess("analytics");
         setAnalyticsData(res);
         setAnalyticsError(null);
@@ -625,12 +686,17 @@ export function ControlCentreShell({
         }
       } finally {
         if (seq === analyticsReqSeqRef.current) {
-          lastAnalyticsFetchAtRef.current = Date.now();
-          if (!silent) setAnalyticsLoading(false);
+          if (analyticsAbortRef.current === controller) {
+            analyticsAbortRef.current = null;
+          }
+          if (!controller.signal.aborted) {
+            lastAnalyticsFetchAtRef.current = Date.now();
+          }
+          setAnalyticsLoading(false);
         }
       }
     },
-    [principal, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
   );
 
   const loadAnalyticsInstalls = useCallback(
@@ -639,7 +705,7 @@ export function ControlCentreShell({
       silent = false,
       forceRefresh = false
     ) => {
-      if (!principal) return;
+      if (!principalUid) return;
       if (isPollBackedOff("installs", silent, forceRefresh)) return;
       if (installsAbortRef.current) {
         installsAbortRef.current.abort();
@@ -654,7 +720,7 @@ export function ControlCentreShell({
           `analytics/installs?range=${encodeURIComponent(range)}${refreshParam}`,
           { signal: controller.signal }
         );
-        if (seq !== installsReqSeqRef.current) return;
+        if (seq !== installsReqSeqRef.current || controller.signal.aborted) return;
         recordPollSuccess("installs");
         setInstallsData(res);
         setInstallsError(null);
@@ -669,10 +735,15 @@ export function ControlCentreShell({
           setInstallsError(normalized.message);
         }
       } finally {
-        if (seq === installsReqSeqRef.current && !silent) setInstallsLoading(false);
+        if (seq === installsReqSeqRef.current) {
+          if (installsAbortRef.current === controller) {
+            installsAbortRef.current = null;
+          }
+          setInstallsLoading(false);
+        }
       }
     },
-    [principal, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
   );
 
   const loadTraffic = useCallback(
@@ -681,7 +752,7 @@ export function ControlCentreShell({
       environment: TrafficEnvironment,
       opts: { silent?: boolean; force?: boolean; refresh?: boolean } = {}
     ) => {
-      if (!principal) return;
+      if (!principalUid) return;
       const { silent = false, force = false, refresh = false } = opts;
       // Avoid overlapping poll ticks or hammering a throttled/degraded backend.
       if (silent && (trafficInFlightRef.current || isPollBackedOff("traffic"))) return;
@@ -698,7 +769,7 @@ export function ControlCentreShell({
           buildTrafficOverviewPath(range, environment, refresh),
           { signal: controller.signal }
         );
-        if (seq !== trafficReqSeqRef.current) return;
+        if (seq !== trafficReqSeqRef.current || controller.signal.aborted) return;
         recordPollSuccess("traffic");
         setTrafficData(res);
         setTrafficError(null);
@@ -714,18 +785,24 @@ export function ControlCentreShell({
         }
       } finally {
         if (seq === trafficReqSeqRef.current) {
-          lastTrafficFetchAtRef.current = Date.now();
+          if (trafficAbortRef.current === controller) {
+            trafficAbortRef.current = null;
+          }
+          if (!controller.signal.aborted) {
+            lastTrafficFetchAtRef.current = Date.now();
+          }
           trafficInFlightRef.current = false;
-          if (!silent) setTrafficLoading(false);
+          setTrafficLoading(false);
         }
       }
     },
-    [principal, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
   );
 
   const loadNotifications = useCallback(
     async (range: NotificationsRange, silent = false, forceRefresh = false) => {
-      if (!principal) return;
+      if (!principalUid) return;
+      if (isPollBackedOff("notifications", silent, forceRefresh)) return;
       if (notifAbortRef.current) {
         notifAbortRef.current.abort();
       }
@@ -739,7 +816,8 @@ export function ControlCentreShell({
           `notifications/overview?range=${encodeURIComponent(range)}${refreshParam}`,
           { signal: controller.signal }
         );
-        if (seq !== notifReqSeqRef.current) return;
+        if (seq !== notifReqSeqRef.current || controller.signal.aborted) return;
+        recordPollSuccess("notifications");
         setNotifData(res);
         setNotifError(null);
       } catch (err) {
@@ -749,18 +827,24 @@ export function ControlCentreShell({
         if (normalized.isAuthError) {
           clearSessionAndWorkspace(normalized.message);
         } else {
+          recordPollFailure("notifications", normalized);
           setNotifError(normalized.message);
         }
       } finally {
-        if (seq === notifReqSeqRef.current && !silent) setNotifLoading(false);
+        if (seq === notifReqSeqRef.current) {
+          if (notifAbortRef.current === controller) {
+            notifAbortRef.current = null;
+          }
+          setNotifLoading(false);
+        }
       }
     },
-    [principal, clearSessionAndWorkspace]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
   );
 
   const loadWatchRetention = useCallback(
     async (range: WatchRetentionRange, silent = false, forceRefresh = false) => {
-      if (!principal) return;
+      if (!principalUid) return;
       if (silent && !forceRefresh && watchRetentionAbortRef.current) return;
       if (isPollBackedOff("watch-retention", silent, forceRefresh)
           && isPollBackedOff("experiments", silent, forceRefresh)) return;
@@ -787,8 +871,12 @@ export function ControlCentreShell({
           return;
         }
 
+        let effectiveMinCohortSize = watchRetentionMinCohortRef.current;
         if (overview && "data" in overview) {
-          setWatchRetentionData(normalizeWatchRetentionOverview(overview.data, range));
+          const normalizedOverview = normalizeWatchRetentionOverview(overview.data, range);
+          effectiveMinCohortSize = normalizedOverview.dataQuality.minCohortSize;
+          watchRetentionMinCohortRef.current = effectiveMinCohortSize;
+          setWatchRetentionData(normalizedOverview);
           setWatchRetentionError(null);
         } else if (overviewError) {
           setWatchRetentionError(overviewError.message);
@@ -797,7 +885,7 @@ export function ControlCentreShell({
         if (experiments && "data" in experiments) {
           setWatchRetentionExperiments({
             range,
-            items: normalizeExperimentsResponse(experiments.data).items,
+            items: normalizeExperimentsResponse(experiments.data, effectiveMinCohortSize).items,
             error: null,
           });
         } else if (experimentsError) {
@@ -809,18 +897,22 @@ export function ControlCentreShell({
         }
       } finally {
         if (seq === watchRetentionReqSeqRef.current) {
-          watchRetentionAbortRef.current = null;
-          lastWatchRetentionFetchAtRef.current = Date.now();
+          if (watchRetentionAbortRef.current === controller) {
+            watchRetentionAbortRef.current = null;
+          }
+          if (!controller.signal.aborted) {
+            lastWatchRetentionFetchAtRef.current = Date.now();
+          }
           setWatchRetentionLoading(false);
         }
       }
     },
-    [principal, clearSessionAndWorkspace, isPollBackedOff]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff]
   );
 
   const loadEiOverview = useCallback(
     async (silent = false, forceRefresh = false) => {
-      if (!principal) return;
+      if (!principalUid) return;
       if (silent && !forceRefresh && eiAbortRef.current) return;
       if (isPollBackedOff("ei", silent, forceRefresh)) return;
       if (eiAbortRef.current) {
@@ -835,7 +927,7 @@ export function ControlCentreShell({
         const ovRes = await adminFetch<EiAdminOverview>(`ei/overview${refreshParam}`, {
           signal: controller.signal,
         });
-        if (seq !== eiReqSeqRef.current) return;
+        if (seq !== eiReqSeqRef.current || controller.signal.aborted) return;
         recordPollSuccess("ei");
         setEiData(ovRes);
 
@@ -859,7 +951,7 @@ export function ControlCentreShell({
             recordPollFailure("eiCatalogStatus", norm);
             return null;
           });
-          if (seq !== eiReqSeqRef.current) return;
+          if (seq !== eiReqSeqRef.current || controller.signal.aborted) return;
           if (catRes) {
             recordPollSuccess("eiCatalogStatus");
             setEiCatalogStatus(catRes);
@@ -883,17 +975,21 @@ export function ControlCentreShell({
         }
       } finally {
         if (seq === eiReqSeqRef.current) {
-          eiAbortRef.current = null;
-          lastEiFetchAtRef.current = Date.now();
+          if (eiAbortRef.current === controller) {
+            eiAbortRef.current = null;
+          }
+          if (!controller.signal.aborted) {
+            lastEiFetchAtRef.current = Date.now();
+          }
           setEiLoading(false);
         }
       }
     },
-    [principal, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
   );
 
   const handleTriggerCatalogSync = useCallback(async () => {
-    if (!principal || catalogSyncing) return;
+    if (!principalUid || catalogSyncing) return;
     setCatalogSyncing(true);
     setCatalogActionMessage(null);
     try {
@@ -913,10 +1009,10 @@ export function ControlCentreShell({
     } finally {
       setCatalogSyncing(false);
     }
-  }, [principal, catalogSyncing, loadEiOverview, clearSessionAndWorkspace]);
+  }, [principalUid, catalogSyncing, loadEiOverview, clearSessionAndWorkspace]);
 
   const handleMigrateCatalog = useCallback(async () => {
-    if (!principal || catalogSyncing) return;
+    if (!principalUid || catalogSyncing) return;
     setCatalogSyncing(true);
     setCatalogActionMessage(null);
     try {
@@ -938,174 +1034,199 @@ export function ControlCentreShell({
     } finally {
       setCatalogSyncing(false);
     }
-  }, [principal, catalogSyncing, loadEiOverview, clearSessionAndWorkspace]);
+  }, [principalUid, catalogSyncing, loadEiOverview, clearSessionAndWorkspace]);
 
-  const loadWorkspace = useCallback(async (withSpinner = false) => {
-    if (withSpinner) setLoadingWorkspace(true);
-    setReleasesLoading(true);
-    try {
-      const me = await adminFetch<AdminPrincipal>("me");
-      const staleKey = `laterbox-cc-stale-workspace-v1:${me.uid}`;
-      staleWorkspaceKeyRef.current = staleKey;
-      setPrincipal(me);
+  const loadWorkspace = useCallback(
+    async (withSpinner = false, options?: { silentAuthProbe?: boolean }) => {
+      workspaceAbortRef.current?.abort();
+      const seq = ++workspaceReqSeqRef.current;
+      const controller = new AbortController();
+      workspaceAbortRef.current = controller;
+      const signal = controller.signal;
 
-      // Wave 1: Load core workspace state first so UI renders immediately without competing with secondary lists/releases.
-      const [ovRes, catRes, pubRes] = await Promise.allSettled([
-        adminFetch<AdminOverview>("overview"),
-        adminFetch<CapabilitiesCatalog>("capabilities"),
-        adminFetch<PublishedConfigRecord>("published"),
-      ]);
+      if (withSpinner) setLoadingWorkspace(true);
+      setReleasesLoading(true);
+      try {
+        const me = await adminFetch<AdminPrincipal>("me", { signal });
+        if (seq !== workspaceReqSeqRef.current || signal.aborted) return;
 
-      const wave1Settled = [ovRes, catRes, pubRes];
-      const wave1AuthFailure = wave1Settled.find(
-        (r): r is PromiseRejectedResult =>
-          r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
-      );
-      if (wave1AuthFailure) {
-        clearSessionAndWorkspace(normalizeThrownError(wave1AuthFailure.reason).message);
-        return;
-      }
+        const staleKey = `laterbox-cc-stale-workspace-v1:${me.uid}`;
+        staleWorkspaceKeyRef.current = staleKey;
+        setPrincipal(me);
 
-      if (catRes.status === "fulfilled") {
-        setCatalog(catRes.value);
-      }
+        // Wave 1: Load core workspace state first so UI renders immediately without competing with secondary lists/releases.
+        const [ovRes, catRes, pubRes] = await Promise.allSettled([
+          adminFetch<AdminOverview>("overview", { signal }),
+          adminFetch<CapabilitiesCatalog>("capabilities", { signal }),
+          adminFetch<PublishedConfigRecord>("published", { signal }),
+        ]);
+        if (seq !== workspaceReqSeqRef.current || signal.aborted) return;
 
-      let ovValue = ovRes.status === "fulfilled" ? ovRes.value : null;
-      let pubValue = pubRes.status === "fulfilled" ? pubRes.value : null;
-      let usedStaleFallback = false;
-
-      if (ovValue && pubValue) {
-        try {
-          localStorage.setItem(
-            staleKey,
-            JSON.stringify({ savedAt: Date.now(), overview: ovValue, published: pubValue })
-          );
-        } catch {
-          // ignore storage quota errors
-        }
-      } else if (!ovValue || !pubValue) {
-        try {
-          const raw = localStorage.getItem(staleKey);
-          if (raw) {
-            const parsed = JSON.parse(raw) as { savedAt?: number; overview?: AdminOverview; published?: PublishedConfigRecord };
-            const isFresh =
-              typeof parsed.savedAt === "number" &&
-              Date.now() - parsed.savedAt >= 0 &&
-              Date.now() - parsed.savedAt <= 24 * 60 * 60 * 1000;
-            const cachedMatchesLive =
-              isFresh &&
-              parsed.overview &&
-              parsed.published &&
-              parsed.overview.publishedRevision === parsed.published.revision;
-            if (cachedMatchesLive) {
-              if (!ovValue && parsed.overview && (!pubValue || pubValue.revision === parsed.overview.publishedRevision)) {
-                ovValue = parsed.overview;
-                usedStaleFallback = true;
-              }
-              if (!pubValue && parsed.published && (!ovValue || ovValue.publishedRevision === parsed.published.revision)) {
-                pubValue = parsed.published;
-                usedStaleFallback = true;
-              }
-            }
-          }
-        } catch {
-          // ignore corrupt storage
-        }
-      }
-
-      setUsingStaleWorkspace(usedStaleFallback);
-      if (ovValue) setOverview(ovValue);
-      if (pubValue) {
-        setPublished(pubValue);
-        setDraftConfig(structuredClone(pubValue.config));
-      }
-      setCheckingAuth(false);
-      setLoadingWorkspace(false);
-      setWorkspaceReadyUid(me.uid);
-
-      // Wave 2: Load history, audit log, and release catalogue after core workspace resolves.
-      const [revRes, audRes, relRes] = await Promise.allSettled([
-        adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30"),
-        adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50"),
-        adminFetch<ReleaseCatalogueResponse>("releases"),
-      ]);
-
-      const wave2AuthFailure =
-        [revRes, audRes].find(
+        const wave1Settled = [ovRes, catRes, pubRes];
+        const wave1AuthFailure = wave1Settled.find(
           (r): r is PromiseRejectedResult =>
             r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
-        ) ??
-        (relRes.status === "rejected" && normalizeThrownError(relRes.reason).status === 401
-          ? relRes
-          : undefined);
-      if (wave2AuthFailure) {
-        clearSessionAndWorkspace(normalizeThrownError(wave2AuthFailure.reason).message);
-        return;
-      }
-
-      if (relRes.status === "fulfilled" && Array.isArray(relRes.value.releases)) {
-        setReleases(relRes.value.releases);
-        setReleasesError(null);
-      } else if (relRes.status === "rejected") {
-        setReleasesError(
-          normalizeThrownError(relRes.reason, "Failed loading GitHub Android release metadata.").message
         );
-      }
-      if (revRes.status === "fulfilled") {
-        setRevisions(revRes.value.revisions || []);
-      }
-      if (audRes.status === "fulfilled") {
-        setAuditEvents(audRes.value.events || []);
-      }
+        if (wave1AuthFailure) {
+          clearSessionAndWorkspace(normalizeThrownError(wave1AuthFailure.reason).message);
+          return;
+        }
 
-      const settled = [ovRes, catRes, pubRes, revRes, audRes];
-      const firstFailure = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
-      if (firstFailure) {
-        const normalized = normalizeThrownError(firstFailure.reason, "Some Control Centre data could not be loaded.");
-        setBannerMessage({
-          kind: normalized.isQuotaError ? "warning" : "danger",
-          title: usedStaleFallback
-            ? "Showing cached configuration (live Firestore unavailable)"
-            : "Partial Control Centre load failure",
-          text: usedStaleFallback
-            ? `${normalized.message} Non-Firestore tools remain available; publishing and rollback are disabled until Firestore recovers.`
-            : normalized.message,
-        });
-      } else {
-        setValidationErrors([]);
-        setValidationResult(null);
+        if (catRes.status === "fulfilled") {
+          setCatalog(catRes.value);
+        }
+
+        let ovValue = ovRes.status === "fulfilled" ? ovRes.value : null;
+        let pubValue = pubRes.status === "fulfilled" ? pubRes.value : null;
+        let usedStaleFallback = false;
+
+        if (ovValue && pubValue) {
+          try {
+            localStorage.setItem(
+              staleKey,
+              JSON.stringify({ savedAt: Date.now(), overview: ovValue, published: pubValue })
+            );
+          } catch {
+            // ignore storage quota errors
+          }
+        } else if (!ovValue || !pubValue) {
+          try {
+            const raw = localStorage.getItem(staleKey);
+            if (raw) {
+              const parsed = JSON.parse(raw) as { savedAt?: number; overview?: AdminOverview; published?: PublishedConfigRecord };
+              const isFresh =
+                typeof parsed.savedAt === "number" &&
+                Date.now() - parsed.savedAt >= 0 &&
+                Date.now() - parsed.savedAt <= 24 * 60 * 60 * 1000;
+              const cachedMatchesLive =
+                isFresh &&
+                parsed.overview &&
+                parsed.published &&
+                parsed.overview.publishedRevision === parsed.published.revision;
+              if (cachedMatchesLive) {
+                if (!ovValue && parsed.overview && (!pubValue || pubValue.revision === parsed.overview.publishedRevision)) {
+                  ovValue = parsed.overview;
+                  usedStaleFallback = true;
+                }
+                if (!pubValue && parsed.published && (!ovValue || ovValue.publishedRevision === parsed.published.revision)) {
+                  pubValue = parsed.published;
+                  usedStaleFallback = true;
+                }
+              }
+            }
+          } catch {
+            // ignore corrupt storage
+          }
+        }
+
+        setUsingStaleWorkspace(usedStaleFallback);
+        if (ovValue) setOverview(ovValue);
+        if (pubValue) {
+          setPublished(pubValue);
+          setDraftConfig(structuredClone(pubValue.config));
+        }
+        setCheckingAuth(false);
+        setLoadingWorkspace(false);
+        setWorkspaceReadyUid(me.uid);
+
+        // Wave 2: Load history, audit log, and release catalogue after core workspace resolves.
+        const [revRes, audRes, relRes] = await Promise.allSettled([
+          adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30", { signal }),
+          adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50", { signal }),
+          adminFetch<ReleaseCatalogueResponse>("releases", { signal }),
+        ]);
+        if (seq !== workspaceReqSeqRef.current || signal.aborted) return;
+
+        const wave2AuthFailure =
+          [revRes, audRes].find(
+            (r): r is PromiseRejectedResult =>
+              r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
+          ) ??
+          (relRes.status === "rejected" && normalizeThrownError(relRes.reason).status === 401
+            ? relRes
+            : undefined);
+        if (wave2AuthFailure) {
+          clearSessionAndWorkspace(normalizeThrownError(wave2AuthFailure.reason).message);
+          return;
+        }
+
+        if (relRes.status === "fulfilled" && Array.isArray(relRes.value.releases)) {
+          setReleases(relRes.value.releases);
+          setReleasesError(null);
+        } else if (relRes.status === "rejected") {
+          setReleasesError(
+            normalizeThrownError(relRes.reason, "Failed loading GitHub Android release metadata.").message
+          );
+        }
+        if (revRes.status === "fulfilled") {
+          setRevisions(revRes.value.revisions || []);
+        }
+        if (audRes.status === "fulfilled") {
+          setAuditEvents(audRes.value.events || []);
+        }
+
+        const settled = [ovRes, catRes, pubRes, revRes, audRes];
+        const firstFailure = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+        if (firstFailure) {
+          const normalized = normalizeThrownError(firstFailure.reason, "Some Control Centre data could not be loaded.");
+          setBannerMessage({
+            kind: normalized.isQuotaError ? "warning" : "danger",
+            title: usedStaleFallback
+              ? "Showing cached configuration (live Firestore unavailable)"
+              : "Partial Control Centre load failure",
+            text: usedStaleFallback
+              ? `${normalized.message} Non-Firestore tools remain available; publishing and rollback are disabled until Firestore recovers.`
+              : normalized.message,
+          });
+        } else {
+          setValidationErrors([]);
+          setValidationResult(null);
+        }
+        setPendingLeaveTarget(null);
+        setPendingSectionAfterPublish(null);
+        setAuthError(null);
+      } catch (err) {
+        if (seq !== workspaceReqSeqRef.current || signal.aborted) return;
+        if (err instanceof Error && err.name === "AbortError") return;
+        const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
+        if (normalized.isAuthError) {
+          // Only the initial unauthenticated mount probe suppresses the 401 banner;
+          // post-login verification and mid-session reloads always surface auth errors.
+          clearSessionAndWorkspace(options?.silentAuthProbe ? null : normalized.message);
+        } else {
+          setBannerMessage({
+            kind: normalized.isQuotaError ? "warning" : "danger",
+            title: "Unable to load Control Centre settings",
+            text: normalized.message,
+          });
+        }
+      } finally {
+        if (seq === workspaceReqSeqRef.current) {
+          if (workspaceAbortRef.current === controller) {
+            workspaceAbortRef.current = null;
+          }
+          setReleasesLoading(false);
+          setCheckingAuth(false);
+          setLoadingWorkspace(false);
+        }
       }
-      setPendingLeaveTarget(null);
-      setPendingSectionAfterPublish(null);
-      setAuthError(null);
-    } catch (err) {
-      const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
-      if (normalized.isAuthError) {
-        clearSessionAndWorkspace(normalized.message);
-      } else {
-        setBannerMessage({
-          kind: normalized.isQuotaError ? "warning" : "danger",
-          title: "Unable to load Control Centre settings",
-          text: normalized.message,
-        });
-      }
-    } finally {
-      setReleasesLoading(false);
-      setCheckingAuth(false);
-      setLoadingWorkspace(false);
-    }
-  }, [clearSessionAndWorkspace]);
+    },
+    [clearSessionAndWorkspace]
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadWorkspace(false);
+      void loadWorkspace(false, { silentAuthProbe: true });
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      workspaceAbortRef.current?.abort();
+    };
   }, [loadWorkspace]);
 
   // Fetch Live Analytics on Overview, Analytics, and Version Policy; poll every 300s on Overview & Analytics
   useEffect(() => {
-    if (!principal || !workspaceReady) return;
+    if (!principalUid || !workspaceReady) return;
     if (activeSection !== "overview" && activeSection !== "analytics" && activeSection !== "version") return;
     const initialTimer = window.setTimeout(() => {
       void loadAnalytics(analyticsRange, false);
@@ -1114,6 +1235,7 @@ export function ControlCentreShell({
     if (activeSection !== "analytics" && activeSection !== "overview") {
       return () => {
         window.clearTimeout(initialTimer);
+        analyticsAbortRef.current?.abort();
       };
     }
 
@@ -1137,12 +1259,13 @@ export function ControlCentreShell({
       window.clearTimeout(initialTimer);
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
+      analyticsAbortRef.current?.abort();
     };
-  }, [principal, workspaceReady, activeSection, analyticsRange, loadAnalytics]);
+  }, [principalUid, workspaceReady, activeSection, analyticsRange, loadAnalytics]);
 
   // Fetch daily installation history on Overview & Analytics (aligned to same 660s poll interval)
   useEffect(() => {
-    if (!principal || !workspaceReady) return;
+    if (!principalUid || !workspaceReady) return;
     if (activeSection !== "overview" && activeSection !== "analytics") return;
     const initialTimer = window.setTimeout(() => {
       void loadAnalyticsInstalls(installsRange, false);
@@ -1157,18 +1280,23 @@ export function ControlCentreShell({
     return () => {
       window.clearTimeout(initialTimer);
       window.clearInterval(intervalId);
+      installsAbortRef.current?.abort();
     };
-  }, [principal, workspaceReady, activeSection, installsRange, loadAnalyticsInstalls]);
+  }, [principalUid, workspaceReady, activeSection, installsRange, loadAnalyticsInstalls]);
 
   // Fetch & poll Backend Traffic ONLY while viewing the Traffic tab & document is visible (15s interval)
   useEffect(() => {
-    if (!principal || !workspaceReady || activeSection !== "traffic") return;
+    if (!principalUid || !workspaceReady || activeSection !== "traffic") return;
     const initialTimer = window.setTimeout(() => {
       void loadTraffic(trafficRange, trafficEnv, { silent: false, force: true });
     }, 0);
 
     const intervalId = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
+      if (
+        document.visibilityState === "visible" &&
+        !trafficInFlightRef.current &&
+        Date.now() - lastTrafficFetchAtRef.current >= TRAFFIC_POLL_INTERVAL_MS
+      ) {
         void loadTraffic(trafficRange, trafficEnv, { silent: true });
       }
     }, TRAFFIC_POLL_INTERVAL_MS);
@@ -1176,6 +1304,8 @@ export function ControlCentreShell({
     const onVisibility = () => {
       if (
         document.visibilityState === "visible" &&
+        !trafficInFlightRef.current &&
+        lastTrafficFetchAtRef.current > 0 &&
         Date.now() - lastTrafficFetchAtRef.current >= TRAFFIC_POLL_INTERVAL_MS
       ) {
         void loadTraffic(trafficRange, trafficEnv, { silent: true });
@@ -1190,11 +1320,11 @@ export function ControlCentreShell({
       trafficAbortRef.current?.abort();
       trafficInFlightRef.current = false;
     };
-  }, [principal, workspaceReady, activeSection, trafficRange, trafficEnv, loadTraffic]);
+  }, [principalUid, workspaceReady, activeSection, trafficRange, trafficEnv, loadTraffic]);
 
   // Fetch & poll System Status on Overview (24h summary) and System Status page (selected range), 300s interval
   useEffect(() => {
-    if (!principal || !workspaceReady) return;
+    if (!principalUid || !workspaceReady) return;
     if (activeSection !== "overview" && activeSection !== "status") return;
     const effectiveRange: StatusRange = activeSection === "status" ? statusRange : "24h";
     const initialTimer = window.setTimeout(() => {
@@ -1222,12 +1352,13 @@ export function ControlCentreShell({
       window.clearTimeout(initialTimer);
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
+      statusAbortRef.current?.abort();
     };
-  }, [principal, workspaceReady, activeSection, statusRange, loadSystemStatus, isPollBackedOff]);
+  }, [principalUid, workspaceReady, activeSection, statusRange, loadSystemStatus, isPollBackedOff]);
 
   // Fetch & poll EI 3.0 & Model Gateway telemetry on Overview and Intelligence tabs
   useEffect(() => {
-    if (!principal || !workspaceReady || (activeSection !== "intelligence" && activeSection !== "overview")) return;
+    if (!principalUid || !workspaceReady || (activeSection !== "intelligence" && activeSection !== "overview")) return;
     const isFresh =
       lastEiFetchAtRef.current > 0 &&
       Date.now() - lastEiFetchAtRef.current < 60_000;
@@ -1257,20 +1388,24 @@ export function ControlCentreShell({
       if (initialTimer !== null) window.clearTimeout(initialTimer);
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
+      eiAbortRef.current?.abort();
     };
-  }, [principal, workspaceReady, activeSection, loadEiOverview]);
+  }, [principalUid, workspaceReady, activeSection, loadEiOverview]);
 
   useEffect(() => {
-    if (!principal || !workspaceReady || activeSection !== "notifications") return;
+    if (!principalUid || !workspaceReady || activeSection !== "notifications") return;
     const timer = window.setTimeout(() => {
       void loadNotifications(notifRange, false);
     }, 0);
-    return () => window.clearTimeout(timer);
-  }, [principal, workspaceReady, activeSection, notifRange, loadNotifications]);
+    return () => {
+      window.clearTimeout(timer);
+      notifAbortRef.current?.abort();
+    };
+  }, [principalUid, workspaceReady, activeSection, notifRange, loadNotifications]);
 
   // Fetch & poll Watch & Retention metrics aligned to Analytics' 660s cadence
   useEffect(() => {
-    if (!principal || !workspaceReady || activeSection !== "watch-retention") return;
+    if (!principalUid || !workspaceReady || activeSection !== "watch-retention") return;
     const initialTimer = window.setTimeout(() => {
       void loadWatchRetention(watchRetentionRange, false);
     }, 0);
@@ -1295,8 +1430,9 @@ export function ControlCentreShell({
       window.clearTimeout(initialTimer);
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
+      watchRetentionAbortRef.current?.abort();
     };
-  }, [principal, workspaceReady, activeSection, watchRetentionRange, loadWatchRetention]);
+  }, [principalUid, workspaceReady, activeSection, watchRetentionRange, loadWatchRetention]);
 
   // Close mobile drawer on Escape and lock body scroll while open
   useEffect(() => {
@@ -1570,29 +1706,43 @@ export function ControlCentreShell({
   }
 
   async function handleOpenPublishModal() {
-    if (!draftConfig || !dirty || usingStaleWorkspace) return;
-    const [val, latestPub, latestOv] = await Promise.all([
-      handleValidateDraft(true),
-      adminFetch<PublishedConfigRecord>("published").catch(() => null),
-      adminFetch<AdminOverview>("overview").catch(() => null),
-    ]);
-    if (latestOv) setOverview(latestOv);
-    if (latestPub) {
-      if (published && latestPub.revision !== published.revision) {
-        setPublished(latestPub);
-        setBannerMessage({
-          kind: "warning",
-          title: "Live settings changed while you were editing",
-          text: `Another administrator (${latestPub.publishedByEmail || "team member"}) published newer settings while you were editing. Your local edits are still safe — reload the latest revision or review changes before retrying.`,
-          showReload: true,
-        });
-        return;
-      } else {
-        setPublished(latestPub);
-      }
+    if (openPublishInFlightRef.current) return;
+    if (!draftConfig || !dirty || usingStaleWorkspace || validating) {
+      setPendingSectionAfterPublish(null);
+      return;
     }
-    if (val && val.valid) {
-      setPublishModalOpen(true);
+    openPublishInFlightRef.current = true;
+    let opened = false;
+    try {
+      const [val, latestPub, latestOv] = await Promise.all([
+        handleValidateDraft(true),
+        adminFetch<PublishedConfigRecord>("published").catch(() => null),
+        adminFetch<AdminOverview>("overview").catch(() => null),
+      ]);
+      if (latestOv) setOverview(latestOv);
+      if (latestPub) {
+        if (published && latestPub.revision !== published.revision) {
+          setPublished(latestPub);
+          setBannerMessage({
+            kind: "warning",
+            title: "Live settings changed while you were editing",
+            text: `Another administrator (${latestPub.publishedByEmail || "team member"}) published newer settings while you were editing. Your local edits are still safe — reload the latest revision or review changes before retrying.`,
+            showReload: true,
+          });
+          return;
+        } else {
+          setPublished(latestPub);
+        }
+      }
+      if (val && val.valid) {
+        opened = true;
+        setPublishModalOpen(true);
+      }
+    } finally {
+      openPublishInFlightRef.current = false;
+      if (!opened) {
+        setPendingSectionAfterPublish(null);
+      }
     }
   }
 
@@ -1639,14 +1789,30 @@ export function ControlCentreShell({
         adminFetch<AdminOverview>("overview").catch(() => null),
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
         adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
-        loadAnalytics(analyticsRange, true, true),
-        loadEiOverview(true, true),
-        loadNotifications(notifRange, true, true),
-        loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false),
       ]);
       if (ov) setOverview(ov);
       if (revRes) setRevisions(revRes.revisions || []);
       if (audRes) setAuditEvents(audRes.events || []);
+      // Invalidate background panel freshness timestamps and refresh only the active panel non-blocking
+      lastAnalyticsFetchAtRef.current = 0;
+      lastStatusFetchAtRef.current = 0;
+      lastEiFetchAtRef.current = 0;
+      lastWatchRetentionFetchAtRef.current = 0;
+      if (activeSection === "analytics" || activeSection === "overview") {
+        void loadAnalytics(analyticsRange, true, true);
+      }
+      if (activeSection === "intelligence" || activeSection === "overview") {
+        void loadEiOverview(true, true);
+      }
+      if (activeSection === "notifications") {
+        void loadNotifications(notifRange, true, true);
+      }
+      if (activeSection === "watch-retention") {
+        void loadWatchRetention(watchRetentionRange, true, true);
+      }
+      if (activeSection === "status" || activeSection === "overview") {
+        void loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false, true);
+      }
       if (nextTarget) {
         setActiveSection(nextTarget);
       }
@@ -1668,20 +1834,40 @@ export function ControlCentreShell({
           adminFetch<AdminOverview>("overview").catch(() => null),
           adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
           adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
-          loadAnalytics(analyticsRange, true),
-          loadEiOverview(true),
         ]);
         if (latestPub) setPublished(latestPub);
         if (latestOv) setOverview(latestOv);
         if (revRes) setRevisions(revRes.revisions || []);
         if (audRes) setAuditEvents(audRes.events || []);
+        lastAnalyticsFetchAtRef.current = 0;
+        lastStatusFetchAtRef.current = 0;
+        lastEiFetchAtRef.current = 0;
+        lastWatchRetentionFetchAtRef.current = 0;
+        if (activeSection === "analytics" || activeSection === "overview") {
+          void loadAnalytics(analyticsRange, true, true);
+        }
+        if (activeSection === "intelligence" || activeSection === "overview") {
+          void loadEiOverview(true, true);
+        }
+        if (activeSection === "notifications") {
+          void loadNotifications(notifRange, true, true);
+        }
+        if (activeSection === "watch-retention") {
+          void loadWatchRetention(watchRetentionRange, true, true);
+        }
+        if (activeSection === "status" || activeSection === "overview") {
+          void loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false, true);
+        }
         if (draftConfig) {
           const safeConfig = buildPublishSafeConfigPayload(draftConfig, backendSupportsFestive);
           const reval = await adminFetch<DraftValidationResult>("draft/validate", {
             method: "POST",
             body: JSON.stringify({ config: safeConfig }),
           }).catch(() => null);
-          if (reval) setValidationResult(reval);
+          if (reval) {
+            setValidationResult(reval);
+            setValidationErrors(reval.valid ? [] : reval.errors);
+          }
         }
         setBannerMessage({
           kind: "warning",
@@ -1714,13 +1900,26 @@ export function ControlCentreShell({
           summary: "Restored earlier published settings",
         }),
       });
-      await Promise.all([
-        loadWorkspace(false),
-        loadAnalytics(analyticsRange, true, true),
-        loadEiOverview(true, true),
-        loadNotifications(notifRange, true, true),
-        loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false),
-      ]);
+      await loadWorkspace(false);
+      lastAnalyticsFetchAtRef.current = 0;
+      lastStatusFetchAtRef.current = 0;
+      lastEiFetchAtRef.current = 0;
+      lastWatchRetentionFetchAtRef.current = 0;
+      if (activeSection === "analytics" || activeSection === "overview") {
+        void loadAnalytics(analyticsRange, true, true);
+      }
+      if (activeSection === "intelligence" || activeSection === "overview") {
+        void loadEiOverview(true, true);
+      }
+      if (activeSection === "notifications") {
+        void loadNotifications(notifRange, true, true);
+      }
+      if (activeSection === "watch-retention") {
+        void loadWatchRetention(watchRetentionRange, true, true);
+      }
+      if (activeSection === "status" || activeSection === "overview") {
+        void loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false, true);
+      }
       setBannerMessage({
         kind: "success",
         title: "Previous settings restored",
@@ -1749,13 +1948,40 @@ export function ControlCentreShell({
       const resp = await fetch(`/api/auth/session${revokeTokens ? "?revoke=1" : ""}`, {
         method: "DELETE",
       });
-      const body = (await resp.json().catch(() => ({}))) as { revoked?: boolean; warning?: string };
-      await signOutFirebaseClient();
+      const body = (await resp.json().catch(() => ({}))) as {
+        detail?: unknown;
+        revoked?: boolean;
+        warning?: string;
+      };
+      if (!resp.ok) {
+        const normalized = normalizeAdminApiError(
+          resp.status,
+          body,
+          "Could not sign out cleanly. Your session may still be active."
+        );
+        setBannerMessage({
+          kind: "danger",
+          title: "Sign-out failed",
+          text: normalized.message,
+        });
+        return;
+      }
+      await signOutFirebaseClient().catch(() => {});
       const message =
         revokeTokens && body.revoked === false
           ? body.warning || "Signed out locally, but global session revocation did not complete on the backend."
           : null;
       clearSessionAndWorkspace(message);
+    } catch (err) {
+      const normalized = normalizeThrownError(
+        err,
+        "Network error while signing out. Please try again."
+      );
+      setBannerMessage({
+        kind: "danger",
+        title: "Sign-out failed",
+        text: normalized.message,
+      });
     } finally {
       setSigningOut(false);
     }

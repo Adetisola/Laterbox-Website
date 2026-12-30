@@ -305,7 +305,7 @@ export function MaintenanceSection({
                         <span
                           className={`h-4 w-4 shrink-0 rounded-full border flex items-center justify-center ${
                             selected
-                              ? "border-[var(--accent)] bg-[var(--accent)]"
+                              ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]"
                               : "border-[var(--border-strong)]"
                           }`}
                         >
@@ -397,7 +397,7 @@ export function MaintenanceSection({
                       },
                     }))
                   }
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)] rounded"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent-primary)] rounded"
                 />
               </label>
             ) : null}
@@ -461,7 +461,7 @@ export function MaintenanceSection({
                         <span
                           className={`h-3.5 w-3.5 shrink-0 rounded-full border flex items-center justify-center ${
                             selected
-                              ? "border-[var(--accent)] bg-[var(--accent)]"
+                              ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]"
                               : "border-[var(--border-strong)]"
                           }`}
                         >
@@ -690,7 +690,7 @@ export function MaintenanceSection({
                             key={surfaceOpt.id}
                             className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs cursor-pointer transition-colors ${
                               checked
-                                ? "border-[var(--accent)] bg-[var(--surface-primary)] font-medium text-[var(--text-primary)]"
+                                ? "border-[var(--accent-primary)] bg-[var(--surface-primary)] font-medium text-[var(--text-primary)]"
                                 : "border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 text-[var(--text-secondary)]"
                             }`}
                           >
@@ -698,7 +698,7 @@ export function MaintenanceSection({
                               type="checkbox"
                               checked={checked}
                               onChange={() => toggleSurface(surfaceOpt.id)}
-                              className="h-3.5 w-3.5 accent-[var(--accent)] rounded"
+                              className="h-3.5 w-3.5 accent-[var(--accent-primary)] rounded"
                             />
                             <span>{surfaceOpt.label}</span>
                           </label>

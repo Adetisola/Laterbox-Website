@@ -442,6 +442,7 @@ export interface AnalyticsPerformanceItem {
   avgMs: number;
   p95Ms: number | null;
   p95IsApproximate?: boolean;
+  unit?: "ms" | "count";
 }
 
 export interface VersionEnforcementTelemetry {
@@ -1164,6 +1165,7 @@ export interface WatchRetentionFailureCategory {
 
 export interface WatchRetentionRebuffering {
   sessionsWithRebuffer: number | null;
+  rebufferEvents: number | null;
   rebufferRate: number | null;
   avgRebufferEventsPerSession: number | null;
   avgRebufferDurationMs: number | null;
@@ -1338,6 +1340,7 @@ export interface WatchRetentionExperimentArm {
   abandonRate: number | null;
   abandonRateSuppressed: boolean;
   suppressed: boolean;
+  minCohortSize?: number;
 }
 
 export interface WatchRetentionExperimentItem {

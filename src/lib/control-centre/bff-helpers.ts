@@ -52,13 +52,29 @@ export function isSameOriginMutationAllowed(headers: {
   origin?: string | null;
   host?: string | null;
   referer?: string | null;
+  protocol?: string | null;
+  forwardedProto?: string | null;
 }): boolean {
   const host = headers.host?.trim().toLowerCase();
   if (!host) return false;
 
+  const rawProto = (headers.forwardedProto || headers.protocol || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase()
+    .replace(/:$/, "");
+  const expectedProtocol =
+    rawProto === "http" || rawProto === "https" ? `${rawProto}:` : null;
+
   const checkUrlMatchesHost = (rawUrl: string): boolean => {
     try {
       const parsed = new URL(rawUrl);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return false;
+      }
+      if (expectedProtocol && parsed.protocol !== expectedProtocol) {
+        return false;
+      }
       return parsed.host.toLowerCase() === host;
     } catch {
       return false;
@@ -70,6 +86,33 @@ export function isSameOriginMutationAllowed(headers: {
   }
   if (headers.referer) {
     return checkUrlMatchesHost(headers.referer);
+  }
+  return false;
+}
+
+const UPSTREAM_TIMEOUT_NAMES = new Set(["TimeoutError", "AbortError"]);
+const UPSTREAM_TIMEOUT_CODES = new Set([
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "ETIMEDOUT",
+  "ABORT_ERR",
+]);
+
+export function isUpstreamTimeoutError(err: unknown): boolean {
+  const visited = new Set<unknown>();
+  let current: unknown = err;
+  for (let depth = 0; depth <= 5 && current !== null && current !== undefined; depth += 1) {
+    if (typeof current !== "object" || visited.has(current)) break;
+    visited.add(current);
+    const rec = current as { name?: unknown; code?: unknown; cause?: unknown };
+    if (typeof rec.name === "string" && UPSTREAM_TIMEOUT_NAMES.has(rec.name)) {
+      return true;
+    }
+    if (typeof rec.code === "string" && UPSTREAM_TIMEOUT_CODES.has(rec.code)) {
+      return true;
+    }
+    current = rec.cause;
   }
   return false;
 }
@@ -86,12 +129,16 @@ export function buildSessionCookieHeader(
   maxAgeSeconds: number,
   isProductionOrHttps: boolean
 ): string {
+  const safeMaxAge =
+    Number.isFinite(maxAgeSeconds) && maxAgeSeconds > 0
+      ? Math.max(60, Math.floor(maxAgeSeconds))
+      : 60;
   const parts = [
     `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(sessionCookie)}`,
     "Path=/",
     "HttpOnly",
     "SameSite=Lax",
-    `Max-Age=${Math.max(60, Math.floor(maxAgeSeconds))}`,
+    `Max-Age=${safeMaxAge}`,
   ];
   if (isProductionOrHttps) {
     parts.push("Secure");
