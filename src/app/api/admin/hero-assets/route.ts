@@ -153,6 +153,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (upstream.status === 204 || upstream.status === 205) {
+      return new NextResponse(null, {
+        status: upstream.status,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+
     const text = await upstream.text();
     let jsonBody: unknown = null;
     try {

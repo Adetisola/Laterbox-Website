@@ -1834,13 +1834,30 @@ export function ControlCentreShell({
           adminFetch<AdminOverview>("overview").catch(() => null),
           adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
           adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
-          loadAnalytics(analyticsRange, true),
-          loadEiOverview(true),
         ]);
         if (latestPub) setPublished(latestPub);
         if (latestOv) setOverview(latestOv);
         if (revRes) setRevisions(revRes.revisions || []);
         if (audRes) setAuditEvents(audRes.events || []);
+        lastAnalyticsFetchAtRef.current = 0;
+        lastStatusFetchAtRef.current = 0;
+        lastEiFetchAtRef.current = 0;
+        lastWatchRetentionFetchAtRef.current = 0;
+        if (activeSection === "analytics" || activeSection === "overview") {
+          void loadAnalytics(analyticsRange, true, true);
+        }
+        if (activeSection === "intelligence" || activeSection === "overview") {
+          void loadEiOverview(true, true);
+        }
+        if (activeSection === "notifications") {
+          void loadNotifications(notifRange, true, true);
+        }
+        if (activeSection === "watch-retention") {
+          void loadWatchRetention(watchRetentionRange, true, true);
+        }
+        if (activeSection === "status" || activeSection === "overview") {
+          void loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false, true);
+        }
         if (draftConfig) {
           const safeConfig = buildPublishSafeConfigPayload(draftConfig, backendSupportsFestive);
           const reval = await adminFetch<DraftValidationResult>("draft/validate", {
