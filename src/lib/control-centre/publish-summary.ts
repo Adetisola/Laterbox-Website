@@ -297,25 +297,28 @@ export function summarizePendingConfigChanges(
   // 6. Analytics & Data Collection settings
   const prevAnalytics = published.analytics ?? { collectionEnabled: true, pausedReason: "" };
   const nextAnalytics = draft.analytics ?? { collectionEnabled: true, pausedReason: "" };
-  const analyticsToggleChanged =
-    Boolean(prevAnalytics.collectionEnabled) !== Boolean(nextAnalytics.collectionEnabled);
+  const prevCollectionEnabled = prevAnalytics.collectionEnabled ?? true;
+  const nextCollectionEnabled = nextAnalytics.collectionEnabled ?? true;
+  const analyticsToggleChanged = prevCollectionEnabled !== nextCollectionEnabled;
   const analyticsReasonChanged =
     (prevAnalytics.pausedReason || "") !== (nextAnalytics.pausedReason || "");
   if (analyticsToggleChanged || analyticsReasonChanged) {
     items.push({
       category: "Analytics",
       title: analyticsToggleChanged
-        ? nextAnalytics.collectionEnabled
+        ? nextCollectionEnabled
           ? "Resuming built-in product analytics"
           : "Pausing built-in product analytics globally"
         : "Updating analytics settings",
       effect: analyticsToggleChanged
-        ? nextAnalytics.collectionEnabled
+        ? nextCollectionEnabled
           ? "Android installations and the backend analytics ingestion endpoint will accept standard product and reliability signals."
           : `Pauses analytics ingestion on the backend${nextAnalytics.pausedReason ? ` (${nextAnalytics.pausedReason})` : ""} while keeping all app features running normally.`
-        : `Updates analytics pause reason${nextAnalytics.pausedReason ? ` (${nextAnalytics.pausedReason})` : ""}.`,
+        : nextAnalytics.pausedReason
+          ? `Updates analytics pause reason (${nextAnalytics.pausedReason}).`
+          : "Clears analytics pause reason.",
       tone: analyticsToggleChanged
-        ? nextAnalytics.collectionEnabled
+        ? nextCollectionEnabled
           ? "success"
           : "warning"
         : "neutral",

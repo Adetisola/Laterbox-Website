@@ -4,6 +4,7 @@ import {
   extractSessionCookie,
   getBackendApiBaseUrl,
   isSameOriginMutationAllowed,
+  isUpstreamTimeoutError,
   readRequestTextWithByteLimit,
   resolveAllowedAdminProxyPath,
   resolveUpstreamAdminPath,
@@ -28,6 +29,8 @@ async function handleProxy(
         origin: req.headers.get("origin"),
         host: req.headers.get("host"),
         referer: req.headers.get("referer"),
+        forwardedProto: req.headers.get("x-forwarded-proto"),
+        protocol: req.nextUrl.protocol,
       })
     ) {
       return NextResponse.json(
@@ -73,8 +76,31 @@ async function handleProxy(
       headers,
       body,
       cache: "no-store",
+      redirect: "manual",
       signal: AbortSignal.timeout(45_000),
     });
+
+    if (upstream.status >= 300 && upstream.status < 400 && upstream.status !== 304) {
+      return NextResponse.json(
+        { detail: "Unexpected redirect from Laterbox Control Plane API." },
+        { status: 502, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const responseHeaders: Record<string, string> = {
+      "Cache-Control": "no-store",
+    };
+    const retryAfter = upstream.headers.get("retry-after");
+    if (retryAfter) {
+      responseHeaders["Retry-After"] = retryAfter;
+    }
+
+    if (upstream.status === 204 || upstream.status === 205 || upstream.status === 304) {
+      return new NextResponse(null, {
+        status: upstream.status,
+        headers: responseHeaders,
+      });
+    }
 
     const text = await upstream.text();
     let jsonBody: unknown = null;
@@ -87,14 +113,6 @@ async function handleProxy(
             ? "The Control Plane backend returned an unexpected error."
             : "Unexpected backend response.",
       };
-    }
-
-    const responseHeaders: Record<string, string> = {
-      "Cache-Control": "no-store",
-    };
-    const retryAfter = upstream.headers.get("retry-after");
-    if (retryAfter) {
-      responseHeaders["Retry-After"] = retryAfter;
     }
 
     const res = NextResponse.json(jsonBody, {
@@ -111,17 +129,7 @@ async function handleProxy(
     }
     return res;
   } catch (err) {
-    const causeCode =
-      err instanceof Error && err.cause && typeof err.cause === "object" && "code" in err.cause
-        ? String((err.cause as { code?: unknown }).code ?? "")
-        : "";
-    const isTimeout =
-      (err instanceof Error &&
-        (err.name === "TimeoutError" || err.name === "AbortError")) ||
-      causeCode === "UND_ERR_HEADERS_TIMEOUT" ||
-      causeCode === "UND_ERR_BODY_TIMEOUT" ||
-      causeCode === "UND_ERR_CONNECT_TIMEOUT";
-    if (isTimeout) {
+    if (isUpstreamTimeoutError(err)) {
       const timeoutMsg =
         method === "GET" || method === "HEAD"
           ? "The Control Plane backend timed out while loading this data. Please try again in a moment."

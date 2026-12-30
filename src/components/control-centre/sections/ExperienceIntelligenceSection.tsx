@@ -146,8 +146,9 @@ export function ExperienceIntelligenceSection({
     }));
   };
 
-  const pauseDirty =
-    Boolean(draftIntel.globalPaused) !== Boolean(publishedIntel.globalPaused) ||
+  const pauseToggleDirty =
+    Boolean(draftIntel.globalPaused) !== Boolean(publishedIntel.globalPaused);
+  const pauseReasonDirty =
     draftIntel.pausedReason !== publishedIntel.pausedReason;
 
   const gateway = data?.gateway;
@@ -262,11 +263,13 @@ export function ExperienceIntelligenceSection({
             <StatusBadge tone={livePaused ? "warning" : "success"}>
               {livePaused ? "Live: Paused" : "Live: Active"}
             </StatusBadge>
-            {pauseDirty && (
+            {pauseToggleDirty ? (
               <StatusBadge tone="info">
                 Draft: {draftIntel.globalPaused ? "Will pause" : "Will resume"}
               </StatusBadge>
-            )}
+            ) : pauseReasonDirty ? (
+              <StatusBadge tone="info">Draft: Pause reason updated</StatusBadge>
+            ) : null}
             <button
               type="button"
               disabled={loading}
@@ -325,14 +328,20 @@ export function ExperienceIntelligenceSection({
             </button>
           </div>
 
-          {pauseDirty && (
+          {(pauseToggleDirty || pauseReasonDirty) && (
             <AlertBanner
               tone="info"
-              title="Unpublished gateway switch change"
+              title={
+                pauseToggleDirty
+                  ? "Unpublished gateway switch change"
+                  : "Unpublished gateway pause reason update"
+              }
               message={
-                draftIntel.globalPaused
-                  ? "Draft pauses the Model Gateway globally once published."
-                  : "Draft resumes upstream Model Gateway processing once published."
+                pauseToggleDirty
+                  ? draftIntel.globalPaused
+                    ? "Draft pauses the Model Gateway globally once published."
+                    : "Draft resumes upstream Model Gateway processing once published."
+                  : "Draft updates the operational pause reason once published."
               }
             />
           )}
@@ -560,7 +569,9 @@ export function ExperienceIntelligenceSection({
                     Regional Cinema &amp; Original Language Coverage
                   </span>
                   <StatusBadge tone="accent">
-                    {eiV3Stats.regionalCoverage.coveragePct.toFixed(1)}% covered
+                    {Number.isFinite(eiV3Stats.regionalCoverage.coveragePct)
+                      ? `${eiV3Stats.regionalCoverage.coveragePct.toFixed(1)}% covered`
+                      : "N/A"}
                   </StatusBadge>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
@@ -1409,8 +1420,8 @@ export function ExperienceIntelligenceSection({
                       {route.primaryModel}
                     </td>
                     <td className="py-2.5 px-3 text-[var(--text-secondary)]">
-                      {route.fallbackModels.length > 0
-                        ? route.fallbackModels.join(" → ")
+                      {(route.fallbackModels ?? []).length > 0
+                        ? (route.fallbackModels ?? []).join(" → ")
                         : "—"}
                     </td>
                     <td className="py-2.5 px-3 text-[var(--text-secondary)]">

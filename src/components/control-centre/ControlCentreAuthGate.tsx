@@ -23,7 +23,7 @@ export function ControlCentreAuthGate({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(externalError ?? null);
+  const [error, setError] = useState<string | null>(null);
   const firebaseStatus = getFirebaseWebConfigStatus();
 
   async function exchangeTokenForSession(idToken: string) {

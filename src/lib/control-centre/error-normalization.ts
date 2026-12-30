@@ -57,10 +57,13 @@ export function computePollBackoffDelayMs(
     Boolean(err.isQuotaError);
   if (!shouldBackoff) return 0;
   const retryMs =
-    typeof err.retryAfterSeconds === "number" && err.retryAfterSeconds > 0
+    typeof err.retryAfterSeconds === "number" &&
+    Number.isFinite(err.retryAfterSeconds) &&
+    err.retryAfterSeconds > 0
       ? err.retryAfterSeconds * 1000
       : 0;
-  const expStep = Math.max(0, Math.min(4, Math.floor(consecutiveFailures)));
+  const safeFailures = Number.isFinite(consecutiveFailures) ? consecutiveFailures : 0;
+  const expStep = Math.max(0, Math.min(4, Math.floor(safeFailures)));
   const expMs = Math.min(300_000, 15_000 * 2 ** expStep);
   return Math.max(retryMs, expMs);
 }

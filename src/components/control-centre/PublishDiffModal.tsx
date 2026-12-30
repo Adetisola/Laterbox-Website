@@ -34,8 +34,12 @@ interface PublishDiffModalProps {
   onConfirmPublish: (summary: string) => Promise<void>;
 }
 
-export function PublishDiffModal({
-  open,
+export function PublishDiffModal(props: PublishDiffModalProps) {
+  if (!props.open) return null;
+  return <PublishDiffModalContent {...props} />;
+}
+
+function PublishDiffModalContent({
   baseRevision,
   publishedConfig,
   draftConfig,
@@ -47,27 +51,20 @@ export function PublishDiffModal({
   onConfirmPublish,
 }: PublishDiffModalProps) {
   const [summary, setSummary] = useState("");
-  const [errorState, setErrorState] = useState<{ baseRevision: number; message: string } | null>(
-    null
-  );
+  const [localError, setLocalError] = useState<string | null>(null);
   const submittingRef = React.useRef(false);
 
   React.useEffect(() => {
-    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !publishing) {
-        setErrorState(null);
+        setLocalError(null);
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, publishing, onClose]);
+  }, [publishing, onClose]);
 
-  if (!open) return null;
-
-  const localError =
-    errorState && errorState.baseRevision === baseRevision ? errorState.message : null;
   const isValid = Boolean(validation?.valid);
   const describedIssues = (validation?.errors || []).map(describeValidationIssue);
   const friendlyChanges = summarizePendingConfigChanges(
@@ -81,7 +78,8 @@ export function PublishDiffModal({
   const autoSummary = buildAutoChangeSummaryText(friendlyChanges, baseRevision + 1);
 
   function handleClose() {
-    setErrorState(null);
+    setLocalError(null);
+    setSummary("");
     onClose();
   }
 
@@ -89,14 +87,14 @@ export function PublishDiffModal({
     e.preventDefault();
     if (!canPublish || submittingRef.current) return;
     submittingRef.current = true;
-    setErrorState(null);
+    setLocalError(null);
     const effectiveSummary = summary.trim() || autoSummary;
     try {
       await onConfirmPublish(effectiveSummary);
       setSummary("");
     } catch (err) {
       const normalized = normalizeThrownError(err, "Failed to publish changes.");
-      setErrorState({ baseRevision, message: normalized.message });
+      setLocalError(normalized.message);
     } finally {
       submittingRef.current = false;
     }

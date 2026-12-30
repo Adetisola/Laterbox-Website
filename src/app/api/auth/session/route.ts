@@ -18,6 +18,8 @@ export async function POST(req: NextRequest) {
       origin: req.headers.get("origin"),
       host: req.headers.get("host"),
       referer: req.headers.get("referer"),
+      forwardedProto: req.headers.get("x-forwarded-proto"),
+      protocol: req.nextUrl.protocol,
     })
   ) {
     return NextResponse.json(
@@ -53,8 +55,16 @@ export async function POST(req: NextRequest) {
       },
       body: JSON.stringify({ idToken, expiresHours }),
       cache: "no-store",
+      redirect: "manual",
       signal: AbortSignal.timeout(15_000),
     });
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      return NextResponse.json(
+        { detail: "Unexpected redirect from Control Plane API during session creation." },
+        { status: 502 }
+      );
+    }
 
     const payload = await upstream.json().catch(() => ({}));
     if (!upstream.ok) {
@@ -66,7 +76,11 @@ export async function POST(req: NextRequest) {
 
     const sessionCookie = typeof payload.sessionCookie === "string" ? payload.sessionCookie : "";
     const expiresInSeconds =
-      typeof payload.expiresInSeconds === "number" ? payload.expiresInSeconds : expiresHours * 3600;
+      typeof payload.expiresInSeconds === "number" &&
+      Number.isFinite(payload.expiresInSeconds) &&
+      payload.expiresInSeconds > 0
+        ? Math.floor(payload.expiresInSeconds)
+        : expiresHours * 3600;
     if (!sessionCookie) {
       return NextResponse.json(
         { detail: "Backend did not return a session cookie." },
@@ -106,6 +120,8 @@ export async function DELETE(req: NextRequest) {
       origin: req.headers.get("origin"),
       host: req.headers.get("host"),
       referer: req.headers.get("referer"),
+      forwardedProto: req.headers.get("x-forwarded-proto"),
+      protocol: req.nextUrl.protocol,
     })
   ) {
     return NextResponse.json(
@@ -127,6 +143,7 @@ export async function DELETE(req: NextRequest) {
           Accept: "application/json",
         },
         cache: "no-store",
+        redirect: "manual",
         signal: AbortSignal.timeout(15_000),
       });
       if (upstream.ok) {

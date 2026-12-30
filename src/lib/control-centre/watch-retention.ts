@@ -182,9 +182,10 @@ function normalizeCohortCell(
   const obj = asRecord(raw);
   if (!obj) return null;
   const minCohortSize = Math.max(1, Math.floor(asNumber(obj.minCohortSize, defaultMin)));
-  const count = asNullableNumber(obj.retained ?? obj.count);
+  const rawCount = asNullableNumber(obj.retained ?? obj.count);
   const mature = typeof obj.mature === "boolean" ? obj.mature : undefined;
   const suppressed = mature === false ? false : Boolean(obj.suppressed);
+  const count = suppressed ? null : rawCount;
   const rate = suppressed || mature === false ? null : asNullableNumber(obj.rate);
   return { count, rate, suppressed, mature, minCohortSize };
 }
@@ -247,19 +248,20 @@ function normalizeNorthStar(raw: unknown, defaultMin: number): WatchRetentionNor
     if (!pt) continue;
     const date = asString(pt.date || pt.day);
     if (!date) continue;
+    const ptSuppressed = Boolean(pt.suppressed);
     trend.push({
       date,
-      weeklyQualifiedReturnWatchers: asNullableNumber(pt.weeklyQualifiedReturnWatchers),
-      eligibleInstallations: asNullableNumber(pt.eligibleInstallations),
-      returnWatcherRate: pt.suppressed ? null : asNullableNumber(pt.returnWatcherRate),
-      suppressed: Boolean(pt.suppressed),
+      weeklyQualifiedReturnWatchers: ptSuppressed ? null : asNullableNumber(pt.weeklyQualifiedReturnWatchers),
+      eligibleInstallations: ptSuppressed ? null : asNullableNumber(pt.eligibleInstallations),
+      returnWatcherRate: ptSuppressed ? null : asNullableNumber(pt.returnWatcherRate),
+      suppressed: ptSuppressed,
     });
   }
   const minCohortSize = Math.max(1, Math.floor(asNumber(obj.minCohortSize, defaultMin)));
   const suppressed = Boolean(obj.suppressed);
   return {
-    weeklyQualifiedReturnWatchers: asNullableNumber(obj.weeklyQualifiedReturnWatchers),
-    eligibleInstallations: asNullableNumber(obj.eligibleInstallations),
+    weeklyQualifiedReturnWatchers: suppressed ? null : asNullableNumber(obj.weeklyQualifiedReturnWatchers),
+    eligibleInstallations: suppressed ? null : asNullableNumber(obj.eligibleInstallations),
     returnWatcherRate: suppressed ? null : asNullableNumber(obj.returnWatcherRate),
     trend,
     qualifiedWatchPolicy: formatQualifiedWatchPolicy(obj.qualifiedWatchPolicy),
@@ -483,13 +485,15 @@ function normalizePlaybackQuality(
     rebuffering: rebuf
       ? {
           sessionsWithRebuffer: asNullableNumber(rebuf.sessionsWithRebuffer),
+          rebufferEvents: asNullableNumber(rebuf.rebufferEvents ?? rebuf.rebufferCount),
           rebufferRate: asNullableNumber(rebuf.rebufferRate),
           avgRebufferEventsPerSession: asNullableNumber(rebuf.avgRebufferEventsPerSession),
           avgRebufferDurationMs: asNullableNumber(rebuf.avgRebufferDurationMs),
         }
       : obj.rebufferCount != null || rebufMsObj != null
         ? {
-            sessionsWithRebuffer: asNullableNumber(obj.rebufferCount),
+            sessionsWithRebuffer: null,
+            rebufferEvents: asNullableNumber(obj.rebufferCount),
             rebufferRate: null,
             avgRebufferEventsPerSession: null,
             avgRebufferDurationMs: asNullableNumber(rebufMsObj?.avgMs ?? rebufMsObj?.p50Ms),
@@ -778,7 +782,14 @@ function normalizeWatchlistAndFollowing(raw: unknown): WatchRetentionWatchlistAn
   };
 }
 
-export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperimentsResponse {
+export function normalizeExperimentsResponse(
+  raw: unknown,
+  minCohortSize = MIN_COHORT_SIZE_DEFAULT
+): WatchRetentionExperimentsResponse {
+  const defaultMinCohort =
+    Number.isFinite(minCohortSize) && minCohortSize > 0
+      ? Math.floor(minCohortSize)
+      : MIN_COHORT_SIZE_DEFAULT;
   const obj = asRecord(raw);
   const itemsRaw = obj
     ? asArray(obj.items ?? obj.experiments)
@@ -790,7 +801,7 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
     if (!exp) continue;
     const id = asString(exp.id);
     if (!id) continue;
-    const minSampleSize = Math.max(1, Math.floor(asNumber(exp.minSampleSize, MIN_COHORT_SIZE_DEFAULT)));
+    const minSampleSize = Math.max(1, Math.floor(asNumber(exp.minSampleSize, defaultMinCohort)));
 
     const arms: WatchRetentionExperimentArm[] = [];
     for (const a of asArray(exp.arms)) {
@@ -799,9 +810,9 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
       const arm = asString(armObj.arm || armObj.id || armObj.name);
       if (!arm) continue;
       const rawSample = asNullableNumber(armObj.sampleSize ?? armObj.sampleCount ?? armObj.n);
-      // Privacy suppression uses the arm's cohort floor (default 10), not the
-      // experiment-level statistical confidence target (minSampleSize, e.g. 100).
-      const armMinCohort = Math.max(1, Math.floor(asNumber(armObj.minCohortSize, MIN_COHORT_SIZE_DEFAULT)));
+      // Privacy suppression uses the arm's cohort floor (defaulting to overview minCohortSize),
+      // not the experiment-level statistical confidence target (minSampleSize, e.g. 100).
+      const armMinCohort = Math.max(1, Math.floor(asNumber(armObj.minCohortSize, defaultMinCohort)));
       const suppressed = Boolean(armObj.suppressed) || (rawSample != null && rawSample > 0 && rawSample < armMinCohort);
       const sampleSize = suppressed ? null : rawSample != null ? Math.max(0, Math.floor(rawSample)) : null;
       const armGuardrails = asRecord(armObj.guardrails);
@@ -818,6 +829,7 @@ export function normalizeExperimentsResponse(raw: unknown): WatchRetentionExperi
         abandonRate: abandonRateSuppressed ? null : asNullableNumber(armGuardrails?.abandonRate),
         abandonRateSuppressed,
         suppressed,
+        minCohortSize: armMinCohort,
       });
     }
 
@@ -941,7 +953,7 @@ export function normalizeWatchRetentionOverview(
     watchlistAndFollowing: normalizeWatchlistAndFollowing(obj.watchlistAndFollowing),
     experiments:
       experimentsRaw != null
-        ? { items: normalizeExperimentsResponse(experimentsRaw).items }
+        ? { items: normalizeExperimentsResponse(experimentsRaw, minCohortSize).items }
         : null,
     dataQuality,
   };

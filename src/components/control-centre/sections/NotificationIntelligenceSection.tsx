@@ -153,7 +153,9 @@ export function NotificationIntelligenceSection({
       ? Boolean(publishedConfig.notifications.globalPaused)
       : Boolean(data?.globalPaused);
   const livePausedReason =
-    publishedConfig?.notifications?.pausedReason || data?.pausedReason || "";
+    publishedConfig?.notifications?.globalPaused !== undefined
+      ? publishedConfig.notifications.pausedReason ?? ""
+      : data?.pausedReason ?? "";
   const pauseChanged = Boolean(cfg.globalPaused) !== Boolean(livePaused);
   const matchingData = data?.range === range ? data : null;
 

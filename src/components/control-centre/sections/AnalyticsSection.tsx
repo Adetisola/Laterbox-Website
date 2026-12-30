@@ -102,9 +102,9 @@ export function AnalyticsSection({
   const bucketUnitLabel = range === "24h" ? "hour" : "UTC day";
 
   const publishedCollectionEnabled =
-    publishedConfig?.analytics?.collectionEnabled ?? data?.collectionEnabled ?? true;
+    publishedConfig?.analytics?.collectionEnabled ?? matchingData?.collectionEnabled ?? true;
   const publishedPausedReason =
-    publishedConfig?.analytics?.pausedReason ?? data?.pausedReason ?? "";
+    publishedConfig?.analytics?.pausedReason ?? matchingData?.pausedReason ?? "";
   const draftCollectionEnabled =
     draftConfig?.analytics?.collectionEnabled ?? publishedCollectionEnabled;
   const draftPausedReason = draftConfig?.analytics?.pausedReason ?? publishedPausedReason;
@@ -262,11 +262,11 @@ export function AnalyticsSection({
                   <span>Live sessions</span>
                   <InfoTooltip
                     label="About live sessions"
-                    text={`Estimated foreground sessions that sent a heartbeat within the last ${data?.liveWindowMinutes ?? 5} minutes. Offline replayed events and ended sessions are excluded.`}
+                    text={`Estimated foreground sessions that sent a heartbeat within the last ${matchingData?.liveWindowMinutes ?? 5} minutes. Offline replayed events and ended sessions are excluded.`}
                   />
                 </span>
                 <StatusBadge tone="success">
-                  {data?.liveWindowMinutes ?? 5}m window
+                  {matchingData?.liveWindowMinutes ?? 5}m window
                 </StatusBadge>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -320,7 +320,7 @@ export function AnalyticsSection({
                         {formatCount(kpis.knownInstalls)}
                       </p>
                       <p className="text-[11px] font-medium text-[var(--text-secondary)]">
-                        Known ({data?.retentionDays ?? 45}d)
+                        Known ({matchingData?.retentionDays ?? 45}d)
                       </p>
                     </div>
                   )}
@@ -483,7 +483,10 @@ export function AnalyticsSection({
           ) : (
             <div className="space-y-2.5">
               {performanceSummary.map((metric) => {
-                const unitSuffix = metric.id.endsWith("_count") ? "" : "ms";
+                const isCountMetric =
+                  metric.unit === "count" ||
+                  (metric.unit === undefined && metric.id.endsWith("_count"));
+                const unitSuffix = isCountMetric ? "" : "ms";
                 return (
                 <div
                   key={metric.id}
@@ -505,7 +508,7 @@ export function AnalyticsSection({
                       className="text-[var(--text-secondary)]"
                       title={
                         metric.p95IsApproximate
-                          ? metric.id.endsWith("_count")
+                          ? isCountMetric
                             ? "Estimated upper bound from bounded count histogram buckets"
                             : "Estimated upper bound from bounded latency histogram buckets"
                           : undefined
@@ -744,13 +747,13 @@ export function AnalyticsSection({
                 <span className="font-medium text-[var(--text-primary)]">
                   Automatic expiration status
                 </span>
-                <StatusBadge tone={data?.ttlPolicyConfirmed ? "success" : "warning"}>
-                  {data?.ttlPolicyConfirmed ? "Confirmed active" : "Unconfirmed in Firebase"}
+                <StatusBadge tone={matchingData?.ttlPolicyConfirmed ? "success" : "warning"}>
+                  {matchingData?.ttlPolicyConfirmed ? "Confirmed active" : "Unconfirmed in Firebase"}
                 </StatusBadge>
               </div>
               <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                {data?.ttlPolicyNote ||
-                  `Records include ${data?.retentionDays ?? 45}-day expiration timestamps and records older than ${data?.retentionDays ?? 45} days are excluded when reading or ingesting analytics. Automatic Firestore deletion cannot be confirmed until billing and Firestore TTL policies are enabled in the Firebase project.`}
+                {matchingData?.ttlPolicyNote ||
+                  `Records include ${matchingData?.retentionDays ?? 45}-day expiration timestamps and records older than ${matchingData?.retentionDays ?? 45} days are excluded when reading or ingesting analytics. Automatic Firestore deletion cannot be confirmed until billing and Firestore TTL policies are enabled in the Firebase project.`}
               </p>
             </div>
 
