@@ -378,6 +378,7 @@ export function ControlCentreShell({
     title?: string;
     text: string;
     showReload?: boolean;
+    showSafeReload?: boolean;
     showVerifySession?: boolean;
   } | null>(null);
   const [crossTabSessionSyncState, setCrossTabSessionSyncState] =
@@ -842,7 +843,7 @@ export function ControlCentreShell({
                 kind: "danger",
                 title: "Unable to complete Control Centre reload",
                 text: "Your administrator session changed repeatedly while loading workspace data. Click Reload to try again.",
-                showReload: true,
+                showSafeReload: true,
               });
             }
           }
@@ -1876,7 +1877,7 @@ export function ControlCentreShell({
                 kind: "danger",
                 title: "Unable to load Control Centre settings",
                 text: authMsg,
-                showReload: true,
+                showSafeReload: true,
               });
             }
           }
@@ -2048,7 +2049,7 @@ export function ControlCentreShell({
                 kind: "danger",
                 title: "Unable to load Control Centre settings",
                 text: authMsg,
-                showReload: true,
+                showSafeReload: true,
               });
             }
           }
@@ -2103,6 +2104,8 @@ export function ControlCentreShell({
           setValidationErrors([]);
           setValidationResult(null);
           setBannerMessage(null);
+        } else {
+          setBannerMessage((prev) => (prev?.showSafeReload ? null : prev));
         }
         if (shouldReplaceDraft) {
           setPendingLeaveTarget(null);
@@ -2166,7 +2169,7 @@ export function ControlCentreShell({
                   kind: "danger",
                   title: "Unable to load Control Centre settings",
                   text: normalized.message,
-                  showReload: true,
+                  showSafeReload: true,
                 });
               }
             }
@@ -3284,7 +3287,7 @@ export function ControlCentreShell({
           kind: "warning",
           title: "Session changed in another tab",
           text: "A newer sign-in or sign-out took effect in another tab. Refresh the page or retry sign-out if you still want to end the current session.",
-          showReload: true,
+          showSafeReload: true,
         });
         return;
       }
@@ -3729,6 +3732,14 @@ export function ControlCentreShell({
                     className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-3 py-1 text-xs font-medium text-[var(--accent-on)] cursor-pointer"
                   >
                     Retry Verification
+                  </button>
+                ) : bannerMessage.showSafeReload ? (
+                  <button
+                    type="button"
+                    onClick={() => void loadWorkspace(true)}
+                    className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-3 py-1 text-xs font-medium text-[var(--accent-on)] cursor-pointer"
+                  >
+                    Reload (Keep My Edits)
                   </button>
                 ) : bannerMessage.showReload ? (
                   <div className="flex flex-wrap items-center gap-2">

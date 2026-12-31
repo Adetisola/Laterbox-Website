@@ -4041,6 +4041,26 @@ describe("Control Centre deep audit regressions", () => {
       false,
       "Exhaustion banners must not be suppressed when publishedRef.current exists"
     );
+
+    // 4. Pass 14: retry-exhaustion and sign-out stale-fence banners offer a draft-preserving
+    //    showSafeReload action instead of forcing discardLocalDraft: true.
+    assert.ok(vspSlice.includes("showSafeReload: true"));
+    assert.equal(vspSlice.includes("showReload: true"), false);
+    assert.ok(
+      (lwSlice.match(/showSafeReload: true/g)?.length ?? 0) >= 3,
+      "Expected showSafeReload: true on all 3 loadWorkspace retry-exhaustion banners"
+    );
+    assert.ok(lwSlice.includes("prev?.showSafeReload ? null : prev"));
+    const bannerActionStart = shellSrc.indexOf(") : bannerMessage.showSafeReload ? (");
+    const bannerActionEnd = shellSrc.indexOf(") : bannerMessage.showReload ? (", bannerActionStart);
+    assert.ok(bannerActionStart >= 0 && bannerActionEnd > bannerActionStart);
+    const safeReloadSlice = shellSrc.slice(bannerActionStart, bannerActionEnd);
+    assert.ok(safeReloadSlice.includes("void loadWorkspace(true)"));
+    assert.equal(safeReloadSlice.includes("discardLocalDraft"), false);
+    assert.ok(safeReloadSlice.includes("Reload (Keep My Edits)"));
+    const staleFenceStart = shellSrc.indexOf('title: "Session changed in another tab"');
+    assert.ok(staleFenceStart >= 0);
+    assert.ok(shellSrc.slice(staleFenceStart, staleFenceStart + 350).includes("showSafeReload: true"));
   });
 
   // Pass 10 Finding 3: End-to-end session-scoped hero image upload binding
