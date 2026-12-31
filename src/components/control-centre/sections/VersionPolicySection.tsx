@@ -482,6 +482,9 @@ export function VersionPolicySection({
                         const isAuto = val === "auto";
                         const chosenCode = Number(val) || 0;
                         const rel = findReleaseByVersionCode(productionReleases, chosenCode);
+                        if (isAuto) {
+                          closeMessageDisclosure();
+                        }
                         onChange((prev) => ({
                           ...prev,
                           versionPolicy: {

@@ -306,6 +306,7 @@ test("validation controls and focus timer are wired in the rendered sections", (
   }
   const version = read("components/control-centre/sections/VersionPolicySection.tsx");
   assert.ok(version.includes("|| disclosure.open)"));
+  assert.ok(version.includes("if (isAuto) {\n                          closeMessageDisclosure();\n                        }"));
   const shell = read("components/control-centre/ControlCentreShell.tsx");
   assert.ok(shell.includes("focusRequest={validationFocusTarget}"));
   assert.ok(shell.includes("jumpFocusTimerRef.current = window.setTimeout"));
