@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { SUPPORT_EMAIL } from "@/lib/releases";
+import { SUPPORT_EMAIL } from "@/lib/release-constants";
 
 interface SiteFooterProps {
   primaryDownloadUrl?: string | null;
