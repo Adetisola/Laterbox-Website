@@ -236,13 +236,19 @@ export function VersionPolicySection({
           ) : null}
 
           <FormField
+            asGroup
             label="Minimum version rollout mode"
-            htmlFor="field-versionPolicy.enforcementMode"
+            labelId="field-versionPolicy.enforcementMode-label"
+            errorId="field-versionPolicy.enforcementMode-error"
+            helperId="field-versionPolicy.enforcementMode-helper"
             tooltip="Always start with Monitor only first to verify active version distribution in Analytics before enabling Enforce blocking."
             helperText="Start with Monitor only to verify version-header adoption before enforcing blocking updates."
             error={modeErr}
           >
-            <div className="grid gap-2.5 sm:grid-cols-3">
+            <div
+              id="field-versionPolicy.enforcementMode"
+              className="grid gap-2.5 sm:grid-cols-3"
+            >
               {(
                 [
                   {
@@ -267,6 +273,12 @@ export function VersionPolicySection({
                   <button
                     key={opt.value}
                     type="button"
+                    aria-pressed={selected}
+                    aria-describedby={
+                      modeErr
+                        ? "field-versionPolicy.enforcementMode-error"
+                        : "field-versionPolicy.enforcementMode-helper"
+                    }
                     onClick={() => {
                       const nextMode = opt.value;
                       onChange((prev) => ({
@@ -282,7 +294,7 @@ export function VersionPolicySection({
                         ),
                       }));
                     }}
-                    className={`min-h-[44px] rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                    className={`min-h-[44px] rounded-xl border p-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--surface-primary)] ${
                       selected
                         ? opt.value === "enforce"
                           ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)]/60"
@@ -534,7 +546,7 @@ export function VersionPolicySection({
                   Backend Version-Check Readout{analyticsRange ? ` (${analyticsRange})` : ""}
                 </p>
                 <StatusBadge tone="neutral">
-                  Mode: {versionEnforcementSummary.mode || effectiveMode}
+                  Mode: {versionEnforcementSummary.mode || "unknown"}
                 </StatusBadge>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">

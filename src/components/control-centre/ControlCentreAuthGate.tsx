@@ -4,12 +4,51 @@ import React, { useState } from "react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { LaterboxBrandMark } from "@/components/control-centre/ui/LaterboxBrandMark";
 import { AlertBanner, FormField, inputClassName } from "@/components/control-centre/ui/AdminPrimitives";
-import { isFirebaseNetworkAuthError } from "@/lib/control-centre/bff-helpers";
+import {
+  isFirebaseNetworkAuthError,
+  isPlainJsonRecord,
+} from "@/lib/control-centre/bff-helpers";
 import { normalizeAdminApiError, normalizeThrownError } from "@/lib/control-centre/error-normalization";
 import {
   getFirebaseWebConfigStatus,
   signInWithGoogleForToken,
 } from "@/lib/control-centre/firebase-client";
+import {
+  SIGN_IN_REQUEST_TIMEOUT_MS,
+  SessionAuthCoordinationUnavailableError,
+  advanceAuthFenceFloor,
+  performSignInRequest,
+} from "@/lib/control-centre/session-barrier";
+
+function formatSignInError(err: unknown, fallback: string): string {
+  if (err instanceof SessionAuthCoordinationUnavailableError) {
+    return err.message;
+  }
+  if (
+    err &&
+    typeof err === "object" &&
+    "name" in err &&
+    (err.name === "TimeoutError" || err.name === "AbortError")
+  ) {
+    return err.name === "TimeoutError"
+      ? "Sign-in request timed out. Please try again."
+      : "Sign-in request timed out or was interrupted. Please try again.";
+  }
+  return normalizeThrownError(err, fallback).message;
+}
+
+function handleStaleAuthFenceResponse(res: Response, data: unknown): void {
+  if (res.status === 409 && isPlainJsonRecord(data) && data.code === "stale_auth_fence") {
+    const currentVersion = data.currentVersion;
+    if (
+      typeof currentVersion === "number" &&
+      Number.isSafeInteger(currentVersion) &&
+      currentVersion > 0
+    ) {
+      advanceAuthFenceFloor(currentVersion);
+    }
+  }
+}
 
 interface ControlCentreAuthGateProps {
   onAuthenticated: () => Promise<void> | void;
@@ -27,17 +66,21 @@ export function ControlCentreAuthGate({
   const firebaseStatus = getFirebaseWebConfigStatus();
 
   async function exchangeTokenForSession(idToken: string) {
-    const res = await fetch("/api/auth/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ idToken, expiresHours: 8 }),
-    });
-    const data = await res.json().catch(() => ({}));
+    const { response: res, data, bodyReadInterrupted } = await performSignInRequest(
+      "/api/auth/session",
+      { idToken, expiresHours: 8 },
+      { timeoutMs: SIGN_IN_REQUEST_TIMEOUT_MS }
+    );
     if (!res.ok) {
+      if (!bodyReadInterrupted) {
+        handleStaleAuthFenceResponse(res, data);
+      }
       const normalized = normalizeAdminApiError(
         res.status,
         data,
-        "Your account is not authorized for Control Centre access."
+        bodyReadInterrupted
+          ? "Sign-in response was interrupted. Please try again."
+          : "Your account is not authorized for Control Centre access."
       );
       throw new Error(normalized.message);
     }
@@ -49,27 +92,31 @@ export function ControlCentreAuthGate({
     setError(null);
     setSubmitting(true);
     try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const { response: res, data, bodyReadInterrupted } = await performSignInRequest(
+        "/api/auth/login",
+        {
           email: email.trim(),
           password,
           expiresHours: 8,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
+        },
+        { timeoutMs: SIGN_IN_REQUEST_TIMEOUT_MS }
+      );
       if (!res.ok) {
+        if (!bodyReadInterrupted) {
+          handleStaleAuthFenceResponse(res, data);
+        }
         const normalized = normalizeAdminApiError(
           res.status,
           data,
-          "Sign-in failed."
+          bodyReadInterrupted
+            ? "Sign-in response was interrupted. Please try again."
+            : "Sign-in failed."
         );
         throw new Error(normalized.message);
       }
       await onAuthenticated();
     } catch (err) {
-      setError(normalizeThrownError(err, "Sign-in failed.").message);
+      setError(formatSignInError(err, "Sign-in failed."));
     } finally {
       setSubmitting(false);
     }
@@ -87,7 +134,7 @@ export function ControlCentreAuthGate({
           "Google Sign-In could not reach the Firebase auth service from your browser. Sign in with Email & Password above instead."
         );
       } else {
-        setError(normalizeThrownError(err, "Google Sign-In failed.").message);
+        setError(formatSignInError(err, "Google Sign-In failed."));
       }
     } finally {
       setSubmitting(false);

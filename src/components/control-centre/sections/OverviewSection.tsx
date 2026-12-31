@@ -241,6 +241,13 @@ export function OverviewSection({
             message={analyticsError}
           />
         )}
+        {analyticsError && analyticsData && (
+          <AlertBanner
+            tone="warning"
+            title="Metrics refresh failed — showing last received snapshot"
+            message={analyticsError}
+          />
+        )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {/* 1. Total Installations (Lifetime) */}
@@ -310,100 +317,145 @@ export function OverviewSection({
           </div>
 
           {/* 2. Currently Active Sessions */}
-          <button
-            type="button"
+          <div
             onClick={() => onOpenSection("analytics")}
             className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenSection("analytics");
+                }}
+                className="text-left text-[11px] font-medium text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
+              >
                 Currently active sessions
-              </span>
+              </button>
               <InfoTooltip
                 label="About active sessions"
                 text={`Foreground sessions with a heartbeat in the last ${analyticsData?.liveWindowMinutes ?? 5} minutes. Auto-refreshes every 11 minutes.`}
               />
             </div>
-            <div className="mt-1.5 flex items-baseline gap-2">
-              <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta">
-                {analyticsLoading && !analyticsData
-                  ? "…"
-                  : liveSessions !== undefined && !analyticsError
-                  ? liveSessions.toLocaleString("en-US")
-                  : "—"}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSection("analytics");
+              }}
+              className="mt-1.5 block w-full text-left rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
+            >
+              <div className="flex items-baseline gap-2">
+                <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta">
+                  {analyticsLoading && !analyticsData
+                    ? "…"
+                    : liveSessions !== undefined
+                    ? liveSessions.toLocaleString("en-US")
+                    : "—"}
+                </p>
+                {analyticsData && !analyticsStale && !analyticsError && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--status-success)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)]" />
+                    Live
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                {analyticsError && !analyticsData
+                  ? "Live session data unavailable"
+                  : analyticsData
+                  ? `${analyticsData.liveWindowMinutes ?? 5}m window · ${formatLocalDateTime(analyticsData.generatedAt)}`
+                  : "Auto-refreshes every 11 min"}
               </p>
-              {analyticsData && !analyticsStale && !analyticsError && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--status-success)]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)]" />
-                  Live
-                </span>
-              )}
-            </div>
-            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-              {analyticsError
-                ? "Live session data unavailable"
-                : analyticsData
-                ? `${analyticsData.liveWindowMinutes ?? 5}m window · ${formatLocalDateTime(analyticsData.generatedAt)}`
-                : "Auto-refreshes every 11 min"}
-            </p>
-          </button>
+            </button>
+          </div>
 
           {/* 3. Active Users (DAU / WAU / MAU) */}
-          <button
-            type="button"
+          <div
             onClick={() => onOpenSection("analytics")}
             className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenSection("analytics");
+                }}
+                className="text-left text-[11px] font-medium text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
+              >
                 Active users (24h DAU)
-              </span>
+              </button>
               <InfoTooltip
                 label="About DAU"
                 text="Unique pseudonymous app installations with qualifying activity in the last 24 hours."
               />
             </div>
-            <p className="mt-1.5 text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta">
-              {analyticsLoading && !analyticsData
-                ? "…"
-                : dau !== undefined
-                ? dau.toLocaleString("en-US")
-                : "—"}
-            </p>
-            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-              WAU {analyticsData?.kpis?.wau?.toLocaleString("en-US") ?? "—"} · MAU{" "}
-              {analyticsData?.kpis?.mau?.toLocaleString("en-US") ?? "—"}
-            </p>
-          </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSection("analytics");
+              }}
+              className="mt-1.5 block w-full text-left rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
+            >
+              <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta">
+                {analyticsLoading && !analyticsData
+                  ? "…"
+                  : dau !== undefined
+                  ? dau.toLocaleString("en-US")
+                  : "—"}
+              </p>
+              <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                WAU {analyticsData?.kpis?.wau?.toLocaleString("en-US") ?? "—"} · MAU{" "}
+                {analyticsData?.kpis?.mau?.toLocaleString("en-US") ?? "—"}
+              </p>
+            </button>
+          </div>
 
           {/* 4. Reliability / Error Rate */}
-          <button
-            type="button"
+          <div
             onClick={() => onOpenSection("analytics")}
             className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] p-4 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenSection("analytics");
+                }}
+                className="text-left text-[11px] font-medium text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
+              >
                 Error rate ({analyticsData?.range ?? "4d"})
-              </span>
+              </button>
               <InfoTooltip
                 label="About error rate"
                 text="Percentage of meaningful client telemetry events categorized as errors in the active analytics window."
               />
             </div>
-            <p className="mt-1.5 text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta">
-              {analyticsLoading && !analyticsData
-                ? "…"
-                : errorRatePct !== null
-                ? `${errorRatePct.toFixed(1)}%`
-                : "—"}
-            </p>
-            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-              {analyticsData
-                ? `${(analyticsData.kpis.totalErrorEvents ?? 0).toLocaleString("en-US")} errors across ${(analyticsData.kpis.totalEvents ?? 0).toLocaleString("en-US")} events`
-                : "Client & API error telemetry"}
-            </p>
-          </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSection("analytics");
+              }}
+              className="mt-1.5 block w-full text-left rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
+            >
+              <p className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight font-mono-meta">
+                {analyticsLoading && !analyticsData
+                  ? "…"
+                  : errorRatePct !== null
+                  ? `${errorRatePct.toFixed(1)}%`
+                  : "—"}
+              </p>
+              <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                {analyticsData
+                  ? `${(analyticsData.kpis.totalErrorEvents ?? 0).toLocaleString("en-US")} errors across ${(analyticsData.kpis.totalEvents ?? 0).toLocaleString("en-US")} events`
+                  : "Client & API error telemetry"}
+              </p>
+            </button>
+          </div>
         </div>
       </section>
 

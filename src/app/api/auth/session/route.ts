@@ -1,15 +1,58 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  ADMIN_AUTH_FENCE_HEADER,
+  ADMIN_SESSION_COOKIE_NAME,
+  buildClearNamedCookieHeader,
   buildClearSessionCookieHeader,
-  buildSessionCookieHeader,
-  extractSessionCookie,
+  buildSignOutTombstoneCookieHeader,
+  buildVersionedSessionCookieHeader,
   getBackendApiBaseUrl,
   isSameOriginMutationAllowed,
+  parseAuthFenceHeader,
+  parseSessionCookieState,
 } from "@/lib/control-centre/bff-helpers";
 
 function isSecureRequest(req: NextRequest): boolean {
   const proto = req.headers.get("x-forwarded-proto") || req.nextUrl.protocol;
   return proto.includes("https");
+}
+
+function resolveRequestAuthFence(req: NextRequest) {
+  const rawFence = req.headers.get(ADMIN_AUTH_FENCE_HEADER);
+  const clientFence = parseAuthFenceHeader(rawFence);
+  if (clientFence === null) {
+    return {
+      ok: false as const,
+      response: NextResponse.json(
+        {
+          detail: "Missing or invalid authentication fence header.",
+          code: "missing_auth_fence",
+        },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      ),
+    };
+  }
+
+  const cookieState = parseSessionCookieState(req.headers.get("cookie"));
+  if (clientFence <= cookieState.highestObservedVersion) {
+    return {
+      ok: false as const,
+      response: NextResponse.json(
+        {
+          detail: "A newer authentication change has already taken effect.",
+          code: "stale_auth_fence",
+          currentVersion: cookieState.highestObservedVersion,
+        },
+        { status: 409, headers: { "Cache-Control": "no-store" } }
+      ),
+    };
+  }
+
+  return {
+    ok: true as const,
+    cookieState,
+    authVersion: clientFence,
+  };
 }
 
 export async function POST(req: NextRequest) {
@@ -28,9 +71,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const fence = resolveRequestAuthFence(req);
+  if (!fence.ok) {
+    return fence.response;
+  }
+  const { cookieState, authVersion } = fence;
+
   let body: { idToken?: string; expiresHours?: number };
   try {
-    body = await req.json();
+    const rawBody = await req.json();
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json({ detail: "Invalid JSON body." }, { status: 400 });
+    }
+    body = rawBody as { idToken?: string; expiresHours?: number };
   } catch {
     return NextResponse.json({ detail: "Invalid JSON body." }, { status: 400 });
   }
@@ -66,7 +119,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const payload = await upstream.json().catch(() => ({}));
+    const rawPayload = await upstream.json().catch(() => ({}));
+    const payload =
+      rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+        ? (rawPayload as Record<string, unknown>)
+        : {};
     if (!upstream.ok) {
       return NextResponse.json(
         { detail: payload.detail || "Administrator authentication failed." },
@@ -93,6 +150,7 @@ export async function POST(req: NextRequest) {
         status: "ok",
         admin: payload.admin,
         expiresInSeconds,
+        sessionVersion: authVersion,
       },
       {
         status: 200,
@@ -101,10 +159,27 @@ export async function POST(req: NextRequest) {
         },
       }
     );
-    response.headers.set(
+    const secure = isSecureRequest(req);
+    response.headers.append(
       "Set-Cookie",
-      buildSessionCookieHeader(sessionCookie, expiresInSeconds, isSecureRequest(req))
+      buildVersionedSessionCookieHeader(authVersion, sessionCookie, expiresInSeconds, secure)
     );
+    if (cookieState.hasLegacySession) {
+      response.headers.append(
+        "Set-Cookie",
+        buildClearNamedCookieHeader(ADMIN_SESSION_COOKIE_NAME, secure)
+      );
+    }
+    const clearedNames = new Set<string>();
+    for (const entry of cookieState.allVersionedCookieNames) {
+      if (entry.version < authVersion && !clearedNames.has(entry.name)) {
+        clearedNames.add(entry.name);
+        response.headers.append(
+          "Set-Cookie",
+          buildClearNamedCookieHeader(entry.name, secure)
+        );
+      }
+    }
     return response;
   } catch {
     return NextResponse.json(
@@ -130,7 +205,12 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  const sessionCookie = extractSessionCookie(req.headers.get("cookie"));
+  const fence = resolveRequestAuthFence(req);
+  if (!fence.ok) {
+    return fence.response;
+  }
+  const { cookieState, authVersion } = fence;
+  const sessionCookie = cookieState.sessionCookie;
   const revokeBackend = req.nextUrl.searchParams.get("revoke") === "1";
   let revoked = !revokeBackend;
   let warning: string | undefined;
@@ -159,12 +239,29 @@ export async function DELETE(req: NextRequest) {
   }
 
   const response = NextResponse.json(
-    warning ? { status: "signed_out", revoked, warning } : { status: "signed_out", revoked },
+    warning
+      ? { status: "signed_out", revoked, warning, sessionVersion: authVersion }
+      : { status: "signed_out", revoked, sessionVersion: authVersion },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );
-  response.headers.set(
+  const secure = isSecureRequest(req);
+  response.headers.append(
     "Set-Cookie",
-    buildClearSessionCookieHeader(isSecureRequest(req))
+    buildSignOutTombstoneCookieHeader(authVersion, secure)
   );
+  response.headers.append(
+    "Set-Cookie",
+    buildClearSessionCookieHeader(secure)
+  );
+  const clearedNames = new Set<string>();
+  for (const entry of cookieState.allVersionedCookieNames) {
+    if (entry.version < authVersion && !clearedNames.has(entry.name)) {
+      clearedNames.add(entry.name);
+      response.headers.append(
+        "Set-Cookie",
+        buildClearNamedCookieHeader(entry.name, secure)
+      );
+    }
+  }
   return response;
 }

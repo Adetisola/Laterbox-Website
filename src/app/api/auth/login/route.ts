@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  buildSessionCookieHeader,
+  ADMIN_AUTH_FENCE_HEADER,
+  ADMIN_SESSION_COOKIE_NAME,
+  buildClearNamedCookieHeader,
+  buildVersionedSessionCookieHeader,
   getBackendApiBaseUrl,
   isSameOriginMutationAllowed,
   mapFirebaseSignInRestError,
+  parseAuthFenceHeader,
+  parseSessionCookieState,
 } from "@/lib/control-centre/bff-helpers";
 
 function isSecureRequest(req: NextRequest): boolean {
@@ -27,9 +32,37 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const rawFence = req.headers.get(ADMIN_AUTH_FENCE_HEADER);
+  const clientFence = parseAuthFenceHeader(rawFence);
+  if (clientFence === null) {
+    return NextResponse.json(
+      {
+        detail: "Missing or invalid authentication fence header.",
+        code: "missing_auth_fence",
+      },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  const cookieState = parseSessionCookieState(req.headers.get("cookie"));
+  if (clientFence <= cookieState.highestObservedVersion) {
+    return NextResponse.json(
+      {
+        detail: "A newer authentication change has already taken effect.",
+        code: "stale_auth_fence",
+        currentVersion: cookieState.highestObservedVersion,
+      },
+      { status: 409, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  const authVersion = clientFence;
+
   let body: { email?: string; password?: string; expiresHours?: number };
   try {
-    body = await req.json();
+    const rawBody = await req.json();
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json({ detail: "Invalid JSON body." }, { status: 400 });
+    }
+    body = rawBody as { email?: string; password?: string; expiresHours?: number };
   } catch {
     return NextResponse.json({ detail: "Invalid JSON body." }, { status: 400 });
   }
@@ -124,7 +157,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const payload = await upstream.json().catch(() => ({}));
+    const rawPayload = await upstream.json().catch(() => ({}));
+    const payload =
+      rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+        ? (rawPayload as Record<string, unknown>)
+        : {};
     if (!upstream.ok) {
       return NextResponse.json(
         { detail: payload.detail || "Administrator authentication failed." },
@@ -151,6 +188,7 @@ export async function POST(req: NextRequest) {
         status: "ok",
         admin: payload.admin,
         expiresInSeconds,
+        sessionVersion: authVersion,
       },
       {
         status: 200,
@@ -159,10 +197,27 @@ export async function POST(req: NextRequest) {
         },
       }
     );
-    response.headers.set(
+    const secure = isSecureRequest(req);
+    response.headers.append(
       "Set-Cookie",
-      buildSessionCookieHeader(sessionCookie, expiresInSeconds, isSecureRequest(req))
+      buildVersionedSessionCookieHeader(authVersion, sessionCookie, expiresInSeconds, secure)
     );
+    if (cookieState.hasLegacySession) {
+      response.headers.append(
+        "Set-Cookie",
+        buildClearNamedCookieHeader(ADMIN_SESSION_COOKIE_NAME, secure)
+      );
+    }
+    const clearedNames = new Set<string>();
+    for (const entry of cookieState.allVersionedCookieNames) {
+      if (entry.version < authVersion && !clearedNames.has(entry.name)) {
+        clearedNames.add(entry.name);
+        response.headers.append(
+          "Set-Cookie",
+          buildClearNamedCookieHeader(entry.name, secure)
+        );
+      }
+    }
     return response;
   } catch {
     return NextResponse.json(

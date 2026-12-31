@@ -1,4 +1,35 @@
 export const ADMIN_SESSION_COOKIE_NAME = "laterbox_cc_session";
+export const ADMIN_SESSION_VERSION_COOKIE_PREFIX = "laterbox_cc_session_v_";
+export const ADMIN_SIGNOUT_VERSION_COOKIE_PREFIX = "laterbox_cc_signout_v_";
+export const ADMIN_AUTH_FENCE_HEADER = "x-laterbox-auth-fence";
+export const ADMIN_SIGNOUT_TOMBSTONE_MAX_AGE_SECONDS = 48 * 3600;
+
+const VERSIONED_AUTH_COOKIE_NAME_RE = /^laterbox_cc_(session|signout)_v_([1-9]\d*)$/;
+const POSITIVE_INT_RE = /^[1-9]\d*$/;
+
+export interface VersionedAuthCookieEntry {
+  name: string;
+  version: number;
+  kind: "session" | "signout";
+}
+
+export interface SessionCookieState {
+  sessionCookie: string | null;
+  activeVersion: number | null;
+  highestObservedVersion: number;
+  maxSignoutVersion: number;
+  hasLegacySession: boolean;
+  allVersionedCookieNames: VersionedAuthCookieEntry[];
+}
+
+export function parseAuthFenceHeader(value: string | null): number | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (!POSITIVE_INT_RE.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return null;
+  return parsed;
+}
 
 const ALLOWED_PROXY_PATHS: ReadonlyArray<RegExp> = [
   /^me$/,
@@ -160,24 +191,187 @@ export function buildClearSessionCookieHeader(isProductionOrHttps: boolean): str
   return parts.join("; ");
 }
 
-export function extractSessionCookie(cookieHeader: string | null): string | null {
-  if (!cookieHeader) return null;
+export function buildVersionedSessionCookieHeader(
+  version: number,
+  sessionCookie: string,
+  maxAgeSeconds: number,
+  isProductionOrHttps: boolean
+): string {
+  if (!Number.isSafeInteger(version) || version < 1) {
+    throw new Error("Session cookie version must be a positive safe integer.");
+  }
+  const safeMaxAge =
+    Number.isFinite(maxAgeSeconds) && maxAgeSeconds > 0
+      ? Math.max(60, Math.floor(maxAgeSeconds))
+      : 60;
+  const parts = [
+    `${ADMIN_SESSION_VERSION_COOKIE_PREFIX}${version}=${encodeURIComponent(sessionCookie)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${safeMaxAge}`,
+  ];
+  if (isProductionOrHttps) {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
+}
+
+export function buildSignOutTombstoneCookieHeader(
+  version: number,
+  isProductionOrHttps: boolean
+): string {
+  if (!Number.isSafeInteger(version) || version < 1) {
+    throw new Error("Sign-out tombstone cookie version must be a positive safe integer.");
+  }
+  const parts = [
+    `${ADMIN_SIGNOUT_VERSION_COOKIE_PREFIX}${version}=1`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${ADMIN_SIGNOUT_TOMBSTONE_MAX_AGE_SECONDS}`,
+  ];
+  if (isProductionOrHttps) {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
+}
+
+export function buildClearNamedCookieHeader(
+  name: string,
+  isProductionOrHttps: boolean
+): string {
+  if (
+    name !== ADMIN_SESSION_COOKIE_NAME &&
+    !VERSIONED_AUTH_COOKIE_NAME_RE.test(name)
+  ) {
+    throw new Error("Refusing to emit Set-Cookie header for invalid auth cookie name.");
+  }
+  const parts = [
+    `${name}=`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    "Max-Age=0",
+  ];
+  if (isProductionOrHttps) {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
+}
+
+export function parseSessionCookieState(cookieHeader: string | null): SessionCookieState {
+  if (!cookieHeader) {
+    return {
+      sessionCookie: null,
+      activeVersion: null,
+      highestObservedVersion: 0,
+      maxSignoutVersion: 0,
+      hasLegacySession: false,
+      allVersionedCookieNames: [],
+    };
+  }
+
+  let legacySession: string | null = null;
+  let hasLegacySession = false;
+  let bestSession: { version: number; value: string } | null = null;
+  let maxSignoutVersion = 0;
+  const allVersionedCookieNames: VersionedAuthCookieEntry[] = [];
+
   const pairs = cookieHeader.split(";");
   for (const pair of pairs) {
     const eqIndex = pair.indexOf("=");
     if (eqIndex <= 0) continue;
     const key = pair.slice(0, eqIndex).trim();
+    const rawValue = pair.slice(eqIndex + 1).trim();
+    if (!rawValue) continue;
+
     if (key === ADMIN_SESSION_COOKIE_NAME) {
-      const value = pair.slice(eqIndex + 1).trim();
-      if (!value) return null;
-      try {
-        return decodeURIComponent(value);
-      } catch {
-        return value;
+      hasLegacySession = true;
+      if (legacySession === null) {
+        try {
+          legacySession = decodeURIComponent(rawValue);
+        } catch {
+          legacySession = rawValue;
+        }
+      }
+      continue;
+    }
+
+    const match = VERSIONED_AUTH_COOKIE_NAME_RE.exec(key);
+    if (!match) continue;
+    const kind = match[1] as "session" | "signout";
+    const version = Number(match[2]);
+    if (!Number.isSafeInteger(version) || version < 1) continue;
+
+    allVersionedCookieNames.push({ name: key, version, kind });
+
+    if (kind === "session") {
+      if (!bestSession || version > bestSession.version) {
+        let decodedValue: string;
+        try {
+          decodedValue = decodeURIComponent(rawValue);
+        } catch {
+          decodedValue = rawValue;
+        }
+        if (decodedValue) {
+          bestSession = { version, value: decodedValue };
+        }
+      }
+    } else if (kind === "signout") {
+      if (version > maxSignoutVersion) {
+        maxSignoutVersion = version;
       }
     }
   }
-  return null;
+
+  const highestObservedVersion = Math.max(bestSession?.version ?? 0, maxSignoutVersion);
+
+  if (bestSession && bestSession.version > maxSignoutVersion) {
+    return {
+      sessionCookie: bestSession.value,
+      activeVersion: bestSession.version,
+      highestObservedVersion,
+      maxSignoutVersion,
+      hasLegacySession,
+      allVersionedCookieNames,
+    };
+  }
+
+  if (maxSignoutVersion > 0) {
+    return {
+      sessionCookie: null,
+      activeVersion: null,
+      highestObservedVersion,
+      maxSignoutVersion,
+      hasLegacySession,
+      allVersionedCookieNames,
+    };
+  }
+
+  if (legacySession !== null) {
+    return {
+      sessionCookie: legacySession,
+      activeVersion: 0,
+      highestObservedVersion,
+      maxSignoutVersion,
+      hasLegacySession,
+      allVersionedCookieNames,
+    };
+  }
+
+  return {
+    sessionCookie: null,
+    activeVersion: null,
+    highestObservedVersion,
+    maxSignoutVersion,
+    hasLegacySession,
+    allVersionedCookieNames,
+  };
+}
+
+export function extractSessionCookie(cookieHeader: string | null): string | null {
+  return parseSessionCookieState(cookieHeader).sessionCookie;
 }
 
 export function formatUtcTimestamp(iso: string | null | undefined): string {
@@ -229,23 +423,136 @@ export function isFirebaseNetworkAuthError(err: unknown): boolean {
   );
 }
 
-export async function readRequestTextWithByteLimit(
-  req: Request,
+export type BoundedStreamReadResult =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; reason: "too_large" }
+  | { ok: false; reason: "read_error" };
+
+export function isPlainJsonRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Parses an upstream admin API response body, enforcing that 2xx JSON responses
+ * (excluding 204/205/304 handled before this call) are non-empty plain JSON objects.
+ */
+export function parseUpstreamAdminJsonResponse(
+  status: number,
+  rawText: string
+):
+  | { ok: true; body: unknown }
+  | { ok: false; status: number; body: { detail: string } } {
+  const isSuccess = status >= 200 && status < 300;
+  const trimmed = rawText.trim();
+
+  if (isSuccess) {
+    if (!trimmed) {
+      return {
+        ok: false,
+        status: 502,
+        body: { detail: "Unexpected empty backend response." },
+      };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return {
+        ok: false,
+        status: 502,
+        body: { detail: "Unexpected backend response." },
+      };
+    }
+    if (!isPlainJsonRecord(parsed)) {
+      return {
+        ok: false,
+        status: 502,
+        body: { detail: "Unexpected backend response format." },
+      };
+    }
+    return { ok: true, body: parsed };
+  }
+
+  if (!trimmed) {
+    return { ok: true, body: {} };
+  }
+  try {
+    return { ok: true, body: JSON.parse(trimmed) };
+  } catch {
+    return {
+      ok: true,
+      body: {
+        detail:
+          status >= 500
+            ? "The Control Plane backend returned an unexpected error."
+            : "Unexpected backend response.",
+      },
+    };
+  }
+}
+
+/**
+ * Parses a client-side admin API success body, enforcing the record contract
+ * and allowing bodyless 204/205 only when the caller explicitly opts in.
+ */
+export function parseAdminClientJsonResponse(
+  status: number,
+  rawText: string,
+  options?: { allowEmpty?: boolean }
+):
+  | { ok: true; data: unknown }
+  | { ok: false; detail: string } {
+  if (status === 204 || status === 205) {
+    if (options?.allowEmpty) {
+      return { ok: true, data: undefined };
+    }
+    return {
+      ok: false,
+      detail: "Unexpected empty response from Control Centre API.",
+    };
+  }
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      detail: "Unexpected empty response from Control Centre API.",
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return {
+      ok: false,
+      detail: "Unexpected response format from Control Centre API.",
+    };
+  }
+  if (!isPlainJsonRecord(parsed)) {
+    return {
+      ok: false,
+      detail: "Unexpected response format from Control Centre API.",
+    };
+  }
+  return { ok: true, data: parsed };
+}
+
+export async function readStreamBytesWithLimit(
+  contentLengthHeader: string | null,
+  body: ReadableStream<Uint8Array> | null,
   maxBytes: number
-): Promise<{ ok: true; text: string } | { ok: false }> {
-  const rawContentLen = req.headers.get("content-length");
-  if (rawContentLen) {
-    const contentLen = Number(rawContentLen);
+): Promise<BoundedStreamReadResult> {
+  if (contentLengthHeader) {
+    const contentLen = Number(contentLengthHeader);
     if (Number.isFinite(contentLen) && contentLen > maxBytes) {
-      return { ok: false };
+      return { ok: false, reason: "too_large" };
     }
   }
 
-  if (!req.body) {
-    return { ok: true, text: "" };
+  if (!body) {
+    return { ok: true, bytes: new Uint8Array(0) };
   }
 
-  const reader = req.body.getReader();
+  const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
   try {
@@ -256,13 +563,31 @@ export async function readRequestTextWithByteLimit(
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
         await reader.cancel().catch(() => {});
-        return { ok: false };
+        return { ok: false, reason: "too_large" };
       }
       chunks.push(value);
     }
+  } catch {
+    await reader.cancel().catch(() => {});
+    return { ok: false, reason: "read_error" };
   } finally {
     reader.releaseLock();
   }
 
-  return { ok: true, text: Buffer.concat(chunks, totalBytes).toString("utf8") };
+  return { ok: true, bytes: Buffer.concat(chunks, totalBytes) };
+}
+
+export async function readRequestTextWithByteLimit(
+  req: Request,
+  maxBytes: number
+): Promise<{ ok: true; text: string } | { ok: false }> {
+  const result = await readStreamBytesWithLimit(
+    req.headers.get("content-length"),
+    req.body,
+    maxBytes
+  );
+  if (!result.ok) {
+    return { ok: false };
+  }
+  return { ok: true, text: Buffer.from(result.bytes).toString("utf8") };
 }

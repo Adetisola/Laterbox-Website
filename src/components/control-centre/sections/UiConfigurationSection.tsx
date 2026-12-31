@@ -1,14 +1,17 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import type {
   CapabilitiesCatalog,
   ConfigPayload,
-  HeroAssetUploadResult,
   HeroSlideItem,
   UiComponentConfig,
 } from "@/lib/control-centre/types";
 import { APP_SURFACE_OPTIONS } from "@/lib/control-centre/maintenance-state";
+import {
+  executeHeroSlideImageUpload,
+  type SessionScopedActionHandle,
+} from "@/lib/control-centre/session-barrier";
 import {
   FormField,
   SectionCard,
@@ -23,6 +26,8 @@ interface UiConfigurationSectionProps {
   latestAndroidVersionCode: number;
   fieldErrors: Record<string, string>;
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
+  onEnsureSessionVerified?: () => Promise<boolean>;
+  onBeginSessionScopedAction?: () => SessionScopedActionHandle;
 }
 
 const DESTINATION_LABELS: Array<{ value: string; label: string }> = [
@@ -52,12 +57,15 @@ export function UiConfigurationSection({
   config,
   fieldErrors,
   onChange,
+  onEnsureSessionVerified,
+  onBeginSessionScopedAction,
 }: UiConfigurationSectionProps) {
   const [uploadingSlideId, setUploadingSlideId] = useState<string | null>(null);
   const [uploadErrorBySlide, setUploadErrorBySlide] = useState<Record<string, string>>({});
   const [uploadedDimensionsByUrl, setUploadedDimensionsByUrl] = useState<
     Record<string, { width: number; height: number; sizeBytes: number }>
   >({});
+  const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const heroEntry = config.ui.components
     .map((comp, index) => ({ comp, index }))
@@ -236,6 +244,10 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
 }
 
   async function handleSlideImageUpload(slideId: string, file: File) {
+    const scope = onBeginSessionScopedAction?.();
+    if (scope && !scope.isCurrent()) {
+      return;
+    }
     setUploadingSlideId(slideId);
     setUploadErrorBySlide((prev) => {
       const copy = { ...prev };
@@ -243,59 +255,41 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
       return copy;
     });
     try {
-      const preparedFile = await downscaleHeroImageIfNeeded(file);
-      const formData = new FormData();
-      formData.append("file", preparedFile);
-      const res = await fetch("/api/admin/hero-assets", {
-        method: "POST",
-        body: formData,
+      const result = await executeHeroSlideImageUpload({
+        file,
+        prepareFile: downscaleHeroImageIfNeeded,
+        scope,
+        onEnsureSessionVerified,
+        onUploaded: (meta) => {
+          if (scope && !scope.isCurrent()) {
+            return;
+          }
+          if (
+            typeof meta.width === "number" &&
+            typeof meta.height === "number" &&
+            typeof meta.sizeBytes === "number"
+          ) {
+            setUploadedDimensionsByUrl((prev) => ({
+              ...prev,
+              [meta.url]: {
+                width: meta.width!,
+                height: meta.height!,
+                sizeBytes: meta.sizeBytes!,
+              },
+            }));
+          }
+          updateSlides((slides) =>
+            slides.map((s) => (s.id === slideId ? { ...s, imageUrl: meta.url } : s))
+          );
+        },
       });
-      const rawText = await res.text();
-      let json: Record<string, unknown> | null = null;
-      try {
-        json = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
-      } catch {
-        json = null;
+      if (result.status === "stale") {
+        return;
       }
-      if (!res.ok) {
-        const detail = json?.detail;
-        const msg =
-          typeof detail === "string"
-            ? detail
-            : detail &&
-              typeof detail === "object" &&
-              typeof (detail as { message?: unknown }).message === "string"
-            ? String((detail as { message: string }).message)
-            : res.status === 401
-            ? "Your administrator session expired. Please refresh and sign in again."
-            : res.status === 413
-            ? "Image file size exceeds the 650 KB limit."
-            : "Could not upload image.";
-        throw new Error(msg);
-      }
-      const meta = json as Partial<HeroAssetUploadResult> | null;
-      if (!meta || typeof meta.url !== "string" || !meta.url.trim()) {
-        throw new Error("Server did not return a valid uploaded image URL.");
-      }
-      const uploadedUrl = meta.url.trim();
-      if (
-        typeof meta.width === "number" &&
-        typeof meta.height === "number" &&
-        typeof meta.sizeBytes === "number"
-      ) {
-        setUploadedDimensionsByUrl((prev) => ({
-          ...prev,
-          [uploadedUrl]: {
-            width: meta.width!,
-            height: meta.height!,
-            sizeBytes: meta.sizeBytes!,
-          },
-        }));
-      }
-      updateSlides((slides) =>
-        slides.map((s) => (s.id === slideId ? { ...s, imageUrl: uploadedUrl } : s))
-      );
     } catch (err) {
+      if (scope && !scope.isCurrent()) {
+        return;
+      }
       setUploadErrorBySlide((prev) => ({
         ...prev,
         [slideId]: err instanceof Error ? err.message : "Image upload failed.",
@@ -368,14 +362,24 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
   }
 
   const hero = ensureHeroComponent();
-  const slides = [...(hero.slides || [])].sort((a, b) => a.order - b.order);
+  const orderedSlides = (hero.slides || [])
+    .map((slide, rawIndex) => ({ slide, rawIndex }))
+    .sort((a, b) => a.slide.order - b.slide.order);
+  const slides = orderedSlides.map((entry) => entry.slide);
   const firstActiveSlide = slides.find((s) => s.enabled) || null;
   const featured = featuredEntry?.comp || null;
-  const featuredTitleErr = featuredEntry
-    ? fieldErrors[`ui.components[${featuredEntry.index}].title`]
+  const featuredPrefix = featuredEntry ? `ui.components[${featuredEntry.index}]` : "";
+  const featuredTitleErr = featuredPrefix
+    ? fieldErrors[`${featuredPrefix}.title`]
     : undefined;
-  const featuredDestErr = featuredEntry
-    ? fieldErrors[`ui.components[${featuredEntry.index}].actionDestination`]
+  const featuredActionLabelErr = featuredPrefix
+    ? fieldErrors[`${featuredPrefix}.actionLabel`]
+    : undefined;
+  const featuredSubtitleErr = featuredPrefix
+    ? fieldErrors[`${featuredPrefix}.subtitle`]
+    : undefined;
+  const featuredDestErr = featuredPrefix
+    ? fieldErrors[`${featuredPrefix}.actionDestination`]
     : undefined;
 
   return (
@@ -413,6 +417,14 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                     { value: "8000", label: "Every 8 seconds" },
                     { value: "10000", label: "Every 10 seconds" },
                     { value: "15000", label: "Every 15 seconds" },
+                    ...([4000, 6000, 8000, 10000, 15000].includes(hero.autoAdvanceMs)
+                      ? []
+                      : [
+                          {
+                            value: String(hero.autoAdvanceMs),
+                            label: `Every ${Math.max(1, Math.round(hero.autoAdvanceMs / 1000))} seconds (Custom)`,
+                          },
+                        ]),
                   ]}
                   onChange={(val) =>
                     updateHeroComponent({
@@ -508,9 +520,9 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
             </div>
           ) : (
             <div className="space-y-4">
-              {slides.map((slide, sIdx) => {
+              {orderedSlides.map(({ slide, rawIndex }, sIdx) => {
                 const slidePrefix = heroEntry
-                  ? `ui.components[${heroEntry.index}].slides[${sIdx}]`
+                  ? `ui.components[${heroEntry.index}].slides[${rawIndex}]`
                   : "";
                 const slideImgErr = slidePrefix
                   ? fieldErrors[`${slidePrefix}.imageUrl`]
@@ -518,10 +530,27 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                 const slideHeadErr = slidePrefix
                   ? fieldErrors[`${slidePrefix}.heading`]
                   : undefined;
+                const slideActionLabelErr = slidePrefix
+                  ? fieldErrors[`${slidePrefix}.actionLabel`]
+                  : undefined;
+                const slideSubtitleErr = slidePrefix
+                  ? fieldErrors[`${slidePrefix}.subtitle`]
+                  : undefined;
                 const slideDestErr = slidePrefix
                   ? fieldErrors[`${slidePrefix}.actionDestination`]
                   : undefined;
                 const uploadErr = uploadErrorBySlide[slide.id];
+                const slideImgErrorId =
+                  slidePrefix && slideImgErr
+                    ? `field-${slidePrefix}.imageUrl-error`
+                    : undefined;
+                const slideUploadErrorId =
+                  slidePrefix && uploadErr
+                    ? `field-${slidePrefix}.imageUrl-upload-error`
+                    : undefined;
+                const slideImgDescribedBy =
+                  [slideImgErrorId, slideUploadErrorId].filter(Boolean).join(" ") ||
+                  undefined;
                 const dims = uploadedDimensionsByUrl[slide.imageUrl];
                 const isUploading = uploadingSlideId === slide.id;
 
@@ -613,26 +642,48 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <label className="inline-flex cursor-pointer items-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-secondary)]">
+                          <button
+                            id={slidePrefix ? `field-${slidePrefix}.imageUrl` : undefined}
+                            type="button"
+                            disabled={isUploading}
+                            aria-describedby={slideImgDescribedBy}
+                            aria-label={`${
+                              isUploading
+                                ? "Uploading graphic"
+                                : slide.imageUrl
+                                ? "Replace graphic"
+                                : "Upload graphic"
+                            } for Slide ${sIdx + 1}`}
+                            onClick={() => fileInputRefs.current[slide.id]?.click()}
+                            className={`inline-flex cursor-pointer items-center rounded-lg border bg-[var(--surface-elevated)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-secondary)] focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                              slideImgErr
+                                ? "border-[var(--status-danger)] ring-1 ring-[var(--status-danger)]/30 focus-visible:ring-[var(--status-danger)]/50"
+                                : "border-[var(--border-strong)] focus-visible:ring-[var(--accent-primary)]/40"
+                            }`}
+                          >
                             {isUploading
                               ? "Uploading…"
                               : slide.imageUrl
                               ? "Replace Graphic"
                               : "Upload Graphic"}
-                            <input
-                              type="file"
-                              accept="image/png,image/jpeg,image/webp"
-                              disabled={isUploading}
-                              className="hidden"
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (file) {
-                                  void handleSlideImageUpload(slide.id, file);
-                                }
-                                e.currentTarget.value = "";
-                              }}
-                            />
-                          </label>
+                          </button>
+                          <input
+                            ref={(el) => {
+                              fileInputRefs.current[slide.id] = el;
+                            }}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            disabled={isUploading}
+                            aria-hidden="true"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                void handleSlideImageUpload(slide.id, file);
+                              }
+                              e.currentTarget.value = "";
+                            }}
+                          />
                           {slide.imageUrl ? (
                             <button
                               type="button"
@@ -658,21 +709,41 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                           </p>
                         ) : null}
                         {uploadErr ? (
-                          <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                          <p
+                            id={slideUploadErrorId}
+                            role="alert"
+                            className="text-[11px] font-medium text-rose-600 dark:text-rose-400"
+                          >
                             {uploadErr}
                           </p>
                         ) : null}
                         {slideImgErr ? (
-                          <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                          <p
+                            id={slideImgErrorId}
+                            role="alert"
+                            className="text-[11px] font-medium text-rose-600 dark:text-rose-400"
+                          >
                             {slideImgErr}
                           </p>
                         ) : null}
                       </div>
 
                       <div className="grid gap-3 sm:grid-cols-2 min-w-0">
-                        <FormField label="Slide Heading" error={slideHeadErr}>
+                        <FormField
+                          label="Slide Heading"
+                          htmlFor={slidePrefix ? `field-${slidePrefix}.heading` : undefined}
+                          error={slideHeadErr}
+                          errorId={slidePrefix ? `field-${slidePrefix}.heading-error` : undefined}
+                        >
                           <input
+                            id={slidePrefix ? `field-${slidePrefix}.heading` : undefined}
                             type="text"
+                            aria-invalid={Boolean(slideHeadErr) || undefined}
+                            aria-describedby={
+                              slideHeadErr && slidePrefix
+                                ? `field-${slidePrefix}.heading-error`
+                                : undefined
+                            }
                             placeholder="Optional if graphic shows the title"
                             value={slide.heading}
                             onChange={(e) =>
@@ -688,9 +759,21 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                           />
                         </FormField>
 
-                        <FormField label="Button Label">
+                        <FormField
+                          label="Button Label"
+                          htmlFor={slidePrefix ? `field-${slidePrefix}.actionLabel` : undefined}
+                          error={slideActionLabelErr}
+                          errorId={slidePrefix ? `field-${slidePrefix}.actionLabel-error` : undefined}
+                        >
                           <input
+                            id={slidePrefix ? `field-${slidePrefix}.actionLabel` : undefined}
                             type="text"
+                            aria-invalid={Boolean(slideActionLabelErr) || undefined}
+                            aria-describedby={
+                              slideActionLabelErr && slidePrefix
+                                ? `field-${slidePrefix}.actionLabel-error`
+                                : undefined
+                            }
                             placeholder="e.g. Watch Now, Open"
                             value={slide.actionLabel}
                             onChange={(e) =>
@@ -702,14 +785,26 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                                 )
                               )
                             }
-                            className={inputClassName(false)}
+                            className={inputClassName(Boolean(slideActionLabelErr))}
                           />
                         </FormField>
 
                         <div className="sm:col-span-2">
-                          <FormField label="Short Description">
+                          <FormField
+                            label="Short Description"
+                            htmlFor={slidePrefix ? `field-${slidePrefix}.subtitle` : undefined}
+                            error={slideSubtitleErr}
+                            errorId={slidePrefix ? `field-${slidePrefix}.subtitle-error` : undefined}
+                          >
                             <input
+                              id={slidePrefix ? `field-${slidePrefix}.subtitle` : undefined}
                               type="text"
+                              aria-invalid={Boolean(slideSubtitleErr) || undefined}
+                              aria-describedby={
+                                slideSubtitleErr && slidePrefix
+                                  ? `field-${slidePrefix}.subtitle-error`
+                                  : undefined
+                              }
                               placeholder="Optional supporting line shown beneath the heading"
                               value={slide.subtitle}
                               onChange={(e) =>
@@ -721,19 +816,27 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                                   )
                                 )
                               }
-                              className={inputClassName(false)}
+                              className={inputClassName(Boolean(slideSubtitleErr))}
                             />
                           </FormField>
                         </div>
 
                         <div className="sm:col-span-2">
                           <FormField
+                            asGroup
                             label="When user taps button, open"
                             error={slideDestErr}
+                            errorId={slidePrefix ? `field-${slidePrefix}.actionDestination-error` : undefined}
                           >
                             <div className="grid gap-2 sm:grid-cols-2">
                               <LaterboxSelect
                                 ariaLabel="Slide button destination"
+                                ariaDescribedBy={
+                                  slideDestErr && slidePrefix
+                                    ? `field-${slidePrefix}.actionDestination-error`
+                                    : undefined
+                                }
+                                hasError={Boolean(slideDestErr)}
                                 value={
                                   DESTINATION_LABELS.some(
                                     (d) => d.value === slide.actionDestination
@@ -768,7 +871,15 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                                 }}
                               />
                               <input
+                                id={slidePrefix ? `field-${slidePrefix}.actionDestination` : undefined}
                                 type="text"
+                                aria-label="Slide button custom destination URL"
+                                aria-invalid={Boolean(slideDestErr) || undefined}
+                                aria-describedby={
+                                  slideDestErr && slidePrefix
+                                    ? `field-${slidePrefix}.actionDestination-error`
+                                    : undefined
+                                }
                                 placeholder="Or paste https:// link"
                                 value={slide.actionDestination}
                                 onChange={(e) =>
@@ -838,9 +949,22 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
         ) : (
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
-              <FormField label="Card Heading" required error={featuredTitleErr}>
+              <FormField
+                label="Card Heading"
+                htmlFor={featuredPrefix ? `field-${featuredPrefix}.title` : undefined}
+                required
+                error={featuredTitleErr}
+                errorId={featuredPrefix ? `field-${featuredPrefix}.title-error` : undefined}
+              >
                 <input
+                  id={featuredPrefix ? `field-${featuredPrefix}.title` : undefined}
                   type="text"
+                  aria-invalid={Boolean(featuredTitleErr) || undefined}
+                  aria-describedby={
+                    featuredTitleErr && featuredPrefix
+                      ? `field-${featuredPrefix}.title-error`
+                      : undefined
+                  }
                   placeholder="e.g. Offline Weekend Watchlist"
                   value={featured.title}
                   onChange={(e) => updateFeaturedCard({ title: e.target.value })}
@@ -848,37 +972,69 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                 />
               </FormField>
 
-              <FormField label="Action Button Label">
+              <FormField
+                label="Action Button Label"
+                htmlFor={featuredPrefix ? `field-${featuredPrefix}.actionLabel` : undefined}
+                error={featuredActionLabelErr}
+                errorId={featuredPrefix ? `field-${featuredPrefix}.actionLabel-error` : undefined}
+              >
                 <input
+                  id={featuredPrefix ? `field-${featuredPrefix}.actionLabel` : undefined}
                   type="text"
+                  aria-invalid={Boolean(featuredActionLabelErr) || undefined}
+                  aria-describedby={
+                    featuredActionLabelErr && featuredPrefix
+                      ? `field-${featuredPrefix}.actionLabel-error`
+                      : undefined
+                  }
                   placeholder="e.g. Browse, Open"
                   value={featured.actionLabel}
                   onChange={(e) => updateFeaturedCard({ actionLabel: e.target.value })}
-                  className={inputClassName(false)}
+                  className={inputClassName(Boolean(featuredActionLabelErr))}
                 />
               </FormField>
 
               <div className="sm:col-span-2">
-                <FormField label="Supporting Text">
+                <FormField
+                  label="Supporting Text"
+                  htmlFor={featuredPrefix ? `field-${featuredPrefix}.subtitle` : undefined}
+                  error={featuredSubtitleErr}
+                  errorId={featuredPrefix ? `field-${featuredPrefix}.subtitle-error` : undefined}
+                >
                   <input
+                    id={featuredPrefix ? `field-${featuredPrefix}.subtitle` : undefined}
                     type="text"
+                    aria-invalid={Boolean(featuredSubtitleErr) || undefined}
+                    aria-describedby={
+                      featuredSubtitleErr && featuredPrefix
+                        ? `field-${featuredPrefix}.subtitle-error`
+                        : undefined
+                    }
                     placeholder="Short explanation shown under the card heading"
                     value={featured.subtitle}
                     onChange={(e) => updateFeaturedCard({ subtitle: e.target.value })}
-                    className={inputClassName(false)}
+                    className={inputClassName(Boolean(featuredSubtitleErr))}
                   />
                 </FormField>
               </div>
 
               <div className="sm:col-span-2">
                 <FormField
+                  asGroup
                   label="Destination when tapped"
                   required
                   error={featuredDestErr}
+                  errorId={featuredPrefix ? `field-${featuredPrefix}.actionDestination-error` : undefined}
                 >
                   <div className="grid gap-2 sm:grid-cols-2">
                     <LaterboxSelect
                       ariaLabel="Featured card destination"
+                      ariaDescribedBy={
+                        featuredDestErr && featuredPrefix
+                          ? `field-${featuredPrefix}.actionDestination-error`
+                          : undefined
+                      }
+                      hasError={Boolean(featuredDestErr)}
                       value={
                         DESTINATION_LABELS.some(
                           (d) => d.value === featured.actionDestination
@@ -904,7 +1060,15 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                       }}
                     />
                     <input
+                      id={featuredPrefix ? `field-${featuredPrefix}.actionDestination` : undefined}
                       type="text"
+                      aria-label="Featured card destination URL or screen name"
+                      aria-invalid={Boolean(featuredDestErr) || undefined}
+                      aria-describedby={
+                        featuredDestErr && featuredPrefix
+                          ? `field-${featuredPrefix}.actionDestination-error`
+                          : undefined
+                      }
                       placeholder="Screen name or https:// URL"
                       value={featured.actionDestination}
                       onChange={(e) =>

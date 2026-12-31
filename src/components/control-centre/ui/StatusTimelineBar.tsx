@@ -5,6 +5,8 @@ import type { ServiceStatus, StatusRange, TimelineSegment } from "@/lib/control-
 import {
   getServiceStatusMeta,
   getStatusTimelineMarkers,
+  resolveActiveTimelineSegment,
+  type TimelineSelectionKey,
 } from "@/lib/control-centre/system-status";
 import { formatLocalDateTime } from "@/lib/control-centre/format-datetime";
 
@@ -57,19 +59,34 @@ export function StatusTimelineBar({
   label = "Service status timeline",
   showLegend = false,
 }: StatusTimelineBarProps) {
-  const resetKey = `${range}:${segments.length}`;
-  const [activeState, setActiveState] = React.useState<{ key: string; idx: number } | null>(null);
-  const activeIdx = activeState && activeState.key === resetKey ? activeState.idx : null;
-  const setActiveIdx = (next: number | null | ((prev: number | null) => number | null)) => {
-    setActiveState((prevState) => {
-      const prevIdx = prevState && prevState.key === resetKey ? prevState.idx : null;
-      const resolved = typeof next === "function" ? next(prevIdx) : next;
-      return resolved === null ? null : { key: resetKey, idx: resolved };
-    });
-  };
-  const markers = React.useMemo(() => getStatusTimelineMarkers(range), [range]);
+  const [hoveredKey, setHoveredKey] = React.useState<TimelineSelectionKey | null>(null);
+  const [pinnedKey, setPinnedKey] = React.useState<TimelineSelectionKey | null>(null);
+  const [prevRange, setPrevRange] = React.useState<StatusRange>(range);
 
-  const selected = activeIdx !== null ? segments[activeIdx] ?? null : null;
+  if (prevRange !== range) {
+    setPrevRange(range);
+    setHoveredKey(null);
+    setPinnedKey(null);
+  }
+
+  const {
+    segment: selected,
+    activeStartMs,
+    pinnedValid,
+  } = resolveActiveTimelineSegment(segments, range, pinnedKey, hoveredKey);
+
+  // Clear stale pins/hover keys once their interval leaves the rolling window
+  if (pinnedKey && !pinnedValid) {
+    setPinnedKey(null);
+  }
+  if (
+    hoveredKey &&
+    (hoveredKey.range !== range || !segments.some((seg) => seg.startMs === hoveredKey.startMs))
+  ) {
+    setHoveredKey(null);
+  }
+
+  const markers = React.useMemo(() => getStatusTimelineMarkers(range), [range]);
   const selectedMeta = selected ? getServiceStatusMeta(selected.status) : null;
 
   return (
@@ -78,21 +95,57 @@ export function StatusTimelineBar({
         role="group"
         aria-label={label}
         className={`flex w-full items-stretch ${compact ? "gap-[2px] h-5" : "gap-[2px] sm:gap-[3px] h-8"}`}
-        onMouseLeave={() => setActiveIdx(null)}
+        onPointerLeave={(e) => {
+          if (e.pointerType === "mouse") setHoveredKey(null);
+        }}
       >
-        {segments.map((seg, idx) => {
+        {segments.map((seg) => {
           const meta = getServiceStatusMeta(seg.status);
-          const isSelected = activeIdx === idx;
+          const segLabel = `${formatLocalDateTime(seg.startIso)}: ${meta.label}${
+            seg.avgLatencyMs !== null ? `, ${seg.avgLatencyMs}ms` : ""
+          }`;
+          if (compact) {
+            return (
+              <span
+                key={seg.startMs}
+                title={segLabel}
+                aria-hidden="true"
+                className="flex-1 min-w-[2px] rounded-[2px]"
+                style={{
+                  backgroundColor: meta.barColorVar,
+                  opacity: seg.status === "unknown" ? 0.32 : 0.9,
+                }}
+              />
+            );
+          }
+          const isSelected = activeStartMs === seg.startMs;
+          const isPinned = pinnedValid && activeStartMs === seg.startMs;
           return (
             <button
               key={seg.startMs}
               type="button"
-              onMouseEnter={() => setActiveIdx(idx)}
-              onFocus={() => setActiveIdx(idx)}
-              onClick={() => setActiveIdx((prev) => (prev === idx ? null : idx))}
-              aria-label={`${formatLocalDateTime(seg.startIso)}: ${meta.label}${
-                seg.avgLatencyMs !== null ? `, ${seg.avgLatencyMs}ms` : ""
-              }`}
+              aria-pressed={isPinned}
+              onPointerEnter={(e) => {
+                if (e.pointerType === "mouse") setHoveredKey({ range, startMs: seg.startMs });
+              }}
+              onFocus={(e) => {
+                if (e.currentTarget.matches(":focus-visible")) {
+                  setHoveredKey({ range, startMs: seg.startMs });
+                }
+              }}
+              onBlur={() =>
+                setHoveredKey((prev) =>
+                  prev && prev.range === range && prev.startMs === seg.startMs ? null : prev
+                )
+              }
+              onClick={() =>
+                setPinnedKey((prev) =>
+                  prev && prev.range === range && prev.startMs === seg.startMs
+                    ? null
+                    : { range, startMs: seg.startMs }
+                )
+              }
+              aria-label={segLabel}
               className={`flex-1 min-w-[2px] rounded-[2px] transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)] ${
                 isSelected ? "ring-1 ring-[var(--text-primary)] opacity-100" : ""
               }`}

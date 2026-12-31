@@ -201,3 +201,35 @@ export function filterIncidents<T extends { status: string; serviceId: string }>
     return true;
   });
 }
+
+export interface TimelineSelectionKey {
+  range: StatusRange;
+  startMs: number;
+}
+
+/**
+ * Resolves the active timeline segment by immutable interval startMs instead of array index,
+ * so rolling-window refreshes never silently repin a different interval.
+ */
+export function resolveActiveTimelineSegment<T extends { startMs: number }>(
+  segments: readonly T[],
+  range: StatusRange,
+  pinned: TimelineSelectionKey | null,
+  hovered: TimelineSelectionKey | null
+): { segment: T | null; activeStartMs: number | null; pinnedValid: boolean } {
+  const pinnedSeg =
+    pinned && pinned.range === range
+      ? segments.find((seg) => seg.startMs === pinned.startMs) ?? null
+      : null;
+  if (pinnedSeg) {
+    return { segment: pinnedSeg, activeStartMs: pinnedSeg.startMs, pinnedValid: true };
+  }
+  const hoveredSeg =
+    hovered && hovered.range === range
+      ? segments.find((seg) => seg.startMs === hovered.startMs) ?? null
+      : null;
+  if (hoveredSeg) {
+    return { segment: hoveredSeg, activeStartMs: hoveredSeg.startMs, pinnedValid: false };
+  }
+  return { segment: null, activeStartMs: null, pinnedValid: false };
+}

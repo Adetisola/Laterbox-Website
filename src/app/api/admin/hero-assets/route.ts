@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  buildClearSessionCookieHeader,
   extractSessionCookie,
   getBackendApiBaseUrl,
   isSameOriginMutationAllowed,
   isUpstreamTimeoutError,
+  parseUpstreamAdminJsonResponse,
+  readStreamBytesWithLimit,
 } from "@/lib/control-centre/bff-helpers";
 
 const ASSET_ID_RE = /^hero_[a-f0-9]{16,32}$/;
@@ -14,41 +15,6 @@ const MAX_HERO_DOWNLOAD_BYTES = 2 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 export const maxDuration = 60;
-
-async function readResponseBytesWithLimit(
-  response: Response,
-  maxBytes: number
-): Promise<Uint8Array | null> {
-  const rawContentLen = response.headers.get("content-length");
-  if (rawContentLen) {
-    const contentLen = Number(rawContentLen);
-    if (Number.isFinite(contentLen) && contentLen > maxBytes) {
-      return null;
-    }
-  }
-  if (!response.body) {
-    return new Uint8Array(0);
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value || value.byteLength === 0) continue;
-      totalBytes += value.byteLength;
-      if (totalBytes > maxBytes) {
-        await reader.cancel().catch(() => {});
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks, totalBytes);
-}
 
 export async function POST(req: NextRequest) {
   if (
@@ -74,20 +40,31 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const rawContentLen = req.headers.get("content-length");
-  if (rawContentLen) {
-    const contentLen = Number(rawContentLen);
-    if (Number.isFinite(contentLen) && contentLen > MAX_MULTIPART_REQUEST_BYTES) {
+  const uploadReadResult = await readStreamBytesWithLimit(
+    req.headers.get("content-length"),
+    req.body,
+    MAX_MULTIPART_REQUEST_BYTES
+  );
+  if (!uploadReadResult.ok) {
+    if (uploadReadResult.reason === "too_large") {
       return NextResponse.json(
         { detail: "Image file size must be 650 KB or smaller." },
         { status: 413 }
       );
     }
+    return NextResponse.json(
+      { detail: "Upload was interrupted while reading the image payload. Please try again." },
+      { status: 400 }
+    );
   }
+  const boundedBody = uploadReadResult.bytes;
 
   let formData: FormData;
   try {
-    formData = await req.formData();
+    const contentType = req.headers.get("content-type") || "";
+    formData = await new Response(boundedBody as unknown as BodyInit, {
+      headers: contentType ? { "content-type": contentType } : {},
+    }).formData();
   } catch {
     return NextResponse.json(
       { detail: "Invalid multipart upload payload." },
@@ -161,31 +138,18 @@ export async function POST(req: NextRequest) {
     }
 
     const text = await upstream.text();
-    let jsonBody: unknown = null;
-    try {
-      jsonBody = text ? JSON.parse(text) : {};
-    } catch {
-      jsonBody = {
-        detail:
-          upstream.status >= 500
-            ? "The Control Plane backend returned an unexpected error."
-            : "Unexpected backend response.",
-      };
+    const parsed = parseUpstreamAdminJsonResponse(upstream.status, text);
+    if (!parsed.ok) {
+      return NextResponse.json(parsed.body, {
+        status: parsed.status,
+        headers: { "Cache-Control": "no-store" },
+      });
     }
 
-    const res = NextResponse.json(jsonBody, {
+    return NextResponse.json(parsed.body, {
       status: upstream.status,
       headers: { "Cache-Control": "no-store" },
     });
-
-    if (upstream.status === 401) {
-      const proto = req.headers.get("x-forwarded-proto") || req.nextUrl.protocol;
-      res.headers.set(
-        "Set-Cookie",
-        buildClearSessionCookieHeader(proto.includes("https"))
-      );
-    }
-    return res;
   } catch (err) {
     if (isUpstreamTimeoutError(err)) {
       return NextResponse.json(
@@ -246,14 +210,24 @@ export async function GET(req: NextRequest) {
     const contentType = ALLOWED_IMAGE_TYPES.has(rawContentType)
       ? rawContentType
       : "application/octet-stream";
-    const buffer = await readResponseBytesWithLimit(upstream, MAX_HERO_DOWNLOAD_BYTES);
-    if (!buffer) {
+    const downloadResult = await readStreamBytesWithLimit(
+      upstream.headers.get("content-length"),
+      upstream.body,
+      MAX_HERO_DOWNLOAD_BYTES
+    );
+    if (!downloadResult.ok) {
+      if (downloadResult.reason === "too_large") {
+        return NextResponse.json(
+          { detail: "Hero graphic exceeds maximum supported size." },
+          { status: 502 }
+        );
+      }
       return NextResponse.json(
-        { detail: "Hero graphic exceeds maximum supported size." },
+        { detail: "Unable to load hero graphic." },
         { status: 502 }
       );
     }
-    return new NextResponse(Buffer.from(buffer), {
+    return new NextResponse(Buffer.from(downloadResult.bytes), {
       status: 200,
       headers: {
         "Content-Type": contentType,

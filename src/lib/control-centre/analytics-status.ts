@@ -59,3 +59,32 @@ export function resolveAnalyticsControlPresentation(params: {
     pendingExplanation,
   };
 }
+
+/**
+ * Resolves the target 7-day page index when daily installs data arrives for a range.
+ * Only honors a pending step-back when it matches the active range, and clears it otherwise.
+ */
+export function resolveInitialChartPageIndex<R extends string>(params: {
+  range: R;
+  totalPages: number;
+  pendingStepBackRange: R | null;
+}): {
+  targetIndex: number;
+  shouldStepBack: boolean;
+  nextPendingStepBackRange: R | null;
+} {
+  const { range, totalPages, pendingStepBackRange } = params;
+  if (totalPages <= 0) {
+    return {
+      targetIndex: 0,
+      shouldStepBack: false,
+      nextPendingStepBackRange: pendingStepBackRange === range ? pendingStepBackRange : null,
+    };
+  }
+  const shouldStepBack = pendingStepBackRange === range && totalPages >= 2;
+  return {
+    targetIndex: shouldStepBack ? totalPages - 2 : totalPages - 1,
+    shouldStepBack,
+    nextPendingStepBackRange: null,
+  };
+}
