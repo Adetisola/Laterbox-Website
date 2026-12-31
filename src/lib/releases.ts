@@ -12,6 +12,7 @@ const MAX_EXPANDED_ASSETS_BYTES = 512 * 1024;
 const MAX_RELEASE_PAGE_BYTES = 1024 * 1024;
 const MAX_ATOM_FEED_BYTES = 1024 * 1024;
 const MAX_API_CACHE_ENTRIES = 64;
+const MAX_API_CACHE_GEN_ENTRIES = 256;
 const MAX_STALE_LKG_AGE_MS = 60 * 60 * 1000;
 const WEB_FALLBACK_CACHE_TTL_MS = 45_000;
 const MAX_WEB_FALLBACK_CACHE_ENTRIES = 64;
@@ -30,6 +31,19 @@ interface CachedTimedEntry<T> {
   expiresAtMs: number;
 }
 
+type PrimaryCacheEntry<T> =
+  | {
+      status: "ok";
+      fetchedAtMs: number;
+      value: T;
+    }
+  | {
+      status: "not_found";
+      fetchedAtMs: number;
+      message: string;
+      httpNotFound: boolean;
+    };
+
 type CacheLoaderWrapper = <Args extends unknown[], Result>(
   fn: (...args: Args) => Promise<Result>,
   keyParts: string[],
@@ -38,12 +52,18 @@ type CacheLoaderWrapper = <Args extends unknown[], Result>(
 ) => (...args: Args) => Promise<Result>;
 
 const gitHubApiCache = new Map<string, CachedGitHubApiEntry>();
+const gitHubApiCacheGen = new Map<string, number>();
+let nextCacheGen = 0;
+let globalInvalidationWatermark = 0;
 const webFallbackCache = new Map<string, CachedTimedEntry<unknown>>();
 const atomFeedCache = new Map<string, CachedTimedEntry<AtomReleaseEntry[]>>();
 let cacheLoaderWrapperOverride: CacheLoaderWrapper | null = null;
 
 export function __resetReleaseFallbackCachesForTest(): void {
   gitHubApiCache.clear();
+  gitHubApiCacheGen.clear();
+  nextCacheGen = 0;
+  globalInvalidationWatermark = 0;
   webFallbackCache.clear();
   atomFeedCache.clear();
   cacheLoaderWrapperOverride = null;
@@ -129,6 +149,46 @@ function setCachedApiEntry(key: string, entry: CachedGitHubApiEntry): void {
     const oldestKey = gitHubApiCache.keys().next().value;
     if (oldestKey === undefined) break;
     gitHubApiCache.delete(oldestKey);
+  }
+}
+
+function captureApiCacheGen(key: string): { startKeyGen: number; startSeq: number } {
+  return {
+    startKeyGen: gitHubApiCacheGen.get(key) ?? 0,
+    startSeq: nextCacheGen,
+  };
+}
+
+function canCommitCachedApiEntry(
+  key: string,
+  startKeyGen: number,
+  startSeq: number
+): boolean {
+  const currentKeyGen = gitHubApiCacheGen.get(key) ?? 0;
+  if (currentKeyGen !== startKeyGen) {
+    return false;
+  }
+  if (startSeq < globalInvalidationWatermark) {
+    return false;
+  }
+  return true;
+}
+
+function evictCachedApiEntry(key: string): void {
+  gitHubApiCache.delete(key);
+  const bumpedGen = ++nextCacheGen;
+  if (gitHubApiCacheGen.has(key)) {
+    gitHubApiCacheGen.delete(key);
+  }
+  gitHubApiCacheGen.set(key, bumpedGen);
+  while (gitHubApiCacheGen.size > MAX_API_CACHE_GEN_ENTRIES) {
+    const oldest = gitHubApiCacheGen.entries().next().value;
+    if (!oldest) break;
+    const [oldestKey, oldestGen] = oldest;
+    gitHubApiCacheGen.delete(oldestKey);
+    if (oldestGen > globalInvalidationWatermark) {
+      globalInvalidationWatermark = oldestGen;
+    }
   }
 }
 
@@ -776,21 +836,105 @@ function isFallbackEligibleFailure(err: unknown): err is ReleaseFetchFailure {
   );
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isGitHubAssetObject(data: unknown): data is GitHubAssetRaw {
+  if (!isPlainObject(data)) return false;
+  if (data.name !== undefined && typeof data.name !== "string") return false;
+  if (
+    data.browser_download_url !== undefined &&
+    typeof data.browser_download_url !== "string"
+  ) {
+    return false;
+  }
+  if (
+    data.size !== undefined &&
+    (typeof data.size !== "number" || !Number.isFinite(data.size))
+  ) {
+    return false;
+  }
+  if (
+    data.digest !== undefined &&
+    data.digest !== null &&
+    typeof data.digest !== "string"
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function isGitHubReleaseObject(data: unknown): data is GitHubReleaseRaw {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
-  const record = data as Record<string, unknown>;
-  if (typeof record.tag_name !== "string" || !record.tag_name.trim()) return false;
-  if (record.assets !== undefined && !Array.isArray(record.assets)) return false;
+  if (!isPlainObject(data)) return false;
+  if (typeof data.tag_name !== "string" || !data.tag_name.trim()) return false;
+  if (data.assets !== undefined) {
+    if (!Array.isArray(data.assets)) return false;
+    if (!data.assets.every(isGitHubAssetObject)) return false;
+  }
   return true;
 }
 
 function isGitHubReleaseList(data: unknown): data is GitHubReleaseRaw[] {
-  return (
-    Array.isArray(data) &&
-    data.every(
-      (item) => item !== null && typeof item === "object" && !Array.isArray(item)
-    )
-  );
+  return Array.isArray(data) && data.every(isGitHubReleaseObject);
+}
+
+function invalidateTagEntriesOnNotFound(
+  repo: string,
+  tag: string,
+  authScope: string
+): void {
+  const repoLower = repo.toLowerCase();
+  webFallbackCache.delete(`release:${repoLower}:${tag}`);
+
+  const latestWebKey = `latest:${repoLower}`;
+  const latestWebEntry = webFallbackCache.get(latestWebKey)?.value as
+    | LaterboxRelease
+    | undefined;
+  if (latestWebEntry?.tagName?.trim() === tag) {
+    webFallbackCache.delete(latestWebKey);
+  }
+
+  const prefix = `${repoLower}\n${authScope}\n`;
+  const latestPath = `/repos/${repoLower}/releases/latest`;
+  const listPath = `/repos/${repoLower}/releases`;
+  const keysToEvict: string[] = [];
+
+  for (const [key, entry] of gitHubApiCache.entries()) {
+    if (!key.startsWith(prefix)) continue;
+    const urlPart = key.slice(prefix.length);
+    let parsed: URL;
+    try {
+      parsed = new URL(urlPart);
+    } catch {
+      continue;
+    }
+    const pathnameLower = parsed.pathname.toLowerCase();
+    if (pathnameLower === latestPath) {
+      if (
+        isGitHubReleaseObject(entry.data) &&
+        entry.data.tag_name?.trim() === tag
+      ) {
+        keysToEvict.push(key);
+      }
+      continue;
+    }
+    if (pathnameLower === listPath && parsed.searchParams.has("per_page")) {
+      if (
+        Array.isArray(entry.data) &&
+        entry.data.some(
+          (item) =>
+            isGitHubReleaseObject(item) && item.tag_name?.trim() === tag
+        )
+      ) {
+        keysToEvict.push(key);
+      }
+    }
+  }
+
+  for (const key of keysToEvict) {
+    evictCachedApiEntry(key);
+  }
 }
 
 async function readStaleGitHubJson<T>(
@@ -820,6 +964,7 @@ async function fetchGitHubJson<T>(
 ): Promise<{ data: T; linkHeader: string | null }> {
   const { headers, authScope } = await buildGitHubHeaders();
   const cacheKey = getApiCacheKey(repo, url, authScope);
+  const { startKeyGen, startSeq } = captureApiCacheGen(cacheKey);
   const cached = getCachedApiEntry(cacheKey);
   if (cached?.etag) {
     headers["If-None-Match"] = cached.etag;
@@ -849,7 +994,9 @@ async function fetchGitHubJson<T>(
         linkHeader: resp.headers.get("link") ?? cached.linkHeader,
         cachedAtMs: Date.now(),
       };
-      setCachedApiEntry(cacheKey, refreshed);
+      if (canCommitCachedApiEntry(cacheKey, startKeyGen, startSeq)) {
+        setCachedApiEntry(cacheKey, refreshed);
+      }
       return {
         data: refreshed.data as T,
         linkHeader: refreshed.linkHeader,
@@ -877,7 +1024,7 @@ async function fetchGitHubJson<T>(
 
   if (resp.status === 404) {
     await resp.body?.cancel().catch(() => {});
-    gitHubApiCache.delete(cacheKey);
+    evictCachedApiEntry(cacheKey);
     options?.onNotFound?.(authScope);
     throw new ReleaseFetchFailure(repo, "not_found", notFoundMessage, true);
   }
@@ -891,33 +1038,46 @@ async function fetchGitHubJson<T>(
     );
   }
 
+  let rawText: string;
   try {
-    const data = (await resp.json()) as T;
-    if (options?.validate && !options.validate(data)) {
-      throw new ReleaseFetchFailure(
-        repo,
-        "invalid",
-        "Release feed returned an unexpected format."
-      );
-    }
-    const linkHeader = resp.headers.get("link");
-    setCachedApiEntry(cacheKey, {
-      etag: resp.headers.get("etag")?.trim() || null,
-      data,
-      linkHeader,
-      cachedAtMs: Date.now(),
-    });
-    return { data, linkHeader };
-  } catch (err) {
-    if (err instanceof ReleaseFetchFailure) {
-      throw err;
-    }
+    rawText = await resp.text();
+  } catch {
+    throw new ReleaseFetchFailure(
+      repo,
+      "network",
+      "Could not connect to retrieve the latest release details. Please check your connection and try again."
+    );
+  }
+
+  let data: T;
+  try {
+    data = JSON.parse(rawText) as T;
+  } catch {
     throw new ReleaseFetchFailure(
       repo,
       "invalid",
       "Release feed returned an unexpected format."
     );
   }
+
+  if (options?.validate && !options.validate(data)) {
+    throw new ReleaseFetchFailure(
+      repo,
+      "invalid",
+      "Release feed returned an unexpected format."
+    );
+  }
+
+  const linkHeader = resp.headers.get("link");
+  if (canCommitCachedApiEntry(cacheKey, startKeyGen, startSeq)) {
+    setCachedApiEntry(cacheKey, {
+      etag: resp.headers.get("etag")?.trim() || null,
+      data,
+      linkHeader,
+      cachedAtMs: Date.now(),
+    });
+  }
+  return { data, linkHeader };
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -1749,9 +1909,60 @@ function getLatestReleaseListUrl(repo: string): string {
   return `https://api.github.com/repos/${repo}/releases?per_page=10&page=1`;
 }
 
+function isFreshPrimaryCacheEntry<T>(
+  entry: unknown
+): entry is PrimaryCacheEntry<T> {
+  if (!isPlainObject(entry)) return false;
+  if (typeof entry.fetchedAtMs !== "number" || !Number.isFinite(entry.fetchedAtMs)) {
+    return false;
+  }
+  if (Date.now() - entry.fetchedAtMs > MAX_STALE_LKG_AGE_MS) {
+    return false;
+  }
+  if (entry.status === "ok") {
+    return "value" in entry;
+  }
+  if (entry.status === "not_found") {
+    return (
+      typeof entry.message === "string" &&
+      typeof entry.httpNotFound === "boolean"
+    );
+  }
+  return false;
+}
+
+function unwrapPrimaryCacheEntry<T>(
+  repo: string,
+  entry: PrimaryCacheEntry<T>
+): T {
+  if (entry.status === "not_found") {
+    throw new ReleaseFetchFailure(
+      repo,
+      "not_found",
+      entry.message,
+      entry.httpNotFound
+    );
+  }
+  return entry.value;
+}
+
+async function resolvePrimaryCacheEntry<Args extends unknown[], T>(
+  repo: string,
+  cachedLoader: (...args: Args) => Promise<PrimaryCacheEntry<T>>,
+  uncachedLoader: (...args: Args) => Promise<PrimaryCacheEntry<T>>,
+  ...args: Args
+): Promise<T> {
+  const cached = await cachedLoader(...args);
+  if (isFreshPrimaryCacheEntry<T>(cached)) {
+    return unwrapPrimaryCacheEntry(repo, cached);
+  }
+  const fresh = await uncachedLoader(...args);
+  return unwrapPrimaryCacheEntry(repo, fresh);
+}
+
 async function fetchLatestReleasePrimaryUncached(
   repo: string
-): Promise<Extract<LatestReleaseResult, { ok: true }>> {
+): Promise<PrimaryCacheEntry<Extract<LatestReleaseResult, { ok: true }>>> {
   let latestRaw: GitHubReleaseRaw;
   try {
     const res = await fetchGitHubJson<GitHubReleaseRaw>(
@@ -1762,14 +1973,20 @@ async function fetchLatestReleasePrimaryUncached(
         validate: isGitHubReleaseObject,
         onNotFound: (authScope) => {
           webFallbackCache.delete(`latest:${repo.toLowerCase()}`);
-          gitHubApiCache.delete(getApiCacheKey(repo, getLatestReleaseListUrl(repo), authScope));
+          evictCachedApiEntry(
+            getApiCacheKey(repo, getLatestReleaseListUrl(repo), authScope)
+          );
         },
       }
     );
     latestRaw = res.data;
   } catch (err) {
     if (err instanceof ReleaseFetchFailure && err.kind === "not_found") {
-      return { ok: true, repo, latest: null };
+      return {
+        status: "ok",
+        fetchedAtMs: Date.now(),
+        value: { ok: true, repo, latest: null },
+      };
     }
     throw err;
   }
@@ -1777,25 +1994,45 @@ async function fetchLatestReleasePrimaryUncached(
   const normalized = normalizeGitHubRelease(latestRaw);
   if (normalized) {
     return {
-      ok: true,
-      repo,
-      latest: await enrichReleaseIfMissingHashes(latestRaw, normalized),
+      status: "ok",
+      fetchedAtMs: Date.now(),
+      value: {
+        ok: true,
+        repo,
+        latest: await enrichReleaseIfMissingHashes(latestRaw, normalized),
+      },
     };
   }
 
   // Fallback when /releases/latest points to a release without valid APK assets
-  const listRes = await fetchGitHubJson<GitHubReleaseRaw[]>(
-    getLatestReleaseListUrl(repo),
-    repo,
-    "The release repository could not be found.",
-    { validate: isGitHubReleaseList }
-  );
+  try {
+    const listRes = await fetchGitHubJson<GitHubReleaseRaw[]>(
+      getLatestReleaseListUrl(repo),
+      repo,
+      "The release repository could not be found.",
+      { validate: isGitHubReleaseList }
+    );
 
-  return {
-    ok: true,
-    repo,
-    latest: await pickLatestFromReleaseList(listRes.data),
-  };
+    return {
+      status: "ok",
+      fetchedAtMs: Date.now(),
+      value: {
+        ok: true,
+        repo,
+        latest: await pickLatestFromReleaseList(listRes.data),
+      },
+    };
+  } catch (err) {
+    if (err instanceof ReleaseFetchFailure && err.kind === "not_found") {
+      return {
+        status: "not_found",
+        fetchedAtMs: Date.now(),
+        message: err.message,
+        httpNotFound: err.httpNotFound,
+      };
+    }
+    throw err;
+  }
 }
 
 const getCachedLatestRelease = createCachedLoader(
@@ -1808,7 +2045,12 @@ const getCachedLatestRelease = createCachedLoader(
 export async function fetchLatestRelease(): Promise<LatestReleaseResult> {
   const repo = getDistributionRepo();
   try {
-    return await getCachedLatestRelease(repo);
+    return await resolvePrimaryCacheEntry(
+      repo,
+      getCachedLatestRelease,
+      fetchLatestReleasePrimaryUncached,
+      repo
+    );
   } catch (err) {
     if (!isFallbackEligibleFailure(err)) {
       return toFailureResult(repo, err);
@@ -1861,28 +2103,45 @@ export async function fetchLatestRelease(): Promise<LatestReleaseResult> {
 async function fetchSingleReleasePrimaryUncached(
   repo: string,
   tag: string
-): Promise<LaterboxRelease> {
-  const res = await fetchGitHubJson<GitHubReleaseRaw>(
-    `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`,
-    repo,
-    `Release ${tag} was not found.`,
-    {
-      validate: isGitHubReleaseObject,
-      onNotFound: () => webFallbackCache.delete(`release:${repo.toLowerCase()}:${tag}`),
+): Promise<PrimaryCacheEntry<LaterboxRelease>> {
+  let res: { data: GitHubReleaseRaw; linkHeader: string | null };
+  try {
+    res = await fetchGitHubJson<GitHubReleaseRaw>(
+      `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`,
+      repo,
+      `Release ${tag} was not found.`,
+      {
+        validate: isGitHubReleaseObject,
+        onNotFound: (authScope) => invalidateTagEntriesOnNotFound(repo, tag, authScope),
+      }
+    );
+  } catch (err) {
+    if (err instanceof ReleaseFetchFailure && err.kind === "not_found") {
+      return {
+        status: "not_found",
+        fetchedAtMs: Date.now(),
+        message: err.message,
+        httpNotFound: err.httpNotFound,
+      };
     }
-  );
+    throw err;
+  }
 
   const normalized = normalizeGitHubRelease(res.data);
   if (!normalized) {
-    throw new ReleaseFetchFailure(
-      repo,
-      "not_found",
-      `Release ${tag} was not found.`,
-      false
-    );
+    return {
+      status: "not_found",
+      fetchedAtMs: Date.now(),
+      message: `Release ${tag} was not found.`,
+      httpNotFound: false,
+    };
   }
 
-  return enrichReleaseIfMissingHashes(res.data, normalized);
+  return {
+    status: "ok",
+    fetchedAtMs: Date.now(),
+    value: await enrichReleaseIfMissingHashes(res.data, normalized),
+  };
 }
 
 const getCachedSingleRelease = createCachedLoader(
@@ -1897,7 +2156,13 @@ async function loadSingleReleaseWithFallback(
   tag: string
 ): Promise<LaterboxRelease> {
   try {
-    return await getCachedSingleRelease(repo, tag);
+    return await resolvePrimaryCacheEntry(
+      repo,
+      getCachedSingleRelease,
+      fetchSingleReleasePrimaryUncached,
+      repo,
+      tag
+    );
   } catch (err) {
     if (!isFallbackEligibleFailure(err)) {
       throw err;
@@ -2050,14 +2315,30 @@ async function fetchChangelogPagePrimaryUncached(
   repo: string,
   page: number,
   pageSize: number
-): Promise<Extract<ChangelogPageResult, { ok: true }>> {
-  const res = await fetchGitHubJson<GitHubReleaseRaw[]>(
-    `https://api.github.com/repos/${repo}/releases?per_page=${pageSize}&page=${page}`,
-    repo,
-    "The release repository could not be found.",
-    { validate: isGitHubReleaseList }
-  );
-  return buildChangelogPageFromRawList(repo, page, pageSize, res.data, res.linkHeader);
+): Promise<PrimaryCacheEntry<Extract<ChangelogPageResult, { ok: true }>>> {
+  try {
+    const res = await fetchGitHubJson<GitHubReleaseRaw[]>(
+      `https://api.github.com/repos/${repo}/releases?per_page=${pageSize}&page=${page}`,
+      repo,
+      "The release repository could not be found.",
+      { validate: isGitHubReleaseList }
+    );
+    return {
+      status: "ok",
+      fetchedAtMs: Date.now(),
+      value: buildChangelogPageFromRawList(repo, page, pageSize, res.data, res.linkHeader),
+    };
+  } catch (err) {
+    if (err instanceof ReleaseFetchFailure && err.kind === "not_found") {
+      return {
+        status: "not_found",
+        fetchedAtMs: Date.now(),
+        message: err.message,
+        httpNotFound: err.httpNotFound,
+      };
+    }
+    throw err;
+  }
 }
 
 const getCachedChangelogPage = createCachedLoader(
@@ -2076,7 +2357,14 @@ export async function fetchChangelogPage(
   const safePageSize = Math.max(1, Math.min(50, Math.floor(pageSize) || CHANGELOG_PAGE_SIZE));
 
   try {
-    return await getCachedChangelogPage(repo, safePage, safePageSize);
+    return await resolvePrimaryCacheEntry(
+      repo,
+      getCachedChangelogPage,
+      fetchChangelogPagePrimaryUncached,
+      repo,
+      safePage,
+      safePageSize
+    );
   } catch (err) {
     if (!isFallbackEligibleFailure(err)) {
       return toFailureResult(repo, err);
@@ -2153,14 +2441,30 @@ function buildSitemapEntriesFromRawList(
 async function fetchSitemapReleaseEntriesPrimaryUncached(
   repo: string,
   limit: number
-): Promise<SitemapReleaseEntry[]> {
-  const res = await fetchGitHubJson<GitHubReleaseRaw[]>(
-    `https://api.github.com/repos/${repo}/releases?per_page=${limit}&page=1`,
-    repo,
-    "The release repository could not be found.",
-    { validate: isGitHubReleaseList }
-  );
-  return buildSitemapEntriesFromRawList(res.data);
+): Promise<PrimaryCacheEntry<SitemapReleaseEntry[]>> {
+  try {
+    const res = await fetchGitHubJson<GitHubReleaseRaw[]>(
+      `https://api.github.com/repos/${repo}/releases?per_page=${limit}&page=1`,
+      repo,
+      "The release repository could not be found.",
+      { validate: isGitHubReleaseList }
+    );
+    return {
+      status: "ok",
+      fetchedAtMs: Date.now(),
+      value: buildSitemapEntriesFromRawList(res.data),
+    };
+  } catch (err) {
+    if (err instanceof ReleaseFetchFailure && err.kind === "not_found") {
+      return {
+        status: "not_found",
+        fetchedAtMs: Date.now(),
+        message: err.message,
+        httpNotFound: err.httpNotFound,
+      };
+    }
+    throw err;
+  }
 }
 
 const getCachedSitemapEntries = createCachedLoader(
@@ -2177,7 +2481,13 @@ export async function fetchSitemapReleaseEntries(
   const safeLimit = Math.max(1, Math.min(100, Math.floor(limit) || 50));
 
   try {
-    return await getCachedSitemapEntries(repo, safeLimit);
+    return await resolvePrimaryCacheEntry(
+      repo,
+      getCachedSitemapEntries,
+      fetchSitemapReleaseEntriesPrimaryUncached,
+      repo,
+      safeLimit
+    );
   } catch (err) {
     if (!isFallbackEligibleFailure(err)) {
       return [];

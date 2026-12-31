@@ -1892,3 +1892,443 @@ test("gitHubApiCache key is scoped by token SHA-256 hash prefix so token rotatio
     __resetReleaseFallbackCachesForTest();
   }
 });
+
+test("primary cache stores confirmed not_found without throwing and enforces 1h max age across all loaders", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+  const originalNow = Date.now;
+  const nowMs = Date.parse("2026-12-31T12:00:00Z");
+  Date.now = () => nowMs;
+
+  const store = new Map<string, unknown>();
+  const thrownKeys: string[] = [];
+  __setCacheLoaderWrapperForTest(<Args extends unknown[], Result>(
+    fn: (...args: Args) => Promise<Result>,
+    keyParts: string[]
+  ) => {
+    return async (...args: Args): Promise<Result> => {
+      const key = JSON.stringify({ keyParts, args });
+      try {
+        const value = await fn(...args);
+        store.set(key, value);
+        return value;
+      } catch (err) {
+        thrownKeys.push(key);
+        if (store.has(key)) {
+          // Simulate Next.js unstable_cache serving stale entry when revalidation throws
+          return store.get(key) as Result;
+        }
+        throw err;
+      }
+    };
+  });
+
+  try {
+    // 1. Confirmed 404 is returned as a cached value (does NOT throw inside unstable_cache),
+    // overwriting the previously cached deleted tag.
+    let tagStatus: 200 | 404 | 429 = 200;
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = input.toString();
+      if (url.includes("/releases/tags/v2.0.0")) {
+        if (tagStatus === 200) {
+          return Response.json(makeMockRawRelease("v2.0.0"));
+        }
+        return new Response("missing or limited", { status: tagStatus });
+      }
+      if (url.endsWith("/releases/latest")) {
+        return Response.json(makeMockRawRelease("v2.1.0"));
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const seededTag = await fetchReleaseByTag("v2.0.0");
+    assert.equal(seededTag.ok && seededTag.release.tagName, "v2.0.0");
+
+    tagStatus = 404;
+    const deletedTag = await fetchReleaseByTag("v2.0.0");
+    assert.equal(!deletedTag.ok && deletedTag.kind, "not_found");
+    // Must NOT have thrown inside the primary cache loader
+    const tagCacheKey = JSON.stringify({
+      keyParts: ["laterbox-release-by-tag-v1"],
+      args: ["Adetisola/Laterbox", "v2.0.0"],
+    });
+    assert.equal(thrownKeys.includes(tagCacheKey), false);
+    const storedNotFound = store.get(tagCacheKey) as { status?: string; httpNotFound?: boolean };
+    assert.equal(storedNotFound?.status, "not_found");
+    assert.equal(storedNotFound?.httpNotFound, true);
+
+    // Even when subsequent upstream call returns 429, cached not_found is served (not stale v2.0.0)
+    tagStatus = 429;
+    const afterDelete429 = await fetchReleaseByTag("v2.0.0");
+    assert.equal(!afterDelete429.ok && afterDelete429.kind, "not_found");
+
+    // 2. Entries older than MAX_STALE_LKG_AGE_MS (1h) are bypassed across all 4 loaders
+    __resetReleaseFallbackCachesForTest();
+    store.clear();
+    thrownKeys.length = 0;
+    const staleFetchedAtMs = nowMs - (60 * 60 * 1000 + 1000);
+    __setCacheLoaderWrapperForTest(<Args extends unknown[], Result>(
+      _fn: (...args: Args) => Promise<Result>,
+      keyParts: string[]
+    ) => {
+      return async (...args: Args): Promise<Result> => {
+        const key = keyParts[0];
+        if (key === "laterbox-latest-release-v1") {
+          return {
+            status: "ok",
+            fetchedAtMs: staleFetchedAtMs,
+            value: { ok: true, repo: args[0], latest: normalizeGitHubRelease(makeMockRawRelease("v1.0.1")) },
+          } as Result;
+        }
+        if (key === "laterbox-release-by-tag-v1") {
+          return {
+            status: "ok",
+            fetchedAtMs: staleFetchedAtMs,
+            value: normalizeGitHubRelease(makeMockRawRelease(String(args[1]))),
+          } as Result;
+        }
+        if (key === "laterbox-changelog-page-v1") {
+          return {
+            status: "ok",
+            fetchedAtMs: staleFetchedAtMs,
+            value: {
+              ok: true,
+              repo: args[0],
+              page: 1,
+              pageSize: 15,
+              releases: [normalizeGitHubReleaseSummary(makeMockRawRelease("v1.0.1"))].filter(Boolean),
+              hasNextPage: false,
+              hasPrevPage: false,
+              totalPages: 1,
+            },
+          } as Result;
+        }
+        return {
+          status: "ok",
+          fetchedAtMs: staleFetchedAtMs,
+          value: [{ tagName: "v1.0.1", publishedAt: "2026-11-22T12:00:00Z" }],
+        } as Result;
+      };
+    });
+
+    globalThis.fetch = (async () => new Response("rate limited", { status: 429 })) as typeof fetch;
+
+    const staleLatest = await fetchLatestRelease();
+    assert.equal(!staleLatest.ok && staleLatest.kind, "rate_limited");
+
+    const staleTag = await fetchReleaseByTag("v1.0.1");
+    assert.equal(!staleTag.ok && staleTag.kind, "rate_limited");
+
+    const staleChangelog = await fetchChangelogPage(1, 15);
+    assert.equal(!staleChangelog.ok && staleChangelog.kind, "rate_limited");
+
+    const staleSitemap = await fetchSitemapReleaseEntries(50);
+    assert.deepEqual(staleSitemap, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+    Date.now = originalNow;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("confirmed tag 404 invalidates matching latest LKG, list LKG, and webFallbackCache before next 429", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+
+  try {
+    // Part A: API LKG (/releases/latest and /releases?per_page=...) evicted on tag 404
+    let phase: "seed" | "tag_404" | "429" = "seed";
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = input.toString();
+      if (!url.startsWith("https://api.github.com/")) {
+        return new Response(null, { status: 503 });
+      }
+      if (phase === "seed") {
+        if (url.endsWith("/releases/latest")) {
+          return Response.json(makeMockRawRelease("v1.0.0"), {
+            headers: { ETag: '"latest-1-0-0"' },
+          });
+        }
+        if (url.includes("/releases?per_page=15&page=1")) {
+          return Response.json([makeMockRawRelease("v1.0.0")], {
+            headers: { ETag: '"list-1-0-0"' },
+          });
+        }
+        if (url.endsWith("/releases/tags/v1.0.0")) {
+          return Response.json(makeMockRawRelease("v1.0.0"));
+        }
+      }
+      if (phase === "tag_404" && url.endsWith("/releases/tags/v1.0.0")) {
+        return new Response("Not Found", { status: 404 });
+      }
+      return new Response("rate limited", { status: 429 });
+    }) as typeof fetch;
+
+    const seededLatest = await fetchLatestRelease();
+    assert.equal(seededLatest.ok && seededLatest.latest?.tagName, "v1.0.0");
+    const seededList = await fetchChangelogPage(1, 15);
+    assert.equal(seededList.ok && seededList.releases[0]?.tagName, "v1.0.0");
+
+    phase = "tag_404";
+    const removed = await fetchReleaseByTag("v1.0.0");
+    assert.equal(!removed.ok && removed.kind, "not_found");
+
+    phase = "429";
+    const latestAfterDelete = await fetchLatestRelease();
+    assert.equal(!latestAfterDelete.ok && latestAfterDelete.kind, "rate_limited");
+    const listAfterDelete = await fetchChangelogPage(1, 15);
+    assert.equal(!listAfterDelete.ok && listAfterDelete.kind, "rate_limited");
+
+    // Part B: webFallbackCache latest:${repo} evicted when matching tag returns 404
+    __resetReleaseFallbackCachesForTest();
+    let apiMode: "429" | "tag_404" = "429";
+    let webAvailable = true;
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = input.toString();
+      if (url.startsWith("https://api.github.com/")) {
+        if (apiMode === "tag_404" && url.endsWith("/releases/tags/v1.1.0")) {
+          return new Response("Not Found", { status: 404 });
+        }
+        return new Response("rate limited", { status: 429 });
+      }
+      if (!webAvailable) {
+        return new Response("unavailable", { status: 503 });
+      }
+      if (url.endsWith("/releases/latest")) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://github.com/Adetisola/Laterbox/releases/tag/v1.1.0" },
+        });
+      }
+      if (url.endsWith("/releases/expanded_assets/v1.1.0")) {
+        return new Response(SAMPLE_EXPANDED_ASSETS_HTML, { status: 200 });
+      }
+      if (url.endsWith("/releases/tag/v1.1.0")) {
+        return new Response(SAMPLE_RELEASE_TAG_PAGE_HTML, { status: 200 });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const webLatestSeed = await fetchLatestRelease();
+    assert.equal(webLatestSeed.ok && webLatestSeed.latest?.tagName, "v1.1.0");
+
+    apiMode = "tag_404";
+    webAvailable = false;
+    const tagRemoved = await fetchReleaseByTag("v1.1.0");
+    assert.equal(!tagRemoved.ok && tagRemoved.kind, "not_found");
+
+    apiMode = "429";
+    const webLatestAfterDelete = await fetchLatestRelease();
+    assert.equal(!webLatestAfterDelete.ok && webLatestAfterDelete.kind, "rate_limited");
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("delayed 304 starting before a 404 eviction does not reinsert the evicted release", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+
+  let releaseDelayed304!: () => void;
+  let notify304Started!: () => void;
+  const delayed304Gate = new Promise<void>((resolve) => {
+    releaseDelayed304 = resolve;
+  });
+  const delayed304Started = new Promise<void>((resolve) => {
+    notify304Started = resolve;
+  });
+
+  try {
+    let tagPhase: "seed" | "delayed_304" | "404" | "429" = "seed";
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = input.toString();
+      if (url.endsWith("/releases/latest")) {
+        return new Response("rate limited", { status: 429 });
+      }
+      if (!url.endsWith("/releases/tags/v2.2.0")) {
+        return new Response("unavailable", { status: 503 });
+      }
+      if (tagPhase === "seed") {
+        return Response.json(makeMockRawRelease("v2.2.0"), {
+          headers: { ETag: '"etag-2-2-0"' },
+        });
+      }
+      if (tagPhase === "delayed_304") {
+        notify304Started();
+        await delayed304Gate;
+        return new Response(null, { status: 304 });
+      }
+      if (tagPhase === "404") {
+        return new Response("Not Found", { status: 404 });
+      }
+      return new Response("rate limited", { status: 429 });
+    }) as typeof fetch;
+
+    const seeded = await fetchReleaseByTag("v2.2.0");
+    assert.equal(seeded.ok && seeded.release.tagName, "v2.2.0");
+
+    // Start an overlapping conditional request that will eventually return 304
+    tagPhase = "delayed_304";
+    const inFlight304 = fetchReleaseByTag("v2.2.0");
+    await delayed304Started;
+
+    // While the 304 is in flight, a 404 arrives and evicts v2.2.0
+    tagPhase = "404";
+    const deleted = await fetchReleaseByTag("v2.2.0");
+    assert.equal(!deleted.ok && deleted.kind, "not_found");
+
+    // Now let the delayed 304 finish
+    releaseDelayed304();
+    await inFlight304;
+
+    // A subsequent 429 must NOT resurrect v2.2.0 from the delayed 304 refresh
+    tagPhase = "429";
+    const afterRace = await fetchReleaseByTag("v2.2.0");
+    assert.equal(!afterRace.ok && afterRace.kind, "rate_limited");
+  } finally {
+    releaseDelayed304?.();
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("malformed 200 payloads ([{}] and assets: [null]) never overwrite valid LKG entries or ETags", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+  const seenLatestIfNoneMatch: Array<string | null> = [];
+
+  try {
+    let latestPhase: "valid" | "null_asset" | "bad_size" | "429" = "valid";
+    globalThis.fetch = (async (_input: URL | RequestInfo, init?: RequestInit) => {
+      seenLatestIfNoneMatch.push(new Headers(init?.headers).get("if-none-match"));
+      if (latestPhase === "valid") {
+        return Response.json(makeMockRawRelease("v2.3.0"), {
+          headers: { ETag: '"good-latest-etag"' },
+        });
+      }
+      if (latestPhase === "null_asset") {
+        return Response.json(
+          { tag_name: "v2.3.1", assets: [null] },
+          { headers: { ETag: '"bad-null-asset-etag"' } }
+        );
+      }
+      if (latestPhase === "bad_size") {
+        return Response.json(
+          {
+            tag_name: "v2.3.2",
+            assets: [{ name: "Laterbox-Universal.apk", size: "not-a-number" }],
+          },
+          { headers: { ETag: '"bad-size-etag"' } }
+        );
+      }
+      return new Response("rate limited", { status: 429 });
+    }) as typeof fetch;
+
+    const ok = await fetchLatestRelease();
+    assert.equal(ok.ok && ok.latest?.tagName, "v2.3.0");
+
+    latestPhase = "null_asset";
+    const badNullAsset = await fetchLatestRelease();
+    assert.equal(!badNullAsset.ok && badNullAsset.kind, "invalid");
+
+    latestPhase = "bad_size";
+    const badSize = await fetchLatestRelease();
+    assert.equal(!badSize.ok && badSize.kind, "invalid");
+
+    latestPhase = "429";
+    const recovered = await fetchLatestRelease();
+    assert.equal(recovered.ok && recovered.latest?.tagName, "v2.3.0");
+    assert.deepEqual(seenLatestIfNoneMatch, [
+      null,
+      '"good-latest-etag"',
+      '"good-latest-etag"',
+      '"good-latest-etag"',
+    ]);
+
+    // List endpoint must reject [{}] without overwriting valid LKG or ETag
+    __resetReleaseFallbackCachesForTest();
+    const seenListIfNoneMatch: Array<string | null> = [];
+    let listPhase: "valid" | "empty_obj_list" | "429" = "valid";
+    globalThis.fetch = (async (_input: URL | RequestInfo, init?: RequestInit) => {
+      seenListIfNoneMatch.push(new Headers(init?.headers).get("if-none-match"));
+      if (listPhase === "valid") {
+        return Response.json([makeMockRawRelease("v2.3.3")], {
+          headers: { ETag: '"good-list-etag"' },
+        });
+      }
+      if (listPhase === "empty_obj_list") {
+        return Response.json([{}], {
+          headers: { ETag: '"bad-list-etag"' },
+        });
+      }
+      return new Response("rate limited", { status: 429 });
+    }) as typeof fetch;
+
+    const listOk = await fetchChangelogPage(1, 15);
+    assert.equal(listOk.ok && listOk.releases[0]?.tagName, "v2.3.3");
+
+    listPhase = "empty_obj_list";
+    const listBad = await fetchChangelogPage(1, 15);
+    assert.equal(!listBad.ok && listBad.kind, "invalid");
+
+    listPhase = "429";
+    const listRecovered = await fetchChangelogPage(1, 15);
+    assert.equal(listRecovered.ok && listRecovered.releases[0]?.tagName, "v2.3.3");
+    assert.deepEqual(seenListIfNoneMatch, [
+      null,
+      '"good-list-etag"',
+      '"good-list-etag"',
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("HTTP 200 body timeout/abort triggers network fallback instead of invalid, while malformed JSON stays invalid", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+
+  try {
+    let phase: "seed" | "body_timeout" | "bad_json" = "seed";
+    globalThis.fetch = (async () => {
+      if (phase === "seed") {
+        return Response.json(makeMockRawRelease("v2.4.0"), {
+          headers: { ETag: '"etag-2-4-0"' },
+        });
+      }
+      if (phase === "body_timeout") {
+        const stalled = new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new DOMException("The operation was aborted.", "TimeoutError"));
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+        return stalled;
+      }
+      return new Response("{truncated-json", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const seeded = await fetchLatestRelease();
+    assert.equal(seeded.ok && seeded.latest?.tagName, "v2.4.0");
+
+    // Stalled/aborted HTTP 200 body -> classified as network -> serves LKG
+    phase = "body_timeout";
+    const fromLkg = await fetchLatestRelease();
+    assert.equal(fromLkg.ok && fromLkg.latest?.tagName, "v2.4.0");
+
+    // Malformed JSON body -> classified as invalid (no fallback)
+    phase = "bad_json";
+    const invalidJson = await fetchLatestRelease();
+    assert.equal(!invalidJson.ok && invalidJson.kind, "invalid");
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
