@@ -699,7 +699,8 @@ body {
 
   .chip-marquee-viewport:hover .chip-marquee-track,
   .chip-marquee-viewport:active .chip-marquee-track,
-  .chip-marquee-viewport:focus-within .chip-marquee-track {
+  .chip-marquee-viewport:focus-within .chip-marquee-track,
+  .chip-marquee-viewport[data-paused="true"] .chip-marquee-track {
     animation-play-state: paused;
   }
 }

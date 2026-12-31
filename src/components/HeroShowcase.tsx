@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   HERO_VISUAL_STATES,
   ScreenshotGallery,
@@ -49,6 +49,7 @@ interface HeroShowcaseProps {
 }
 
 export function HeroShowcase({ downloadArea }: HeroShowcaseProps) {
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<HeroTabId>("inbox");
   const [timerResetKey, setTimerResetKey] = useState(0);
   const [userPaused, setUserPaused] = useState(false);
@@ -76,6 +77,22 @@ export function HeroShowcase({ downloadArea }: HeroShowcaseProps) {
 
     return () => window.clearInterval(intervalId);
   }, [timerResetKey, shouldRotate]);
+
+  useEffect(() => {
+    if (!prefersReducedMotion || !isFocusPaused) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const wrapper = wrapperRef.current;
+      const activeElement = document.activeElement;
+      if (!wrapper || !activeElement || !wrapper.contains(activeElement)) {
+        setIsFocusPaused(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [prefersReducedMotion, isFocusPaused]);
 
   const handleManualSelect = useCallback((id: HeroTabId) => {
     setSelectedId(id);
@@ -125,6 +142,7 @@ export function HeroShowcase({ downloadArea }: HeroShowcaseProps) {
 
   return (
     <div
+      ref={wrapperRef}
       className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-10 xl:gap-14"
       onMouseEnter={() => setIsHoverPaused(true)}
       onMouseLeave={() => setIsHoverPaused(false)}
@@ -161,6 +179,7 @@ export function HeroShowcase({ downloadArea }: HeroShowcaseProps) {
         selectedId={selectedId}
         onSelect={handleManualSelect}
         playbackControl={playbackControl}
+        paused={userPaused}
       />
     </div>
   );
