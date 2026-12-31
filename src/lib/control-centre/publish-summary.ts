@@ -1,5 +1,5 @@
 import { getFeaturePresentation } from "./compatibility.ts";
-import { normalizeVersionPolicyForDiff } from "./editing-state.ts";
+import { areVersionPoliciesEqual } from "./editing-state.ts";
 import {
   formatNoticeVersionRangeSummary,
   formatSurfaceList,
@@ -262,8 +262,7 @@ export function summarizePendingConfigChanges(
 
   // 5. Version Policy changes
   if (
-    JSON.stringify(normalizeVersionPolicyForDiff(published.versionPolicy)) !==
-    JSON.stringify(normalizeVersionPolicyForDiff(draft.versionPolicy))
+    !areVersionPoliciesEqual(published.versionPolicy, draft.versionPolicy)
   ) {
     const vp = draft.versionPolicy;
     const mode = vp.enforcementMode || (vp.enforcementEnabled ? "enforce" : "disabled");

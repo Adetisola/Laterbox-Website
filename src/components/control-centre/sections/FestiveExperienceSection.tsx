@@ -562,6 +562,7 @@ export function FestiveExperienceSection({
                 </label>
                 <LaterboxMonthDayPicker
                   id="field-festiveExperience.christmas.greetingStartMonthDay"
+                  hasError={Boolean(fieldErrors["festiveExperience.christmas.greetingStartMonthDay"])}
                   ariaLabel="Greeting Start date"
                   value={fe.christmas.greetingStartMonthDay}
                   disabled={!backendSupportsFestive}
@@ -587,6 +588,7 @@ export function FestiveExperienceSection({
                 </label>
                 <LaterboxMonthDayPicker
                   id="field-festiveExperience.christmas.greetingEndMonthDay"
+                  hasError={Boolean(fieldErrors["festiveExperience.christmas.greetingEndMonthDay"])}
                   ariaLabel="Greeting End date"
                   value={fe.christmas.greetingEndMonthDay}
                   disabled={!backendSupportsFestive}
@@ -799,6 +801,7 @@ export function FestiveExperienceSection({
                 </label>
                 <LaterboxSelect
                   id="field-festiveExperience.newYear.countdown.leadDays"
+                  hasError={Boolean(fieldErrors["festiveExperience.newYear.countdown.leadDays"])}
                   ariaLabel="Countdown Lead Time"
                   value={String(fe.newYear.countdown.leadDays)}
                   disabled={!backendSupportsFestive}
@@ -841,6 +844,7 @@ export function FestiveExperienceSection({
                 </label>
                 <LaterboxSelect
                   id="field-festiveExperience.newYear.countdown.headerRotationIntervalSeconds"
+                  hasError={Boolean(fieldErrors["festiveExperience.newYear.countdown.headerRotationIntervalSeconds"])}
                   ariaLabel="Header Rotation Interval"
                   value={String(fe.newYear.countdown.headerRotationIntervalSeconds)}
                   disabled={!backendSupportsFestive}

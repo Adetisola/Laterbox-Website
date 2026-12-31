@@ -2806,6 +2806,11 @@ export function ControlCentreShell({
     }
   }, [activeSection]);
 
+  const jumpFocusTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (jumpFocusTimerRef.current !== null) window.clearTimeout(jumpFocusTimerRef.current);
+  }, []);
+
   function handleJumpToIssue(issue: DescribedValidationIssue) {
     validationFocusSeqRef.current += 1;
     setValidationFocusTarget({
@@ -2817,7 +2822,9 @@ export function ControlCentreShell({
     }
     setActiveSection(issue.section);
     setMobileNavOpen(false);
-    window.setTimeout(() => {
+    if (jumpFocusTimerRef.current !== null) window.clearTimeout(jumpFocusTimerRef.current);
+    jumpFocusTimerRef.current = window.setTimeout(() => {
+      jumpFocusTimerRef.current = null;
       const el =
         document.getElementById(`field-${issue.field}`) ||
         document.getElementById(`field-${issue.field.replace(/\.[^.]+$/, "")}`);
@@ -4129,6 +4136,7 @@ export function ControlCentreShell({
                   releasesError={releasesError}
                   versionEnforcementSummary={analyticsData?.versionEnforcementSummary}
                   analyticsRange={analyticsData?.range ?? analyticsRange}
+                  focusRequest={validationFocusTarget}
                   fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
                 />

@@ -25,6 +25,12 @@ import {
   validateVersionPolicyInline,
 } from "@/lib/control-centre/version-policy-state";
 
+import {
+  createInitialVersionMessageDisclosureState,
+  reconcileVersionMessageDisclosureState,
+  type ValidationFocusRequest,
+} from "@/lib/control-centre/validation-disclosure";
+
 interface VersionPolicySectionProps {
   config: ConfigPayload;
   latestAndroidRelease: {
@@ -41,6 +47,7 @@ interface VersionPolicySectionProps {
   versionEnforcementSummary?: VersionEnforcementTelemetry | null;
   analyticsRange?: string;
   fieldErrors: Record<string, string>;
+  focusRequest?: ValidationFocusRequest | null;
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
 }
 
@@ -58,6 +65,7 @@ export function VersionPolicySection({
   versionEnforcementSummary,
   analyticsRange,
   fieldErrors,
+  focusRequest = null,
   onChange,
 }: VersionPolicySectionProps) {
   const vp = config.versionPolicy;
@@ -73,6 +81,12 @@ export function VersionPolicySection({
     inlineErrors["versionPolicy.recommendedVersionCode"];
   const msgErr = fieldErrors["versionPolicy.updateMessage"];
   const modeErr = fieldErrors["versionPolicy.enforcementMode"];
+  const [disclosureState, setDisclosureState] = React.useState(() =>
+    createInitialVersionMessageDisclosureState(fieldErrors, focusRequest)
+  );
+  const disclosure = reconcileVersionMessageDisclosureState(disclosureState, fieldErrors, focusRequest);
+  if (disclosure !== disclosureState) setDisclosureState(disclosure);
+  const closeMessageDisclosure = () => setDisclosureState((prev) => ({ ...prev, open: false }));
 
   const effectiveMode: VersionEnforcementMode = resolveEffectiveVersionMode(vp);
   const autoRecommendation = effectiveMode === "monitor" && vp.recommendLatestRelease === true;
@@ -281,6 +295,7 @@ export function VersionPolicySection({
                     }
                     onClick={() => {
                       const nextMode = opt.value;
+                      if (nextMode === "disabled") closeMessageDisclosure();
                       onChange((prev) => ({
                         ...prev,
                         versionPolicy: applyVersionPolicyModeSelection(
@@ -353,6 +368,7 @@ export function VersionPolicySection({
                   disabled={effectiveMode === "enforce"}
                   onClick={() => {
                     if (effectiveMode === "enforce") return;
+                    if (recommendationEnabled) closeMessageDisclosure();
                     onChange((prev) => ({
                       ...prev,
                       versionPolicy: applyMonitorRecommendationToggle(
@@ -485,7 +501,7 @@ export function VersionPolicySection({
               {autoRecommendation && (
                 <p className="text-sm text-[var(--text-secondary)]">Older builds see the standard Update Available message when a new production release is ready.</p>
               )}
-              {((recommendationEnabled && !autoRecommendation) || Boolean(msgErr)) && (
+              {((recommendationEnabled && !autoRecommendation) || disclosure.open) && (
                 <FormField
                   label="Update prompt message (optional)"
                   htmlFor="field-versionPolicy.updateMessage"

@@ -176,8 +176,39 @@ export function setEiAdvancedRoutingOpen(
   return { ...prev, advancedRoutingOpen: open };
 }
 
+export interface VersionMessageDisclosureState {
+  open: boolean;
+  hadError: boolean;
+  lastFocusSeq: number | null;
+}
+
+export function createInitialVersionMessageDisclosureState(
+  fieldErrors: Record<string, string>,
+  focusRequest?: ValidationFocusRequest | null
+): VersionMessageDisclosureState {
+  const hadError = Boolean(fieldErrors["versionPolicy.updateMessage"]);
+  return {
+    open: hadError || focusRequest?.field === "versionPolicy.updateMessage",
+    hadError,
+    lastFocusSeq: focusRequest?.seq ?? null,
+  };
+}
+
+export function reconcileVersionMessageDisclosureState(
+  prev: VersionMessageDisclosureState,
+  fieldErrors: Record<string, string>,
+  focusRequest?: ValidationFocusRequest | null
+): VersionMessageDisclosureState {
+  const hadError = Boolean(fieldErrors["versionPolicy.updateMessage"]);
+  const focusSeq = focusRequest?.seq ?? null;
+  const focused = focusSeq !== null && focusSeq !== prev.lastFocusSeq &&
+    focusRequest?.field === "versionPolicy.updateMessage";
+  if (hadError === prev.hadError && focusSeq === prev.lastFocusSeq) return prev;
+  return { open: prev.open || (hadError && !prev.hadError) || focused, hadError, lastFocusSeq: focusSeq };
+}
+
 const MAINTENANCE_ANNOUNCEMENT_DISCLOSURE_FIELD_RE =
-  /^announcements\[(\d+)\]\.(title|actionLabel|actionDestination|dismissible|minVersionCode|maxVersionCode)$/;
+  /^announcements\[(\d+)\](?:\.(title|actionLabel|actionDestination|dismissible|minVersionCode|maxVersionCode))?$/;
 
 export function parseMaintenanceAnnouncementDisclosureIndex(field: string): number | null {
   const match = MAINTENANCE_ANNOUNCEMENT_DISCLOSURE_FIELD_RE.exec(field);
@@ -191,7 +222,8 @@ export function hasMaintenanceAnnouncementDisclosureError(
   idx: number
 ): boolean {
   return Boolean(
-    fieldErrors[`announcements[${idx}].title`] ||
+    fieldErrors[`announcements[${idx}]`] ||
+      fieldErrors[`announcements[${idx}].title`] ||
       fieldErrors[`announcements[${idx}].actionLabel`] ||
       fieldErrors[`announcements[${idx}].actionDestination`] ||
       fieldErrors[`announcements[${idx}].dismissible`] ||

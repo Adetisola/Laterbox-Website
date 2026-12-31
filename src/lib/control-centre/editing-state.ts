@@ -43,6 +43,14 @@ export function normalizeVersionPolicyForDiff(
   };
 }
 
+export function areVersionPoliciesEqual(
+  a: VersionPolicy | undefined,
+  b: VersionPolicy | undefined
+): boolean {
+  return JSON.stringify(canonicalize(normalizeVersionPolicyForDiff(a))) ===
+    JSON.stringify(canonicalize(normalizeVersionPolicyForDiff(b)));
+}
+
 function normalizeConfigForDiff(config: ConfigPayload): ConfigPayload {
   return {
     ...config,
