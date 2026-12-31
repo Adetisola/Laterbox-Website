@@ -3218,7 +3218,7 @@ export function ControlCentreShell({
     setRollingBackRev(targetRevision);
     setBannerMessage(null);
     try {
-      await verifiedAdminFetch<PublishedConfigRecord>("rollback", {
+      const rolledBackPub = await verifiedAdminFetch<PublishedConfigRecord>("rollback", {
         method: "POST",
         signal: sessionSignal,
         body: JSON.stringify({
@@ -3252,11 +3252,24 @@ export function ControlCentreShell({
         }
       }
       if (reloadOutcome === "loaded") {
-        setBannerMessage({
-          kind: "success",
-          title: "Previous settings restored",
-          text: "The selected settings have been published back to live Laterbox.",
-        });
+        const currentLive = publishedRef.current;
+        if (
+          typeof rolledBackPub?.revision === "number" &&
+          currentLive &&
+          currentLive.revision !== rolledBackPub.revision
+        ) {
+          setBannerMessage({
+            kind: "warning",
+            title: "Live settings changed again after restore",
+            text: `Revision ${rolledBackPub.revision} was restored, but another administrator (${currentLive.publishedByEmail || "team member"}) published revision ${currentLive.revision} right afterward. You are now viewing the latest live settings.`,
+          });
+        } else {
+          setBannerMessage({
+            kind: "success",
+            title: "Previous settings restored",
+            text: "The selected settings have been published back to live Laterbox.",
+          });
+        }
       }
     } catch (err) {
       if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;

@@ -4082,6 +4082,15 @@ describe("Control Centre deep audit regressions", () => {
       rbSlice.indexOf('if (reloadOutcome === "loaded") {') <
         rbSlice.indexOf('title: "Previous settings restored"')
     );
+
+    // 6. Pass 16: handleRollback retains rolledBackPub and compares its revision with publishedRef.current.
+    assert.ok(rbSlice.includes('const rolledBackPub = await verifiedAdminFetch<PublishedConfigRecord>("rollback"'));
+    assert.ok(rbSlice.includes("currentLive.revision !== rolledBackPub.revision"));
+    assert.ok(rbSlice.includes('title: "Live settings changed again after restore"'));
+    assert.ok(
+      rbSlice.indexOf('title: "Live settings changed again after restore"') <
+        rbSlice.indexOf('title: "Previous settings restored"')
+    );
   });
 
   // Pass 10 Finding 3: End-to-end session-scoped hero image upload binding
