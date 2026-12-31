@@ -21,15 +21,20 @@ import {
   stripOrderConflictSuffix,
 } from "../control-centre/editing-state.ts";
 import {
+  SESSION_AUTH_LOCK_DB_NAME,
+  SESSION_AUTH_LOCK_KEY,
   SESSION_AUTH_LOCK_NAME,
-  SESSION_AUTH_LOCK_STORAGE_KEY,
+  SESSION_AUTH_LOCK_STORE_NAME,
+  SIGN_IN_REQUEST_TIMEOUT_MS,
   hasPendingSignOut,
   performSignOutRequest,
   runSignInWithSessionBarrier,
   trackPendingSignOut,
   waitForPendingSignOut,
+  withSessionAuthLock,
+  type SessionAuthLeaseRecord,
+  type SessionAuthLeaseStore,
   type SessionAuthLockManager,
-  type SessionAuthStorageLike,
 } from "../control-centre/session-barrier.ts";
 import { resolveActiveTimelineSegment } from "../control-centre/system-status.ts";
 import { resolveEffectiveFocusedServiceId } from "../control-centre/traffic.ts";
@@ -1589,8 +1594,8 @@ describe("Control Centre deep audit regressions", () => {
     );
   });
 
-  // Pass 5 Finding 2: Cross-tab session-auth barrier via Web Locks and localStorage lease fallback
-  it("coordinates sign-out and sign-in across tabs using navigator.locks and localStorage fallback", async () => {
+  // Pass 5 Finding 2: Cross-tab session-auth barrier via Web Locks and atomic IndexedDB lease fallback
+  it("coordinates sign-out and sign-in across tabs using navigator.locks and atomic lease fallback", async () => {
     // 1. Mock Web Locks API shared across two tabs
     let lockQueue: Promise<void> = Promise.resolve();
     const lockRequests: Array<{ name: string; mode: string }> = [];
@@ -1692,38 +1697,72 @@ describe("Control Centre deep audit regressions", () => {
       "tab-b-signin-after-external",
     ]);
 
-    // 2. localStorage fallback lease when navigator.locks is unavailable
-    const backingStore = new Map<string, string>();
-    const fakeStorage: SessionAuthStorageLike = {
-      getItem: (key) => backingStore.get(key) ?? null,
-      setItem: (key, value) => {
-        backingStore.set(key, value);
-      },
-      removeItem: (key) => {
-        backingStore.delete(key);
-      },
+    // 2. Atomic lease store fallback (IndexedDB readwrite contract) when navigator.locks is unavailable
+    const leaseRecords = new Map<string, SessionAuthLeaseRecord>();
+    let txQueue: Promise<void> = Promise.resolve();
+    const runSerializedTx = <T,>(op: () => Promise<T> | T): Promise<T> => {
+      const prev = txQueue;
+      let done!: () => void;
+      txQueue = new Promise<void>((resolve) => {
+        done = resolve;
+      });
+      return prev.then(async () => {
+        try {
+          return await op();
+        } finally {
+          done();
+        }
+      });
+    };
+    const fakeLeaseStore: SessionAuthLeaseStore = {
+      tryAcquire: (key, owner, expiresAt, now) =>
+        runSerializedTx(async () => {
+          await Promise.resolve();
+          const existing = leaseRecords.get(key) ?? null;
+          if (!existing || existing.expiresAt <= now) {
+            leaseRecords.set(key, { owner, expiresAt });
+            return true;
+          }
+          return false;
+        }),
+      renew: (key, owner, expiresAt) =>
+        runSerializedTx(async () => {
+          await Promise.resolve();
+          const existing = leaseRecords.get(key) ?? null;
+          if (existing && existing.owner === owner) {
+            leaseRecords.set(key, { owner, expiresAt });
+            return true;
+          }
+          return false;
+        }),
+      release: (key, owner) =>
+        runSerializedTx(async () => {
+          await Promise.resolve();
+          const existing = leaseRecords.get(key) ?? null;
+          if (existing && existing.owner === owner) {
+            leaseRecords.delete(key);
+          }
+        }),
     };
 
-    // Simulate Tab A already holding a valid unexpired localStorage lease
+    // Simulate Tab A already holding a valid unexpired lease
     const fakeNow = 1_000;
-    fakeStorage.setItem(
-      SESSION_AUTH_LOCK_STORAGE_KEY,
-      JSON.stringify({ owner: "tab-a-owner", expiresAt: fakeNow + 10_000 })
-    );
+    leaseRecords.set(SESSION_AUTH_LOCK_KEY, {
+      owner: "tab-a-owner",
+      expiresAt: fakeNow + 10_000,
+    });
 
-    const storageEvents: string[] = [];
-    const tabBStorageSignIn = runSignInWithSessionBarrier(
+    const leaseEvents: string[] = [];
+    const tabBLeaseSignIn = runSignInWithSessionBarrier(
       async () => {
-        storageEvents.push("tab-b-storage-signin-sent");
+        leaseEvents.push("tab-b-lease-signin-sent");
         // Verify Tab B acquired the lease while executing
-        const held = JSON.parse(fakeStorage.getItem(SESSION_AUTH_LOCK_STORAGE_KEY) || "null") as {
-          owner?: string;
-        } | null;
+        const held = leaseRecords.get(SESSION_AUTH_LOCK_KEY) ?? null;
         assert.ok(held && held.owner && held.owner !== "tab-a-owner");
       },
       {
         locks: null,
-        storage: fakeStorage,
+        leaseStore: fakeLeaseStore,
         pollIntervalMs: 10,
         lockTtlMs: 25_000,
         maxWaitMs: 5_000,
@@ -1732,19 +1771,19 @@ describe("Control Centre deep audit regressions", () => {
     );
 
     await new Promise<void>((resolve) => setTimeout(resolve, 35));
-    assert.deepEqual(storageEvents, []);
+    assert.deepEqual(leaseEvents, []);
 
     // Tab A finishes and releases its lease -> Tab B proceeds and cleans up in finally
-    fakeStorage.removeItem(SESSION_AUTH_LOCK_STORAGE_KEY);
-    await tabBStorageSignIn;
-    assert.deepEqual(storageEvents, ["tab-b-storage-signin-sent"]);
-    assert.equal(fakeStorage.getItem(SESSION_AUTH_LOCK_STORAGE_KEY), null);
+    leaseRecords.delete(SESSION_AUTH_LOCK_KEY);
+    await tabBLeaseSignIn;
+    assert.deepEqual(leaseEvents, ["tab-b-lease-signin-sent"]);
+    assert.equal(leaseRecords.get(SESSION_AUTH_LOCK_KEY), undefined);
 
     // Expired lease from a crashed tab is taken over cleanly and cleaned up on failure
-    fakeStorage.setItem(
-      SESSION_AUTH_LOCK_STORAGE_KEY,
-      JSON.stringify({ owner: "crashed-tab", expiresAt: fakeNow - 1 })
-    );
+    leaseRecords.set(SESSION_AUTH_LOCK_KEY, {
+      owner: "crashed-tab",
+      expiresAt: fakeNow - 1,
+    });
     await assert.rejects(() =>
       runSignInWithSessionBarrier(
         async () => {
@@ -1752,7 +1791,7 @@ describe("Control Centre deep audit regressions", () => {
         },
         {
           locks: null,
-          storage: fakeStorage,
+          leaseStore: fakeLeaseStore,
           pollIntervalMs: 10,
           lockTtlMs: 25_000,
           maxWaitMs: 5_000,
@@ -1760,28 +1799,433 @@ describe("Control Centre deep audit regressions", () => {
         }
       )
     );
-    assert.equal(fakeStorage.getItem(SESSION_AUTH_LOCK_STORAGE_KEY), null);
+    assert.equal(leaseRecords.get(SESSION_AUTH_LOCK_KEY), undefined);
 
-    // Verify performSignOutRequest acquires & releases localStorage lease across async DELETE
-    let leaseSeenDuringDelete: { owner?: string; expiresAt?: number } | null = null;
-    const storageSignOut = performSignOutRequest("/api/auth/session", {
+    // Verify performSignOutRequest acquires & releases atomic lease across async DELETE
+    let leaseSeenDuringDelete: SessionAuthLeaseRecord | null = null;
+    const leaseSignOut = performSignOutRequest("/api/auth/session", {
       locks: null,
-      storage: fakeStorage,
+      leaseStore: fakeLeaseStore,
       timeoutMs: 200,
       pollIntervalMs: 10,
       now: () => fakeNow,
       fetchImpl: async () => {
-        leaseSeenDuringDelete = JSON.parse(
-          fakeStorage.getItem(SESSION_AUTH_LOCK_STORAGE_KEY) || "null"
-        );
+        leaseSeenDuringDelete = leaseRecords.get(SESSION_AUTH_LOCK_KEY) ?? null;
         return new Response("{}", { status: 200 });
       },
     });
-    await storageSignOut.promise;
+    await leaseSignOut.promise;
     assert.ok(leaseSeenDuringDelete !== null);
     assert.ok(
-      ((leaseSeenDuringDelete as { expiresAt: number }).expiresAt ?? 0) >= fakeNow + 200
+      ((leaseSeenDuringDelete as SessionAuthLeaseRecord).expiresAt ?? 0) >= fakeNow + 200
     );
-    assert.equal(fakeStorage.getItem(SESSION_AUTH_LOCK_STORAGE_KEY), null);
+    assert.equal(leaseRecords.get(SESSION_AUTH_LOCK_KEY), undefined);
+  });
+
+  // Pass 6 Finding 1: Sign-in and sign-out must never deadlock the in-tab queue
+  it("runs queued sign-in and sign-out in FIFO order without deadlocking in either order", async () => {
+    const withTimeout = async <T,>(promise: Promise<T>, label: string): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        return await Promise.race([
+          promise,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`Timed out (possible deadlock): ${label}`)), 1_000);
+          }),
+        ]);
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
+    };
+
+    // Order 1: sign-in queued FIRST, then performSignOutRequest called before sign-in runs
+    const order1Events: string[] = [];
+    let releaseBlocker1!: () => void;
+    let markBlocker1Started!: () => void;
+    const blocker1Started = new Promise<void>((resolve) => {
+      markBlocker1Started = resolve;
+    });
+    const blocker1 = withSessionAuthLock(
+      () =>
+        new Promise<void>((resolve) => {
+          order1Events.push("blocker-1-start");
+          markBlocker1Started();
+          releaseBlocker1 = () => {
+            order1Events.push("blocker-1-end");
+            resolve();
+          };
+        }),
+      { locks: null, leaseStore: null }
+    );
+    await blocker1Started;
+
+    const signInFirst = runSignInWithSessionBarrier(
+      async () => {
+        order1Events.push("sign-in-1");
+      },
+      { locks: null, leaseStore: null }
+    );
+    const signOutSecond = performSignOutRequest("/api/auth/session", {
+      locks: null,
+      leaseStore: null,
+      timeoutMs: 2_000,
+      fetchImpl: async () => {
+        order1Events.push("sign-out-2");
+        return new Response("{}", { status: 200 });
+      },
+    });
+
+    releaseBlocker1();
+    await withTimeout(
+      Promise.all([blocker1, signInFirst, signOutSecond.promise]),
+      "sign-in queued before performSignOutRequest"
+    );
+    assert.deepEqual(order1Events, [
+      "blocker-1-start",
+      "blocker-1-end",
+      "sign-in-1",
+      "sign-out-2",
+    ]);
+    await waitForPendingSignOut();
+    assert.equal(hasPendingSignOut(), false);
+
+    // Order 2: performSignOutRequest queued FIRST, then sign-in called before sign-out runs
+    const order2Events: string[] = [];
+    let releaseBlocker2!: () => void;
+    let markBlocker2Started!: () => void;
+    const blocker2Started = new Promise<void>((resolve) => {
+      markBlocker2Started = resolve;
+    });
+    const blocker2 = withSessionAuthLock(
+      () =>
+        new Promise<void>((resolve) => {
+          order2Events.push("blocker-2-start");
+          markBlocker2Started();
+          releaseBlocker2 = () => {
+            order2Events.push("blocker-2-end");
+            resolve();
+          };
+        }),
+      { locks: null, leaseStore: null }
+    );
+    await blocker2Started;
+
+    const signOutFirst = performSignOutRequest("/api/auth/session?revoke=1", {
+      locks: null,
+      leaseStore: null,
+      timeoutMs: 2_000,
+      fetchImpl: async () => {
+        order2Events.push("sign-out-1");
+        return new Response("{}", { status: 200 });
+      },
+    });
+    const signInSecond = runSignInWithSessionBarrier(
+      async () => {
+        order2Events.push("sign-in-2");
+      },
+      { locks: null, leaseStore: null }
+    );
+
+    releaseBlocker2();
+    await withTimeout(
+      Promise.all([blocker2, signOutFirst.promise, signInSecond]),
+      "performSignOutRequest queued before sign-in"
+    );
+    assert.deepEqual(order2Events, [
+      "blocker-2-start",
+      "blocker-2-end",
+      "sign-out-1",
+      "sign-in-2",
+    ]);
+    assert.equal(hasPendingSignOut(), false);
+
+    // External tracked sign-out started prior to sign-in is still awaited before sign-in runs
+    const extEvents: string[] = [];
+    let releaseExt!: () => void;
+    const extSignOut = new Promise<void>((resolve) => {
+      releaseExt = resolve;
+    });
+    void trackPendingSignOut(extSignOut);
+    const signInAfterExt = runSignInWithSessionBarrier(
+      async () => {
+        extEvents.push("sign-in-after-ext");
+      },
+      { locks: null, leaseStore: null }
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(extEvents.length, 0);
+    extEvents.push("ext-sign-out-settled");
+    releaseExt();
+    await withTimeout(signInAfterExt, "sign-in after external tracked sign-out");
+    assert.deepEqual(extEvents, ["ext-sign-out-settled", "sign-in-after-ext"]);
+    assert.equal(hasPendingSignOut(), false);
+  });
+
+  // Pass 6 Finding 2: Atomic IndexedDB fallback enforces strict mutual exclusion across tabs
+  it("enforces strict mutual exclusion across concurrent tabs with the atomic lease fallback", async () => {
+    // Load independent module instances to simulate distinct browser tabs (separate inTabLockQueue)
+    const loadBarrierTab = (tag: string) =>
+      import(
+        new URL(`../control-centre/session-barrier.ts?${tag}`, import.meta.url).href
+      ) as Promise<typeof import("../control-centre/session-barrier.ts")>;
+    const [tabAMod, tabBMod, tabCMod] = await Promise.all([
+      loadBarrierTab("pass6-mutex=tab-a"),
+      loadBarrierTab("pass6-mutex=tab-b"),
+      loadBarrierTab("pass6-mutex=tab-c"),
+    ]);
+
+    const records = new Map<string, SessionAuthLeaseRecord>();
+    let txChain: Promise<void> = Promise.resolve();
+    const runTx = <T,>(op: () => Promise<T> | T): Promise<T> => {
+      const prev = txChain;
+      let finish!: () => void;
+      txChain = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return prev.then(async () => {
+        try {
+          return await op();
+        } finally {
+          finish();
+        }
+      });
+    };
+
+    const sharedStore: SessionAuthLeaseStore = {
+      tryAcquire: (key, owner, expiresAt, now) =>
+        runTx(async () => {
+          // Interleave microtasks inside the exclusive transaction to ensure contenders
+          // cannot both observe an empty lease and overwrite each other.
+          const existing = records.get(key) ?? null;
+          await Promise.resolve();
+          await Promise.resolve();
+          if (!existing || existing.expiresAt <= now) {
+            records.set(key, { owner, expiresAt });
+            return true;
+          }
+          return false;
+        }),
+      renew: (key, owner, expiresAt) =>
+        runTx(async () => {
+          const existing = records.get(key) ?? null;
+          await Promise.resolve();
+          if (existing && existing.owner === owner) {
+            records.set(key, { owner, expiresAt });
+            return true;
+          }
+          return false;
+        }),
+      release: (key, owner) =>
+        runTx(async () => {
+          const existing = records.get(key) ?? null;
+          await Promise.resolve();
+          if (existing && existing.owner === owner) {
+            records.delete(key);
+          }
+        }),
+    };
+
+    let activeInCriticalSection = 0;
+    let maxConcurrency = 0;
+    const completed: string[] = [];
+
+    const runTab = (
+      mod: typeof tabAMod,
+      label: string
+    ) =>
+      mod.runSignInWithSessionBarrier(
+        async () => {
+          activeInCriticalSection += 1;
+          maxConcurrency = Math.max(maxConcurrency, activeInCriticalSection);
+          await new Promise<void>((resolve) => setTimeout(resolve, 30));
+          completed.push(label);
+          activeInCriticalSection -= 1;
+        },
+        {
+          locks: null,
+          leaseStore: sharedStore,
+          lockTtlMs: 5_000,
+          pollIntervalMs: 5,
+          maxWaitMs: 5_000,
+        }
+      );
+
+    await Promise.all([
+      runTab(tabAMod, "tab-a"),
+      runTab(tabBMod, "tab-b"),
+      runTab(tabCMod, "tab-c"),
+    ]);
+
+    assert.equal(maxConcurrency, 1);
+    assert.equal(completed.length, 3);
+    assert.equal(records.get(SESSION_AUTH_LOCK_KEY), undefined);
+
+    // Confirm release never deletes another owner's lease
+    records.set(SESSION_AUTH_LOCK_KEY, { owner: "owner-new", expiresAt: Date.now() + 10_000 });
+    await sharedStore.release(SESSION_AUTH_LOCK_KEY, "owner-stale");
+    assert.equal(records.get(SESSION_AUTH_LOCK_KEY)?.owner, "owner-new");
+
+    // Confirm localStorage fallback was removed and IndexedDB readwrite store is wired
+    const barrierSrc = readRepoFile("src/lib/control-centre/session-barrier.ts");
+    assert.equal(barrierSrc.includes("localStorage"), false);
+    assert.ok(barrierSrc.includes(SESSION_AUTH_LOCK_DB_NAME));
+    assert.ok(barrierSrc.includes(`"${SESSION_AUTH_LOCK_STORE_NAME}"`));
+    assert.ok(barrierSrc.includes('"readwrite"'));
+  });
+
+  // Pass 6 Finding 3: Heartbeat lease renewal protects slow sign-in and auth gate bounds fetches
+  it("renews the fallback lease for slow sign-in and bounds both auth gate sign-in fetches", async () => {
+    const loadBarrierTab = (tag: string) =>
+      import(
+        new URL(`../control-centre/session-barrier.ts?${tag}`, import.meta.url).href
+      ) as Promise<typeof import("../control-centre/session-barrier.ts")>;
+    const [tabAMod, tabBMod] = await Promise.all([
+      loadBarrierTab("pass6-renew=tab-a"),
+      loadBarrierTab("pass6-renew=tab-b"),
+    ]);
+
+    const records = new Map<string, SessionAuthLeaseRecord>();
+    let txChain: Promise<void> = Promise.resolve();
+    let renewCount = 0;
+    let initialExpiresAt = 0;
+    let maxExpiresAt = 0;
+    const runTx = <T,>(op: () => Promise<T> | T): Promise<T> => {
+      const prev = txChain;
+      let finish!: () => void;
+      txChain = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return prev.then(async () => {
+        try {
+          return await op();
+        } finally {
+          finish();
+        }
+      });
+    };
+
+    const sharedStore: SessionAuthLeaseStore = {
+      tryAcquire: (key, owner, expiresAt, now) =>
+        runTx(async () => {
+          const existing = records.get(key) ?? null;
+          if (!existing || existing.expiresAt <= now) {
+            records.set(key, { owner, expiresAt });
+            if (initialExpiresAt === 0) initialExpiresAt = expiresAt;
+            maxExpiresAt = Math.max(maxExpiresAt, expiresAt);
+            return true;
+          }
+          return false;
+        }),
+      renew: (key, owner, expiresAt) =>
+        runTx(async () => {
+          const existing = records.get(key) ?? null;
+          if (existing && existing.owner === owner) {
+            renewCount += 1;
+            records.set(key, { owner, expiresAt });
+            maxExpiresAt = Math.max(maxExpiresAt, expiresAt);
+            return true;
+          }
+          return false;
+        }),
+      release: (key, owner) =>
+        runTx(async () => {
+          const existing = records.get(key) ?? null;
+          if (existing && existing.owner === owner) {
+            records.delete(key);
+          }
+        }),
+    };
+
+    const events: string[] = [];
+    const slowTtlMs = 240;
+    let releaseSlowSignIn!: () => void;
+    let markSlowStarted!: () => void;
+    const slowStarted = new Promise<void>((resolve) => {
+      markSlowStarted = resolve;
+    });
+
+    const tabASlowSignIn = tabAMod.runSignInWithSessionBarrier(
+      async () => {
+        events.push("tab-a-signin-start");
+        markSlowStarted();
+        await new Promise<void>((resolve) => {
+          releaseSlowSignIn = resolve;
+        });
+        events.push("tab-a-signin-end");
+      },
+      {
+        locks: null,
+        leaseStore: sharedStore,
+        lockTtlMs: slowTtlMs,
+        pollIntervalMs: 10,
+        maxWaitMs: 5_000,
+      }
+    );
+
+    await slowStarted;
+
+    // Wait well past the initial 240ms TTL while Tab A is still executing.
+    await new Promise<void>((resolve) => setTimeout(resolve, 360));
+    assert.ok(renewCount >= 2, `Expected at least 2 lease renewals, got ${renewCount}`);
+    assert.ok(maxExpiresAt > initialExpiresAt, "Lease expiresAt must be extended by renewal");
+
+    // Start Tab B AFTER Tab A's initial TTL has elapsed; Tab B must stay blocked until Tab A finishes.
+    const tabBSignOut = tabBMod.performSignOutRequest("/api/auth/session", {
+      locks: null,
+      leaseStore: sharedStore,
+      timeoutMs: 2_000,
+      lockTtlMs: slowTtlMs,
+      pollIntervalMs: 15,
+      maxWaitMs: 5_000,
+      fetchImpl: async () => {
+        events.push("tab-b-signout-start");
+        return new Response("{}", { status: 200 });
+      },
+    });
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 120));
+    assert.deepEqual(events, ["tab-a-signin-start"]);
+
+    releaseSlowSignIn();
+    await Promise.all([tabASlowSignIn, tabBSignOut.promise]);
+    assert.deepEqual(events, [
+      "tab-a-signin-start",
+      "tab-a-signin-end",
+      "tab-b-signout-start",
+    ]);
+    assert.equal(records.get(SESSION_AUTH_LOCK_KEY), undefined);
+
+    const renewCountAfterSettlement = renewCount;
+    await new Promise<void>((resolve) => setTimeout(resolve, 160));
+    assert.equal(
+      renewCount,
+      renewCountAfterSettlement,
+      "Renewal timer must be stopped in finally"
+    );
+
+    // Verify ControlCentreAuthGate bounds both sign-in POST fetches with SIGN_IN_REQUEST_TIMEOUT_MS
+    assert.equal(SIGN_IN_REQUEST_TIMEOUT_MS, 20_000);
+    const authGateSrc = readRepoFile("src/components/control-centre/ControlCentreAuthGate.tsx");
+    assert.ok(authGateSrc.includes("SIGN_IN_REQUEST_TIMEOUT_MS"));
+
+    const exchangeStart = authGateSrc.indexOf("async function exchangeTokenForSession(");
+    const loginStart = authGateSrc.indexOf("async function handleEmailSignIn(");
+    const googleStart = authGateSrc.indexOf("async function handleGoogleSignIn(");
+    assert.ok(exchangeStart >= 0 && loginStart > exchangeStart && googleStart > loginStart);
+
+    const exchangeSlice = authGateSrc.slice(exchangeStart, loginStart);
+    assert.ok(exchangeSlice.includes("new AbortController()"));
+    assert.ok(exchangeSlice.includes("SIGN_IN_REQUEST_TIMEOUT_MS"));
+    assert.ok(exchangeSlice.includes("signal: controller.signal"));
+    assert.ok(exchangeSlice.includes("clearTimeout(timeoutId)"));
+    assert.ok(exchangeSlice.includes('fetch("/api/auth/session"'));
+
+    const loginSlice = authGateSrc.slice(loginStart, googleStart);
+    assert.ok(loginSlice.includes("new AbortController()"));
+    assert.ok(loginSlice.includes("SIGN_IN_REQUEST_TIMEOUT_MS"));
+    assert.ok(loginSlice.includes("signal: controller.signal"));
+    assert.ok(loginSlice.includes("clearTimeout(timeoutId)"));
+    assert.ok(loginSlice.includes('fetch("/api/auth/login"'));
   });
 });

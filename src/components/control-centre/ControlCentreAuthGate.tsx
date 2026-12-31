@@ -10,7 +10,10 @@ import {
   getFirebaseWebConfigStatus,
   signInWithGoogleForToken,
 } from "@/lib/control-centre/firebase-client";
-import { runSignInWithSessionBarrier } from "@/lib/control-centre/session-barrier";
+import {
+  SIGN_IN_REQUEST_TIMEOUT_MS,
+  runSignInWithSessionBarrier,
+} from "@/lib/control-centre/session-barrier";
 
 interface ControlCentreAuthGateProps {
   onAuthenticated: () => Promise<void> | void;
@@ -28,13 +31,24 @@ export function ControlCentreAuthGate({
   const firebaseStatus = getFirebaseWebConfigStatus();
 
   async function exchangeTokenForSession(idToken: string) {
-    const res = await runSignInWithSessionBarrier(() =>
-      fetch("/api/auth/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken, expiresHours: 8 }),
-      })
-    );
+    const res = await runSignInWithSessionBarrier(async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => {
+        controller.abort(
+          new DOMException("Sign-in request timed out.", "TimeoutError")
+        );
+      }, SIGN_IN_REQUEST_TIMEOUT_MS);
+      try {
+        return await fetch("/api/auth/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idToken, expiresHours: 8 }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const normalized = normalizeAdminApiError(
@@ -52,17 +66,28 @@ export function ControlCentreAuthGate({
     setError(null);
     setSubmitting(true);
     try {
-      const res = await runSignInWithSessionBarrier(() =>
-        fetch("/api/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            email: email.trim(),
-            password,
-            expiresHours: 8,
-          }),
-        })
-      );
+      const res = await runSignInWithSessionBarrier(async () => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => {
+          controller.abort(
+            new DOMException("Sign-in request timed out.", "TimeoutError")
+          );
+        }, SIGN_IN_REQUEST_TIMEOUT_MS);
+        try {
+          return await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              email: email.trim(),
+              password,
+              expiresHours: 8,
+            }),
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const normalized = normalizeAdminApiError(
