@@ -381,6 +381,42 @@ function normalizeLatencyPair(raw: unknown, minCohortSize: number): WatchRetenti
   };
 }
 
+export function applyComplementarySuppression(
+  items: WatchRetentionBreakdownItem[]
+): WatchRetentionBreakdownItem[] {
+  const suppressedCount = items.reduce((acc, item) => acc + (item.suppressed ? 1 : 0), 0);
+  if (suppressedCount !== 1) return items;
+  if (items.some((item) => !item.suppressed && item.complementarySuppressed)) {
+    return items;
+  }
+
+  let candidateIdx = -1;
+  let candidateCount = Number.POSITIVE_INFINITY;
+  let fallbackZeroIdx = -1;
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.suppressed || item.sampleCount == null) continue;
+    if (item.sampleCount === 0) {
+      if (fallbackZeroIdx === -1) fallbackZeroIdx = i;
+      continue;
+    }
+    if (item.sampleCount < candidateCount) {
+      candidateCount = item.sampleCount;
+      candidateIdx = i;
+    }
+  }
+
+  const targetIdx = candidateIdx !== -1 ? candidateIdx : fallbackZeroIdx;
+  if (targetIdx === -1) return items;
+
+  return items.map((item, idx) =>
+    idx === targetIdx
+      ? { ...item, sampleCount: null, complementarySuppressed: true }
+      : item
+  );
+}
+
 function normalizeBreakdownItems(
   raw: unknown,
   minCohortSize: number
@@ -399,8 +435,13 @@ function normalizeBreakdownItems(
           ? `vCode ${String(obj.versionCode)}`
           : key
     );
-    const sampleCount = Math.max(0, Math.floor(asNumber(obj.sampleCount ?? obj.count, 0)));
-    const suppressed = Boolean(obj.suppressed) || (sampleCount > 0 && sampleCount < minCohortSize);
+    const rawSample = asNullableNumber(obj.sampleCount ?? obj.count);
+    const suppressed = Boolean(obj.suppressed) || (rawSample != null && rawSample > 0 && rawSample < minCohortSize);
+    const sampleCount = suppressed
+      ? null
+      : rawSample != null
+        ? Math.max(0, Math.floor(rawSample))
+        : null;
     const failureRate = asNullableNumber(obj.failureRate);
     const successRate = asNullableNumber(obj.successRate) ?? (failureRate != null ? Math.max(0, Math.min(1, 1 - failureRate)) : null);
     out.push({
@@ -414,7 +455,7 @@ function normalizeBreakdownItems(
       earlyExitRate: suppressed ? null : asNullableNumber(obj.earlyExitRate),
     });
   }
-  return out;
+  return applyComplementarySuppression(out);
 }
 
 function normalizeColdVsWarmBucket(
@@ -702,7 +743,7 @@ function normalizeNotificationEffectiveness(
       actioned: Math.max(0, Math.floor(asNumber(c.actioned, 0))),
       dismissed: Math.max(0, Math.floor(asNumber(c.dismissed, 0))),
       attributedQualifiedWatches: asNullableNumber(c.attributedQualifiedWatches),
-      openRate: suppressed ? null : asNullableNumber(c.openRate),
+      openRate: suppressed || postedToOs <= 0 ? null : asNullableNumber(c.openRate),
       suppressed,
     });
   }

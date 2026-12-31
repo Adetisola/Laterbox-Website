@@ -1194,8 +1194,9 @@ export interface WatchRetentionColdVsWarm {
 export interface WatchRetentionBreakdownItem {
   key: string;
   label: string;
-  sampleCount: number;
+  sampleCount: number | null;
   suppressed: boolean;
+  complementarySuppressed?: boolean;
   successRate: number | null;
   firstFrameP50Ms: number | null;
   firstFrameP95Ms: number | null;
