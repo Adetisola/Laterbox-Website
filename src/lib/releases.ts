@@ -865,9 +865,29 @@ function isGitHubAssetObject(data: unknown): data is GitHubAssetRaw {
   return true;
 }
 
+function isOptionalNullableString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string";
+}
+
+function isOptionalBoolean(value: unknown): boolean {
+  return value === undefined || typeof value === "boolean";
+}
+
 function isGitHubReleaseObject(data: unknown): data is GitHubReleaseRaw {
   if (!isPlainObject(data)) return false;
   if (typeof data.tag_name !== "string" || !data.tag_name.trim()) return false;
+  if (
+    !isOptionalNullableString(data.name) ||
+    !isOptionalNullableString(data.body) ||
+    !isOptionalNullableString(data.html_url) ||
+    !isOptionalNullableString(data.published_at) ||
+    !isOptionalNullableString(data.created_at)
+  ) {
+    return false;
+  }
+  if (!isOptionalBoolean(data.draft) || !isOptionalBoolean(data.prerelease)) {
+    return false;
+  }
   if (data.assets !== undefined) {
     if (!Array.isArray(data.assets)) return false;
     if (!data.assets.every(isGitHubAssetObject)) return false;
@@ -893,6 +913,44 @@ function invalidateTagEntriesOnNotFound(
     | undefined;
   if (latestWebEntry?.tagName?.trim() === tag) {
     webFallbackCache.delete(latestWebKey);
+  }
+
+  const changelogPrefix = `changelog:${repoLower}:p1:`;
+  const sitemapPrefix = `sitemap:${repoLower}:`;
+  const webKeysToDelete: string[] = [];
+  for (const [key, entry] of webFallbackCache.entries()) {
+    if (key.startsWith(changelogPrefix)) {
+      const val = entry.value as
+        | { releases?: Array<{ tagName?: string }> }
+        | undefined;
+      if (
+        Array.isArray(val?.releases) &&
+        val.releases.some((item) => item?.tagName?.trim() === tag)
+      ) {
+        webKeysToDelete.push(key);
+      }
+      continue;
+    }
+    if (key.startsWith(sitemapPrefix)) {
+      const val = entry.value as SitemapReleaseEntry[] | undefined;
+      if (
+        Array.isArray(val) &&
+        val.some((item) => item?.tagName?.trim() === tag)
+      ) {
+        webKeysToDelete.push(key);
+      }
+    }
+  }
+  for (const key of webKeysToDelete) {
+    webFallbackCache.delete(key);
+  }
+
+  const cachedAtom = atomFeedCache.get(repoLower)?.value;
+  if (
+    Array.isArray(cachedAtom) &&
+    cachedAtom.some((entry) => entry?.tagName?.trim() === tag)
+  ) {
+    atomFeedCache.delete(repoLower);
   }
 
   const prefix = `${repoLower}\n${authScope}\n`;

@@ -2332,3 +2332,141 @@ test("HTTP 200 body timeout/abort triggers network fallback instead of invalid, 
     __resetReleaseFallbackCachesForTest();
   }
 });
+
+test("isGitHubReleaseObject rejects malformed optional string and boolean fields without poisoning LKG/ETag", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+
+  try {
+    const seenIfNoneMatch: Array<string | null> = [];
+    const malformedPayloads: Array<Record<string, unknown>> = [
+      { ...makeMockRawRelease("v2.5.0"), name: 123 },
+      { ...makeMockRawRelease("v2.5.0"), body: { markdown: "bad" } },
+      { ...makeMockRawRelease("v2.5.0"), html_url: 42 },
+      { ...makeMockRawRelease("v2.5.0"), published_at: 1700000000 },
+      { ...makeMockRawRelease("v2.5.0"), created_at: ["2026-01-01"] },
+      { ...makeMockRawRelease("v2.5.0"), draft: "false" },
+      { ...makeMockRawRelease("v2.5.0"), prerelease: 0 },
+    ];
+    let phase: "seed" | "malformed" | "429" = "seed";
+    let malformedIndex = 0;
+
+    globalThis.fetch = (async (_input: URL | RequestInfo, init?: RequestInit) => {
+      seenIfNoneMatch.push(new Headers(init?.headers).get("if-none-match"));
+      if (phase === "seed") {
+        return Response.json(makeMockRawRelease("v2.5.0"), {
+          headers: { ETag: '"good-optional-etag"' },
+        });
+      }
+      if (phase === "malformed") {
+        return Response.json(malformedPayloads[malformedIndex], {
+          headers: { ETag: '"poisoned-etag"' },
+        });
+      }
+      return new Response("rate limited", { status: 429 });
+    }) as typeof fetch;
+
+    const seeded = await fetchLatestRelease();
+    assert.equal(seeded.ok && seeded.latest?.tagName, "v2.5.0");
+
+    phase = "malformed";
+    for (let i = 0; i < malformedPayloads.length; i += 1) {
+      malformedIndex = i;
+      const bad = await fetchLatestRelease();
+      assert.equal(bad.ok, false);
+      if (!bad.ok) assert.equal(bad.kind, "invalid");
+    }
+
+    phase = "429";
+    const recovered = await fetchLatestRelease();
+    assert.equal(recovered.ok && recovered.latest?.tagName, "v2.5.0");
+    assert.ok(seenIfNoneMatch.every((v, idx) => idx === 0 || v === '"good-optional-etag"'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("confirmed tag 404 evicts matching changelog, sitemap, and Atom fallback cache entries", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+
+  const makeAtom = (tags: string[]) => `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  ${tags
+    .map(
+      (tag) => `<entry>
+    <id>tag:github.com,2008:Repository/1/${tag}</id>
+    <updated>2026-12-01T12:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/Adetisola/Laterbox/releases/tag/${tag}"/>
+    <title>Laterbox ${tag}</title>
+    <content type="html">&lt;p&gt;Notes for ${tag}&lt;/p&gt;</content>
+  </entry>`
+    )
+    .join("\n")}
+</feed>`;
+
+  try {
+    let deleted = false;
+    let atomFetches = 0;
+
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/releases/tags/v2.6.1")) {
+        return deleted
+          ? new Response("Not Found", { status: 404 })
+          : Response.json(makeMockRawRelease("v2.6.1"));
+      }
+      if (url.startsWith("https://api.github.com/")) {
+        return new Response("rate limited", { status: 429 });
+      }
+      if (url.endsWith("/releases.atom")) {
+        atomFetches += 1;
+        return new Response(
+          makeAtom(deleted ? ["v2.6.0"] : ["v2.6.1", "v2.6.0"]),
+          { status: 200 }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const initialChangelog = await fetchChangelogPage(1, 15);
+    assert.equal(initialChangelog.ok, true);
+    if (initialChangelog.ok) {
+      assert.deepEqual(
+        initialChangelog.releases.map((r) => r.tagName),
+        ["v2.6.1", "v2.6.0"]
+      );
+    }
+    const initialSitemap = await fetchSitemapReleaseEntries(10);
+    assert.deepEqual(
+      initialSitemap.map((e) => e.tagName),
+      ["v2.6.1", "v2.6.0"]
+    );
+    assert.equal(atomFetches, 1);
+
+    // Confirm v2.6.1 was deleted via exact-tag API 404
+    deleted = true;
+    const missing = await fetchReleaseByTag("v2.6.1");
+    assert.equal(!missing.ok && missing.kind, "not_found");
+
+    // Subsequent 429 fallback must refetch Atom and omit v2.6.1 from both changelog and sitemap
+    const refreshedChangelog = await fetchChangelogPage(1, 15);
+    assert.equal(refreshedChangelog.ok, true);
+    if (refreshedChangelog.ok) {
+      assert.deepEqual(
+        refreshedChangelog.releases.map((r) => r.tagName),
+        ["v2.6.0"]
+      );
+    }
+    const refreshedSitemap = await fetchSitemapReleaseEntries(10);
+    assert.deepEqual(
+      refreshedSitemap.map((e) => e.tagName),
+      ["v2.6.0"]
+    );
+    assert.equal(atomFetches, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
