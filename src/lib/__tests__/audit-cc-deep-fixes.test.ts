@@ -3988,6 +3988,30 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(lwSlice.indexOf("principalRef.current = me;") < lwSlice.indexOf("setPrincipal(me);"));
     assert.ok(lwSlice.includes("!restarted &&"));
     assert.ok(lwSlice.includes("if (workspaceLoadInFlightRef.current?.seq === seq)"));
+
+    // 3. Pass 12: triggerCrossTabReverify resumes interrupted Wave 2/reload loads after same-admin
+    //    verification, and loadWorkspace awaits handleVerifiedAuthError and retries boundedly.
+    const tcrStart = shellSrc.indexOf("const triggerCrossTabReverify = useCallback(");
+    const tcrEnd = shellSrc.indexOf("return subscribeCrossTabSessionEvents(", tcrStart);
+    assert.ok(tcrStart >= 0 && tcrEnd > tcrStart);
+    const tcrSlice = shellSrc.slice(tcrStart, tcrEnd);
+    assert.ok(tcrSlice.includes("resumeLoad?:"));
+    assert.ok(tcrSlice.includes(".then((verified) =>"));
+    assert.ok(tcrSlice.includes("sessionGenerationRef.current !== lastVerifiedSessionGenRef.current"));
+    assert.ok(tcrSlice.includes('crossTabSessionSyncStateRef.current !== "verified"'));
+    assert.ok(tcrSlice.includes("nextAttempt <= 3"));
+    assert.ok(tcrSlice.includes("loadWorkspaceRef.current(resumeLoad.withSpinner"));
+    assert.ok(subSlice.includes("withSpinner: interruptedLoad.withSpinner"));
+    assert.ok(
+      shellSrc.includes(
+        "const handleVerifiedAuthError = useCallback("
+      ) &&
+        shellSrc.includes("): Promise<boolean> => {\n      return await verifySessionPrincipal(")
+    );
+    assert.ok(
+      (lwSlice.match(/const verified = await handleVerifiedAuthError\(/g)?.length ?? 0) >= 3,
+      "Expected loadWorkspace to await handleVerifiedAuthError in wave1AuthFailure, wave2AuthFailure, and catch"
+    );
   });
 
   // Pass 10 Finding 3: End-to-end session-scoped hero image upload binding

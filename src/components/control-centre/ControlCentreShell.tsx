@@ -486,6 +486,7 @@ export function ControlCentreShell({
   const principalRef = useRef<AdminPrincipal | null>(null);
   const crossTabSessionSyncStateRef = useRef<CrossTabSessionSyncState>("verified");
   const pendingCrossTabMessageRef = useRef<string | null>(null);
+  const lastVerifiedSessionGenRef = useRef<number>(-1);
   const authVerifyInFlightRef = useRef<{
     gen: number;
     controller: AbortController;
@@ -789,6 +790,7 @@ export function ControlCentreShell({
             sessionAbortRef.current = new AbortController();
             resetInFlightOperationState();
           }
+          lastVerifiedSessionGenRef.current = sessionGenerationRef.current;
           pendingCrossTabMessageRef.current = null;
           principalRef.current = livePrincipal;
           setPrincipal(livePrincipal);
@@ -883,8 +885,8 @@ export function ControlCentreShell({
       message: string,
       reqSessionGen: number,
       options?: { source?: "user" | "background" }
-    ): Promise<void> => {
-      await verifySessionPrincipal(message, reqSessionGen, options);
+    ): Promise<boolean> => {
+      return await verifySessionPrincipal(message, reqSessionGen, options);
     },
     [verifySessionPrincipal]
   );
@@ -934,7 +936,18 @@ export function ControlCentreShell({
   );
 
   const triggerCrossTabReverify = useCallback(
-    (eventMessage: string, eventKind?: "signed_in" | "signed_out") => {
+    (
+      eventMessage: string,
+      eventKind?: "signed_in" | "signed_out",
+      resumeLoad?: {
+        withSpinner: boolean;
+        options?: {
+          silentAuthProbe?: boolean;
+          discardLocalDraft?: boolean;
+          reverifyAttempt?: number;
+        };
+      } | null
+    ) => {
       sessionGenerationRef.current += 1;
       const nextGen = sessionGenerationRef.current;
       sessionAbortRef.current?.abort();
@@ -945,6 +958,24 @@ export function ControlCentreShell({
       void verifySessionPrincipal(eventMessage, nextGen, {
         source: "cross_tab",
         eventKind,
+      }).then((verified) => {
+        if (
+          !verified ||
+          !resumeLoad ||
+          sessionGenerationRef.current !== lastVerifiedSessionGenRef.current ||
+          crossTabSessionSyncStateRef.current !== "verified" ||
+          !principalRef.current
+        ) {
+          return;
+        }
+        const nextAttempt = (resumeLoad.options?.reverifyAttempt ?? 0) + 1;
+        if (nextAttempt <= 3) {
+          if (!publishedRef.current) setCheckingAuth(true);
+          void loadWorkspaceRef.current(resumeLoad.withSpinner, {
+            ...resumeLoad.options,
+            reverifyAttempt: nextAttempt,
+          });
+        }
       });
     },
     [resetInFlightOperationState, setCrossTabSyncState, verifySessionPrincipal]
@@ -960,7 +991,16 @@ export function ControlCentreShell({
             event.kind === "signed_out"
               ? "Signed out in another tab."
               : "Signed in as a different administrator in another tab.";
-          triggerCrossTabReverify(eventMessage, event.kind);
+          triggerCrossTabReverify(
+            eventMessage,
+            event.kind,
+            interruptedLoad
+              ? {
+                  withSpinner: interruptedLoad.withSpinner,
+                  options: { ...interruptedLoad.options, reverifyAttempt: 0 },
+                }
+              : null
+          );
           return;
         }
         clearSessionAndWorkspace(null);
@@ -1703,7 +1743,9 @@ export function ControlCentreShell({
           if (principalRef.current) {
             triggerCrossTabReverify(
               pendingCrossTabMessageRef.current ??
-                "Your administrator session changed in another tab. Please sign in again."
+                "Your administrator session changed in another tab. Please sign in again.",
+              undefined,
+              { withSpinner, options }
             );
           } else if (reverifyAttempt < 3) {
             restarted = true;
@@ -1747,7 +1789,9 @@ export function ControlCentreShell({
           if (principalRef.current && publishedRef.current) {
             triggerCrossTabReverify(
               pendingCrossTabMessageRef.current ??
-                "Your administrator session changed in another tab. Please sign in again."
+                "Your administrator session changed in another tab. Please sign in again.",
+              undefined,
+              { withSpinner, options }
             );
           } else if (reverifyAttempt < 3) {
             clearSessionAndWorkspace(null);
@@ -1771,11 +1815,31 @@ export function ControlCentreShell({
             r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
         );
         if (wave1AuthFailure) {
-          void handleVerifiedAuthError(
-            normalizeThrownError(wave1AuthFailure.reason).message,
-            reqSessionGen,
-            { source: "background" }
-          );
+          const authMsg = normalizeThrownError(wave1AuthFailure.reason).message;
+          const verified = await handleVerifiedAuthError(authMsg, reqSessionGen, {
+            source: "background",
+          });
+          if (
+            verified &&
+            principalRef.current &&
+            crossTabSessionSyncStateRef.current === "verified"
+          ) {
+            if (reverifyAttempt < 3) {
+              restarted = true;
+              if (!publishedRef.current) setCheckingAuth(true);
+              void loadWorkspaceRef.current(withSpinner, {
+                ...options,
+                reverifyAttempt: reverifyAttempt + 1,
+              });
+            } else if (!publishedRef.current) {
+              setBannerMessage({
+                kind: "danger",
+                title: "Unable to load Control Centre settings",
+                text: authMsg,
+                showReload: true,
+              });
+            }
+          }
           return;
         }
 
@@ -1891,7 +1955,9 @@ export function ControlCentreShell({
           if (principalRef.current && publishedRef.current) {
             triggerCrossTabReverify(
               pendingCrossTabMessageRef.current ??
-                "Your administrator session changed in another tab. Please sign in again."
+                "Your administrator session changed in another tab. Please sign in again.",
+              undefined,
+              { withSpinner, options }
             );
           } else if (reverifyAttempt < 3) {
             clearSessionAndWorkspace(null);
@@ -1918,11 +1984,31 @@ export function ControlCentreShell({
             ? relRes
             : undefined);
         if (wave2AuthFailure) {
-          void handleVerifiedAuthError(
-            normalizeThrownError(wave2AuthFailure.reason).message,
-            reqSessionGen,
-            { source: "background" }
-          );
+          const authMsg = normalizeThrownError(wave2AuthFailure.reason).message;
+          const verified = await handleVerifiedAuthError(authMsg, reqSessionGen, {
+            source: "background",
+          });
+          if (
+            verified &&
+            principalRef.current &&
+            crossTabSessionSyncStateRef.current === "verified"
+          ) {
+            if (reverifyAttempt < 3) {
+              restarted = true;
+              if (!publishedRef.current) setCheckingAuth(true);
+              void loadWorkspaceRef.current(withSpinner, {
+                ...options,
+                reverifyAttempt: reverifyAttempt + 1,
+              });
+            } else if (!publishedRef.current) {
+              setBannerMessage({
+                kind: "danger",
+                title: "Unable to load Control Centre settings",
+                text: authMsg,
+                showReload: true,
+              });
+            }
+          }
           return;
         }
 
@@ -1994,7 +2080,10 @@ export function ControlCentreShell({
         if (normalized.isAuthError) {
           if (getCrossTabSessionEpoch() !== epochAtStart) {
             if (principalRef.current) {
-              triggerCrossTabReverify(normalized.message);
+              triggerCrossTabReverify(normalized.message, undefined, {
+                withSpinner,
+                options,
+              });
             } else if (reverifyAttempt < 3) {
               restarted = true;
               void loadWorkspaceRef.current(withSpinner, {
@@ -2011,9 +2100,30 @@ export function ControlCentreShell({
             // post-login verification and mid-session reloads verify the live session first.
             clearSessionAndWorkspace(null);
           } else {
-            void handleVerifiedAuthError(normalized.message, reqSessionGen, {
+            const verified = await handleVerifiedAuthError(normalized.message, reqSessionGen, {
               source: withSpinner ? "user" : "background",
             });
+            if (
+              verified &&
+              principalRef.current &&
+              crossTabSessionSyncStateRef.current === "verified"
+            ) {
+              if (reverifyAttempt < 3) {
+                restarted = true;
+                if (!publishedRef.current) setCheckingAuth(true);
+                void loadWorkspaceRef.current(withSpinner, {
+                  ...options,
+                  reverifyAttempt: reverifyAttempt + 1,
+                });
+              } else if (!publishedRef.current) {
+                setBannerMessage({
+                  kind: "danger",
+                  title: "Unable to load Control Centre settings",
+                  text: normalized.message,
+                  showReload: true,
+                });
+              }
+            }
           }
         } else {
           setBannerMessage({
