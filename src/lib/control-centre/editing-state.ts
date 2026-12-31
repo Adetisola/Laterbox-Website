@@ -351,6 +351,13 @@ function mergeKeyedArrays(
     if (draftOnlyNew.length > 0 && liveOnlyNew.length > 0) {
       hasOrderConflict = true;
     }
+    const draftGapSet = new Set(draftGap);
+    const liveGapSet = new Set(liveGap);
+    const draftSharedInGap = draftGap.filter((id) => liveGapSet.has(id));
+    const liveSharedInGap = liveGap.filter((id) => draftGapSet.has(id));
+    if (draftSharedInGap.length > 1 && !valuesEqual(draftSharedInGap, liveSharedInGap)) {
+      hasOrderConflict = true;
+    }
     for (const id of draftGap) pushUnique(id);
     for (const id of liveGap) pushUnique(id);
   }
@@ -521,6 +528,7 @@ function reorderMergedArrayToLiveOrder(
     );
     const backbone = liveIdx.ids.filter((id) => commonIds.has(id));
     const draftIdSet = new Set(draftIdx.ids);
+    const liveIdSet = new Set(liveIdx.ids);
     const liveGaps = collectAnchoredGapItems(liveIdx.ids, commonIds, draftIdSet);
     const draftGaps = collectAnchoredGapItems(draftIdx.ids, commonIds, draftIdSet);
 
@@ -539,9 +547,15 @@ function reorderMergedArrayToLiveOrder(
       if (anchor !== START_ANCHOR) {
         pushUnique(anchor);
       }
-      // Prefer live ordering inside each gap while retaining all merged draft items.
+      // Emit live-anchored items first (retaining merged draft item contents), then
+      // emit only draft-only IDs so any item present in live lands strictly at its
+      // live anchor and order.
       for (const id of liveGaps.buckets.get(anchor) ?? []) pushUnique(id);
-      for (const id of draftGaps.buckets.get(anchor) ?? []) pushUnique(id);
+      for (const id of draftGaps.buckets.get(anchor) ?? []) {
+        if (!liveIdSet.has(id)) {
+          pushUnique(id);
+        }
+      }
     }
     for (const id of draftIdx.ids) pushUnique(id);
     return out;

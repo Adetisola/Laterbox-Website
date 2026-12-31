@@ -20,6 +20,12 @@ import {
   shouldReplaceDraftOnWorkspaceLoad,
   stripOrderConflictSuffix,
 } from "../control-centre/editing-state.ts";
+import {
+  hasPendingSignOut,
+  performSignOutRequest,
+  trackPendingSignOut,
+  waitForPendingSignOut,
+} from "../control-centre/session-barrier.ts";
 import { resolveActiveTimelineSegment } from "../control-centre/system-status.ts";
 import { resolveEffectiveFocusedServiceId } from "../control-centre/traffic.ts";
 import { applyMonitorRecommendationToggle } from "../control-centre/version-policy-state.ts";
@@ -1221,6 +1227,252 @@ describe("Control Centre deep audit regressions", () => {
     assert.deepEqual(
       sameNewDiffGap.rebased.announcements.map((a) => a.id),
       ["A", "X", "B"]
+    );
+  });
+
+  // Pass 4 Finding 1: "Use Live" places items present in live strictly at their live anchor/order
+  it("moves shared items out of draft gaps into their live anchor/order on Use Live", () => {
+    const ann = (id: string, title = id) => ({
+      id,
+      title,
+      message: `${title} msg`,
+      severity: "info" as const,
+      surface: "movies" as const,
+      dismissible: true,
+      actionLabel: "",
+      actionDestination: "",
+      minVersionCode: 0,
+      maxVersionCode: 0,
+      enabled: true,
+    });
+
+    const baseAB = makeConfig({ announcements: [ann("A"), ann("B")] });
+    const draft = makeConfig({
+      announcements: [ann("X", "X merged title"), ann("A"), ann("B")],
+    });
+    const live = makeConfig({
+      announcements: [ann("A"), ann("X", "X merged title"), ann("B")],
+    });
+
+    const merged = rebaseConfigDraft(baseAB, draft, live);
+    assert.deepEqual(merged.conflicts, ["announcements.__order__"]);
+
+    const resolvedLive = applyRebaseChoiceAtPath(
+      merged.rebased,
+      live,
+      "announcements.__order__",
+      baseAB
+    );
+    assert.deepEqual(
+      resolvedLive.announcements.map((a) => a.id),
+      ["A", "X", "B"]
+    );
+    assert.equal(
+      resolvedLive.announcements.find((a) => a.id === "X")?.title,
+      "X merged title"
+    );
+
+    // Draft-only item Z stays in draft's gap while shared item X moves strictly to live's gap
+    const draftWithLocal = makeConfig({
+      announcements: [ann("X", "X edited"), ann("Z", "Z local only"), ann("A"), ann("B")],
+    });
+    const liveForLocal = makeConfig({
+      announcements: [ann("A"), ann("X", "X edited"), ann("B")],
+    });
+    const mergedWithLocal = rebaseConfigDraft(baseAB, draftWithLocal, liveForLocal);
+    assert.ok(mergedWithLocal.conflicts.includes("announcements.__order__"));
+    const resolvedWithLocal = applyRebaseChoiceAtPath(
+      mergedWithLocal.rebased,
+      liveForLocal,
+      "announcements.__order__",
+      baseAB
+    );
+    assert.deepEqual(
+      resolvedWithLocal.announcements.map((a) => a.id),
+      ["Z", "A", "X", "B"]
+    );
+    assert.equal(
+      resolvedWithLocal.announcements.find((a) => a.id === "X")?.title,
+      "X edited"
+    );
+    assert.equal(
+      resolvedWithLocal.announcements.find((a) => a.id === "Z")?.title,
+      "Z local only"
+    );
+  });
+
+  // Pass 4 Finding 2: Opposing orders of shared new items inside a gap report an order conflict
+  it("flags an order conflict when shared new items appear in opposing orders within the same gap", () => {
+    const ann = (id: string, title = id) => ({
+      id,
+      title,
+      message: `${title} msg`,
+      severity: "info" as const,
+      surface: "movies" as const,
+      dismissible: true,
+      actionLabel: "",
+      actionDestination: "",
+      minVersionCode: 0,
+      maxVersionCode: 0,
+      enabled: true,
+    });
+
+    const baseAB = makeConfig({ announcements: [ann("A"), ann("B")] });
+    const draftOpposing = makeConfig({
+      announcements: [ann("A"), ann("X"), ann("Y"), ann("B")],
+    });
+    const liveOpposing = makeConfig({
+      announcements: [ann("A"), ann("Y"), ann("X"), ann("B")],
+    });
+
+    const merged = rebaseConfigDraft(baseAB, draftOpposing, liveOpposing);
+    assert.deepEqual(merged.conflicts, ["announcements.__order__"]);
+    assert.deepEqual(
+      merged.rebased.announcements.map((a) => a.id),
+      ["A", "X", "Y", "B"]
+    );
+
+    // Resolving with live reorders to [A, Y, X, B] without duplicates
+    const resolvedLive = applyRebaseChoiceAtPath(
+      merged.rebased,
+      liveOpposing,
+      "announcements.__order__",
+      baseAB
+    );
+    assert.deepEqual(
+      resolvedLive.announcements.map((a) => a.id),
+      ["A", "Y", "X", "B"]
+    );
+
+    // Shared new items in the same relative order (even with an extra item added on one side) do not conflict
+    const mergedCompatible = rebaseConfigDraft(
+      baseAB,
+      makeConfig({ announcements: [ann("A"), ann("X"), ann("Z"), ann("Y"), ann("B")] }),
+      makeConfig({ announcements: [ann("A"), ann("X"), ann("Y"), ann("B")] })
+    );
+    assert.deepEqual(mergedCompatible.conflicts, []);
+    assert.deepEqual(
+      mergedCompatible.rebased.announcements.map((a) => a.id),
+      ["A", "X", "Z", "Y", "B"]
+    );
+  });
+
+  // Pass 4 Finding 3: Sign-out/sign-in barrier prevents delayed DELETE from clearing a newer session cookie
+  it("serializes sign-in behind in-flight sign-out requests with bounded timeout and abort cleanup", async () => {
+    const events: string[] = [];
+    let releaseFirstSignOut!: () => void;
+    const firstSignOut = new Promise<void>((resolve) => {
+      releaseFirstSignOut = resolve;
+    });
+
+    // Simulate a revoke sign-out still in flight even after another error clears the UI session
+    assert.equal(hasPendingSignOut(), false);
+    void trackPendingSignOut(firstSignOut);
+    assert.equal(hasPendingSignOut(), true);
+
+    const signInFlow = (async () => {
+      events.push("sign-in-waiting");
+      await waitForPendingSignOut();
+      events.push("sign-in-post-sent");
+    })();
+
+    // Give microtasks a chance to run; sign-in must still be blocked
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(events, ["sign-in-waiting"]);
+
+    // Overlapping second sign-out started before first settles must also be awaited
+    let releaseSecondSignOut!: () => void;
+    const secondSignOut = new Promise<void>((_, reject) => {
+      releaseSecondSignOut = () => reject(new Error("network failure"));
+    });
+    void trackPendingSignOut(secondSignOut).catch(() => {});
+
+    events.push("first-delete-settled");
+    releaseFirstSignOut();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(events, ["sign-in-waiting", "first-delete-settled"]);
+
+    events.push("second-delete-rejected");
+    releaseSecondSignOut();
+    await signInFlow;
+    assert.equal(hasPendingSignOut(), false);
+    assert.deepEqual(events, [
+      "sign-in-waiting",
+      "first-delete-settled",
+      "second-delete-rejected",
+      "sign-in-post-sent",
+    ]);
+
+    // Bounded timeout aborts a hung sign-out DELETE and releases the barrier
+    let capturedSignal: AbortSignal | undefined;
+    const timedOut = performSignOutRequest("/api/auth/session?revoke=1", {
+      timeoutMs: 25,
+      fetchImpl: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          capturedSignal = init?.signal ?? undefined;
+          capturedSignal?.addEventListener("abort", () => {
+            reject(capturedSignal?.reason ?? new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    });
+    assert.equal(hasPendingSignOut(), true);
+    await assert.rejects(() => timedOut.promise);
+    assert.equal(capturedSignal?.aborted, true);
+    await waitForPendingSignOut();
+    assert.equal(hasPendingSignOut(), false);
+
+    // Explicit abort (cleanup) cancels a pending sign-out DELETE and releases the barrier
+    let abortedSignal: AbortSignal | undefined;
+    const manualAbort = performSignOutRequest("/api/auth/session", {
+      timeoutMs: 10_000,
+      fetchImpl: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          abortedSignal = init?.signal ?? undefined;
+          abortedSignal?.addEventListener("abort", () => {
+            reject(abortedSignal?.reason ?? new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    });
+    assert.equal(hasPendingSignOut(), true);
+    manualAbort.abort();
+    await assert.rejects(() => manualAbort.promise);
+    assert.equal(abortedSignal?.aborted, true);
+    await waitForPendingSignOut();
+    assert.equal(hasPendingSignOut(), false);
+
+    // Verify component wiring in ControlCentreShell.tsx and ControlCentreAuthGate.tsx
+    const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+    const soStart = shellSrc.indexOf("async function handleSignOut(");
+    const soEnd = shellSrc.indexOf("const effectiveLatestAndroidRelease", soStart);
+    assert.ok(soStart >= 0 && soEnd > soStart);
+    const soSlice = shellSrc.slice(soStart, soEnd);
+    assert.ok(soSlice.includes("performSignOutRequest("));
+    assert.ok(soSlice.includes("SIGN_OUT_REQUEST_TIMEOUT_MS"));
+    assert.ok(soSlice.includes("signOutAbortsRef.current.add(abort);"));
+    assert.ok(soSlice.includes("signOutAbortsRef.current.delete(abort);"));
+
+    const clearStart = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback");
+    const clearEnd = shellSrc.indexOf("}, []);", clearStart);
+    assert.ok(clearStart >= 0 && clearEnd > clearStart);
+    const clearBlock = shellSrc.slice(clearStart, clearEnd);
+    assert.equal(clearBlock.includes("signOutAbortsRef.current.forEach"), false);
+    assert.equal(clearBlock.includes("signOutAbortsRef.current.clear"), false);
+
+    const authGateSrc = readRepoFile("src/components/control-centre/ControlCentreAuthGate.tsx");
+    assert.ok(authGateSrc.includes("waitForPendingSignOut"));
+    const exchangeStart = authGateSrc.indexOf("async function exchangeTokenForSession(");
+    const sessionPostIdx = authGateSrc.indexOf('fetch("/api/auth/session"', exchangeStart);
+    assert.ok(exchangeStart >= 0 && sessionPostIdx > exchangeStart);
+    assert.ok(
+      authGateSrc.slice(exchangeStart, sessionPostIdx).includes("await waitForPendingSignOut();")
+    );
+    const loginStart = authGateSrc.indexOf("async function handleEmailSignIn(");
+    const loginPostIdx = authGateSrc.indexOf('fetch("/api/auth/login"', loginStart);
+    assert.ok(loginStart >= 0 && loginPostIdx > loginStart);
+    assert.ok(
+      authGateSrc.slice(loginStart, loginPostIdx).includes("await waitForPendingSignOut();")
     );
   });
 });

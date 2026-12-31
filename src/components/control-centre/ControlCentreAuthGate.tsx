@@ -10,6 +10,7 @@ import {
   getFirebaseWebConfigStatus,
   signInWithGoogleForToken,
 } from "@/lib/control-centre/firebase-client";
+import { waitForPendingSignOut } from "@/lib/control-centre/session-barrier";
 
 interface ControlCentreAuthGateProps {
   onAuthenticated: () => Promise<void> | void;
@@ -27,6 +28,7 @@ export function ControlCentreAuthGate({
   const firebaseStatus = getFirebaseWebConfigStatus();
 
   async function exchangeTokenForSession(idToken: string) {
+    await waitForPendingSignOut();
     const res = await fetch("/api/auth/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -49,6 +51,7 @@ export function ControlCentreAuthGate({
     setError(null);
     setSubmitting(true);
     try {
+      await waitForPendingSignOut();
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

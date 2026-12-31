@@ -96,6 +96,10 @@ import {
   isFestiveBackendSupported,
 } from "@/lib/control-centre/festive-state";
 import { signOutFirebaseClient } from "@/lib/control-centre/firebase-client";
+import {
+  performSignOutRequest,
+  SIGN_OUT_REQUEST_TIMEOUT_MS,
+} from "@/lib/control-centre/session-barrier";
 import type {
   AdminOverview,
   AdminPrincipal,
@@ -476,7 +480,18 @@ export function ControlCentreShell({
   const rebaseBaseSnapshotRef = useRef<ConfigPayload | null>(null);
   const sessionGenerationRef = useRef<number>(0);
   const sessionAbortRef = useRef<AbortController | null>(null);
+  const signOutAbortsRef = useRef<Set<() => void>>(new Set());
   const validationReqSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    const aborts = signOutAbortsRef.current;
+    return () => {
+      for (const abort of aborts) {
+        abort();
+      }
+      aborts.clear();
+    };
+  }, []);
 
   const getSessionAbortSignal = useCallback((): AbortSignal => {
     if (!sessionAbortRef.current || sessionAbortRef.current.signal.aborted) {
@@ -538,6 +553,8 @@ export function ControlCentreShell({
     sessionGenerationRef.current += 1;
     sessionAbortRef.current?.abort();
     sessionAbortRef.current = new AbortController();
+    // Do NOT abort or forget in-flight sign-out DELETE requests here; session-barrier.ts
+    // keeps tracking them until settlement so a subsequent sign-in waits before setting a new cookie.
     workspaceReqSeqRef.current += 1;
     workspaceAbortRef.current?.abort();
     workspaceAbortRef.current = null;
@@ -2587,10 +2604,13 @@ export function ControlCentreShell({
   async function handleSignOut(revokeTokens: boolean) {
     const reqSessionGen = sessionGenerationRef.current;
     setSigningOut(true);
+    const { promise, abort } = performSignOutRequest(
+      `/api/auth/session${revokeTokens ? "?revoke=1" : ""}`,
+      { timeoutMs: SIGN_OUT_REQUEST_TIMEOUT_MS }
+    );
+    signOutAbortsRef.current.add(abort);
     try {
-      const resp = await fetch(`/api/auth/session${revokeTokens ? "?revoke=1" : ""}`, {
-        method: "DELETE",
-      });
+      const resp = await promise;
       if (sessionGenerationRef.current !== reqSessionGen) return;
       const body = (await resp.json().catch(() => ({}))) as {
         detail?: unknown;
@@ -2622,7 +2642,9 @@ export function ControlCentreShell({
       if (sessionGenerationRef.current !== reqSessionGen) return;
       const normalized = normalizeThrownError(
         err,
-        "Network error while signing out. Please try again."
+        err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")
+          ? "Sign-out timed out before completing. Please try again."
+          : "Network error while signing out. Please try again."
       );
       setBannerMessage({
         kind: "danger",
@@ -2630,6 +2652,7 @@ export function ControlCentreShell({
         text: normalized.message,
       });
     } finally {
+      signOutAbortsRef.current.delete(abort);
       if (sessionGenerationRef.current === reqSessionGen) {
         setSigningOut(false);
       }
