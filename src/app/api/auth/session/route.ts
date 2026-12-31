@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   ADMIN_AUTH_FENCE_HEADER,
   ADMIN_SESSION_COOKIE_NAME,
-  allocateFallbackAuthVersion,
   buildClearNamedCookieHeader,
   buildClearSessionCookieHeader,
   buildSignOutTombstoneCookieHeader,
@@ -20,19 +19,22 @@ function isSecureRequest(req: NextRequest): boolean {
 
 function resolveRequestAuthFence(req: NextRequest) {
   const rawFence = req.headers.get(ADMIN_AUTH_FENCE_HEADER);
-  const clientFence = rawFence !== null ? parseAuthFenceHeader(rawFence) : null;
-  if (rawFence !== null && clientFence === null) {
+  const clientFence = parseAuthFenceHeader(rawFence);
+  if (clientFence === null) {
     return {
       ok: false as const,
       response: NextResponse.json(
-        { detail: "Invalid authentication fence header." },
+        {
+          detail: "Missing or invalid authentication fence header.",
+          code: "missing_auth_fence",
+        },
         { status: 400, headers: { "Cache-Control": "no-store" } }
       ),
     };
   }
 
   const cookieState = parseSessionCookieState(req.headers.get("cookie"));
-  if (clientFence !== null && clientFence <= cookieState.highestObservedVersion) {
+  if (clientFence <= cookieState.highestObservedVersion) {
     return {
       ok: false as const,
       response: NextResponse.json(
@@ -46,13 +48,10 @@ function resolveRequestAuthFence(req: NextRequest) {
     };
   }
 
-  const authVersion =
-    clientFence ?? allocateFallbackAuthVersion(cookieState.highestObservedVersion);
-
   return {
     ok: true as const,
     cookieState,
-    authVersion,
+    authVersion: clientFence,
   };
 }
 

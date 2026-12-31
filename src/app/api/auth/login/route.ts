@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   ADMIN_AUTH_FENCE_HEADER,
   ADMIN_SESSION_COOKIE_NAME,
-  allocateFallbackAuthVersion,
   buildClearNamedCookieHeader,
   buildVersionedSessionCookieHeader,
   getBackendApiBaseUrl,
@@ -34,15 +33,18 @@ export async function POST(req: NextRequest) {
   }
 
   const rawFence = req.headers.get(ADMIN_AUTH_FENCE_HEADER);
-  const clientFence = rawFence !== null ? parseAuthFenceHeader(rawFence) : null;
-  if (rawFence !== null && clientFence === null) {
+  const clientFence = parseAuthFenceHeader(rawFence);
+  if (clientFence === null) {
     return NextResponse.json(
-      { detail: "Invalid authentication fence header." },
+      {
+        detail: "Missing or invalid authentication fence header.",
+        code: "missing_auth_fence",
+      },
       { status: 400, headers: { "Cache-Control": "no-store" } }
     );
   }
   const cookieState = parseSessionCookieState(req.headers.get("cookie"));
-  if (clientFence !== null && clientFence <= cookieState.highestObservedVersion) {
+  if (clientFence <= cookieState.highestObservedVersion) {
     return NextResponse.json(
       {
         detail: "A newer authentication change has already taken effect.",
@@ -52,8 +54,7 @@ export async function POST(req: NextRequest) {
       { status: 409, headers: { "Cache-Control": "no-store" } }
     );
   }
-  const authVersion =
-    clientFence ?? allocateFallbackAuthVersion(cookieState.highestObservedVersion);
+  const authVersion = clientFence;
 
   let body: { email?: string; password?: string; expiresHours?: number };
   try {

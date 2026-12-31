@@ -23,6 +23,7 @@ interface UiConfigurationSectionProps {
   latestAndroidVersionCode: number;
   fieldErrors: Record<string, string>;
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
+  onEnsureSessionVerified?: () => Promise<boolean>;
 }
 
 const DESTINATION_LABELS: Array<{ value: string; label: string }> = [
@@ -52,6 +53,7 @@ export function UiConfigurationSection({
   config,
   fieldErrors,
   onChange,
+  onEnsureSessionVerified,
 }: UiConfigurationSectionProps) {
   const [uploadingSlideId, setUploadingSlideId] = useState<string | null>(null);
   const [uploadErrorBySlide, setUploadErrorBySlide] = useState<Record<string, string>>({});
@@ -245,6 +247,14 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
     });
     try {
       const preparedFile = await downscaleHeroImageIfNeeded(file);
+      if (onEnsureSessionVerified) {
+        const verified = await onEnsureSessionVerified();
+        if (!verified) {
+          throw new Error(
+            "Another tab changed your session. Actions are paused until session verification succeeds."
+          );
+        }
+      }
       const formData = new FormData();
       formData.append("file", preparedFile);
       const res = await fetch("/api/admin/hero-assets", {

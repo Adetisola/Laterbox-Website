@@ -6,7 +6,6 @@ export const ADMIN_SIGNOUT_TOMBSTONE_MAX_AGE_SECONDS = 48 * 3600;
 
 const VERSIONED_AUTH_COOKIE_NAME_RE = /^laterbox_cc_(session|signout)_v_([1-9]\d*)$/;
 const POSITIVE_INT_RE = /^[1-9]\d*$/;
-let lastServerAuthVersion = 0;
 
 export interface VersionedAuthCookieEntry {
   name: string;
@@ -30,24 +29,6 @@ export function parseAuthFenceHeader(value: string | null): number | null {
   const parsed = Number(trimmed);
   if (!Number.isSafeInteger(parsed) || parsed <= 0) return null;
   return parsed;
-}
-
-export function allocateFallbackAuthVersion(
-  highestCookieVersion: number,
-  nowMs?: number
-): number {
-  const safeHighest =
-    Number.isSafeInteger(highestCookieVersion) && highestCookieVersion > 0
-      ? highestCookieVersion
-      : 0;
-  const clockFloor = Math.floor((nowMs ?? Date.now()) * 100);
-  const candidate = Math.max(
-    safeHighest + 1,
-    lastServerAuthVersion + 1,
-    Number.isSafeInteger(clockFloor) && clockFloor > 0 ? clockFloor : 1
-  );
-  lastServerAuthVersion = candidate;
-  return candidate;
 }
 
 const ALLOWED_PROXY_PATHS: ReadonlyArray<RegExp> = [

@@ -98,12 +98,13 @@ import {
 import { signOutFirebaseClient } from "@/lib/control-centre/firebase-client";
 import {
   advanceAuthFenceFloor,
-  getCrossTabSessionEpoch,
+  type CrossTabSessionSyncState,
   notifyCrossTabSessionChanged,
   performSignOutRequest,
   SessionAuthCoordinationUnavailableError,
   SIGN_OUT_REQUEST_TIMEOUT_MS,
   subscribeCrossTabSessionEvents,
+  verifyControlCentreSession,
 } from "@/lib/control-centre/session-barrier";
 import type {
   AdminOverview,
@@ -371,10 +372,14 @@ export function ControlCentreShell({
 
   const [bannerMessage, setBannerMessage] = useState<{
     kind: "success" | "danger" | "info" | "warning";
+    code?: string;
     title?: string;
     text: string;
     showReload?: boolean;
+    showVerifySession?: boolean;
   } | null>(null);
+  const [crossTabSessionSyncState, setCrossTabSessionSyncState] =
+    useState<CrossTabSessionSyncState>("verified");
   const [validationErrors, setValidationErrors] = useState<ValidationErrorItem[]>([]);
 
   const [overview, setOverview] = useState<AdminOverview | null>(null);
@@ -477,7 +482,13 @@ export function ControlCentreShell({
   );
 
   const principalRef = useRef<AdminPrincipal | null>(null);
-  const authVerifyInFlightRef = useRef<Promise<void> | null>(null);
+  const crossTabSessionSyncStateRef = useRef<CrossTabSessionSyncState>("verified");
+  const pendingCrossTabMessageRef = useRef<string | null>(null);
+  const authVerifyInFlightRef = useRef<{
+    gen: number;
+    controller: AbortController;
+    promise: Promise<boolean>;
+  } | null>(null);
   const publishedRef = useRef<PublishedConfigRecord | null>(null);
   const draftConfigRef = useRef<ConfigPayload | null>(null);
   const draftBaseRevisionRef = useRef<number | null>(null);
@@ -597,21 +608,20 @@ export function ControlCentreShell({
     setCheckingAuth(false);
   }, []);
 
-  useEffect(() => {
-    return subscribeCrossTabSessionEvents((event) => {
-      if (event.kind === "signed_in" && principalRef.current) {
-        sessionGenerationRef.current += 1;
-        sessionAbortRef.current?.abort();
-        sessionAbortRef.current = new AbortController();
-        resetInFlightOperationState();
-      }
-    });
-  }, [resetInFlightOperationState]);
+  const setCrossTabSyncState = useCallback((next: CrossTabSessionSyncState) => {
+    crossTabSessionSyncStateRef.current = next;
+    setCrossTabSessionSyncState(next);
+  }, []);
 
   const clearSessionAndWorkspace = useCallback((message: string | null = null) => {
     sessionGenerationRef.current += 1;
     sessionAbortRef.current?.abort();
     sessionAbortRef.current = new AbortController();
+    authVerifyInFlightRef.current?.controller.abort(
+      new DOMException("Session cleared.", "AbortError")
+    );
+    pendingCrossTabMessageRef.current = null;
+    setCrossTabSyncState("verified");
     // Do NOT abort or forget in-flight sign-out DELETE requests here; session-barrier.ts
     // keeps tracking them until settlement so a subsequent sign-in waits before setting a new cookie.
     resetInFlightOperationState();
@@ -680,7 +690,157 @@ export function ControlCentreShell({
     setWorkspaceReadyUid(null);
     setAuthError(message);
     setPrincipal(null);
-  }, [resetInFlightOperationState]);
+  }, [resetInFlightOperationState, setCrossTabSyncState]);
+
+  const verifySessionPrincipal = useCallback(
+    async (
+      message: string,
+      reqSessionGen: number,
+      options?: { source?: "user" | "background" | "cross_tab"; eventKind?: "signed_in" | "signed_out" }
+    ): Promise<boolean> => {
+      if (sessionGenerationRef.current !== reqSessionGen) {
+        return false;
+      }
+      const existing = authVerifyInFlightRef.current;
+      if (existing) {
+        if (existing.gen === reqSessionGen) {
+          return existing.promise;
+        }
+        if (existing.gen > reqSessionGen) {
+          return false;
+        }
+        existing.controller.abort(
+          new DOMException("Superseded by newer session verification.", "AbortError")
+        );
+      }
+
+      const source = options?.source ?? "background";
+      const isCrossTab = source === "cross_tab";
+      if (isCrossTab) {
+        setCrossTabSyncState("verifying");
+      }
+
+      const probeController = new AbortController();
+      const probePromise: Promise<boolean> = (async () => {
+        const outcome = await verifyControlCentreSession({
+          expectedGen: reqSessionGen,
+          getSessionGen: () => sessionGenerationRef.current,
+          getSessionSignal: getSessionAbortSignal,
+          controller: probeController,
+          currentPrincipalUid: principalRef.current?.uid ?? null,
+          source,
+        });
+
+        if (sessionGenerationRef.current !== reqSessionGen) {
+          return false;
+        }
+
+        if (outcome.status === "stale") {
+          if (
+            (isCrossTab || crossTabSessionSyncStateRef.current !== "verified") &&
+            authVerifyInFlightRef.current?.controller === probeController
+          ) {
+            setCrossTabSyncState("unverified");
+          }
+          return false;
+        }
+
+        if (outcome.status === "verified") {
+          const livePrincipal = outcome.principal as unknown as AdminPrincipal;
+          if (outcome.bumpSession) {
+            sessionGenerationRef.current += 1;
+            sessionAbortRef.current?.abort();
+            sessionAbortRef.current = new AbortController();
+            resetInFlightOperationState();
+          }
+          pendingCrossTabMessageRef.current = null;
+          principalRef.current = livePrincipal;
+          setPrincipal(livePrincipal);
+          setCrossTabSyncState("verified");
+          setBannerMessage((prev) =>
+            prev?.code === "session_change_unverified" ? null : prev
+          );
+          if (source === "user") {
+            setBannerMessage({
+              kind: "warning",
+              title: "Session refreshed in another tab",
+              text: "Your administrator session was refreshed in another tab. Your local edits were kept — please retry your action.",
+            });
+          }
+          return true;
+        }
+
+        if (outcome.status === "different_principal") {
+          clearSessionAndWorkspace(
+            "Signed in as a different administrator in another tab."
+          );
+          return false;
+        }
+
+        if (outcome.status === "unauthorized") {
+          clearSessionAndWorkspace(message);
+          return false;
+        }
+
+        // Transient 5xx / timeout / network / invalid response
+        if (principalRef.current) {
+          if (isCrossTab || crossTabSessionSyncStateRef.current !== "verified") {
+            setCrossTabSyncState("unverified");
+            setBannerMessage({
+              kind: "warning",
+              code: "session_change_unverified",
+              title: "Session changed in another tab — verification required",
+              text: "Another tab changed the session and actions are paused until session verification succeeds. Your local edits were kept.",
+              showVerifySession: true,
+            });
+            return false;
+          }
+          if (outcome.reason === "invalid_response") {
+            setBannerMessage({
+              kind: "warning",
+              title: "Could not verify session status",
+              text: "A request returned an authentication error, and the session check returned an unexpected response. Your local edits were kept — retry in a moment.",
+            });
+          } else if (outcome.reason === "server_error") {
+            setBannerMessage({
+              kind: "warning",
+              title: "Session verification temporarily unavailable",
+              text: "A request returned an authentication error, and we could not confirm your session right now. Your local edits were kept — please retry in a moment.",
+            });
+          } else {
+            setBannerMessage({
+              kind: "warning",
+              title: "Session verification interrupted",
+              text: "We could not verify your session due to a network issue or timeout. Your local edits were kept — please retry in a moment.",
+            });
+          }
+          return false;
+        }
+
+        clearSessionAndWorkspace(message);
+        return false;
+      })();
+
+      authVerifyInFlightRef.current = {
+        gen: reqSessionGen,
+        controller: probeController,
+        promise: probePromise,
+      };
+      try {
+        return await probePromise;
+      } finally {
+        if (authVerifyInFlightRef.current?.promise === probePromise) {
+          authVerifyInFlightRef.current = null;
+        }
+      }
+    },
+    [
+      clearSessionAndWorkspace,
+      getSessionAbortSignal,
+      resetInFlightOperationState,
+      setCrossTabSyncState,
+    ]
+  );
 
   const handleVerifiedAuthError = useCallback(
     async (
@@ -688,125 +848,85 @@ export function ControlCentreShell({
       reqSessionGen: number,
       options?: { source?: "user" | "background" }
     ): Promise<void> => {
-      if (sessionGenerationRef.current !== reqSessionGen) {
-        return;
-      }
-      if (authVerifyInFlightRef.current) {
-        await authVerifyInFlightRef.current;
-        return;
-      }
-
-      const probePromise = (async () => {
-        const MAX_ATTEMPTS = 2;
-        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-          const epochBefore = getCrossTabSessionEpoch();
-          const controller = new AbortController();
-          const timer = window.setTimeout(() => {
-            controller.abort(new DOMException("Session verification timed out.", "TimeoutError"));
-          }, 10_000);
-          try {
-            const res = await fetch("/api/admin/me", {
-              method: "GET",
-              cache: "no-store",
-              signal: controller.signal,
-            });
-            window.clearTimeout(timer);
-            if (sessionGenerationRef.current !== reqSessionGen) {
-              return;
-            }
-            if (res.ok) {
-              const text = await res.text();
-              const parsed = parseAdminClientJsonResponse(res.status, text);
-              if (
-                !parsed.ok ||
-                !isPlainJsonRecord(parsed.data) ||
-                typeof parsed.data.uid !== "string"
-              ) {
-                if (principalRef.current) {
-                  setBannerMessage({
-                    kind: "warning",
-                    title: "Could not verify session status",
-                    text: "A request returned an authentication error, and the session check returned an unexpected response. Your local edits were kept — retry in a moment.",
-                  });
-                  return;
-                }
-                clearSessionAndWorkspace(message);
-                return;
-              }
-              const livePrincipal = parsed.data as unknown as AdminPrincipal;
-              const currentPrincipal = principalRef.current;
-              if (currentPrincipal && currentPrincipal.uid !== livePrincipal.uid) {
-                clearSessionAndWorkspace(
-                  "Signed in as a different administrator in another tab."
-                );
-                return;
-              }
-              sessionGenerationRef.current += 1;
-              sessionAbortRef.current?.abort();
-              sessionAbortRef.current = new AbortController();
-              resetInFlightOperationState();
-              setPrincipal(livePrincipal);
-              if (options?.source === "user") {
-                setBannerMessage({
-                  kind: "warning",
-                  title: "Session refreshed in another tab",
-                  text: "Your administrator session was refreshed in another tab. Your local edits were kept — please retry your action.",
-                });
-              }
-              return;
-            }
-            if (res.status === 401 || res.status === 403) {
-              const epochAfter = getCrossTabSessionEpoch();
-              if (attempt === 0 && epochAfter > epochBefore) {
-                continue;
-              }
-              clearSessionAndWorkspace(message);
-              return;
-            }
-            if (principalRef.current) {
-              setBannerMessage({
-                kind: "warning",
-                title: "Session verification temporarily unavailable",
-                text: "A request returned an authentication error, and we could not confirm your session right now. Your local edits were kept — please retry in a moment.",
-              });
-              return;
-            }
-            clearSessionAndWorkspace(message);
-            return;
-          } catch {
-            window.clearTimeout(timer);
-            if (sessionGenerationRef.current !== reqSessionGen) {
-              return;
-            }
-            if (principalRef.current) {
-              setBannerMessage({
-                kind: "warning",
-                title: "Session verification interrupted",
-                text: "We could not verify your session due to a network issue or timeout. Your local edits were kept — please retry in a moment.",
-              });
-              return;
-            }
-            clearSessionAndWorkspace(message);
-            return;
-          }
-        }
-      })();
-
-      authVerifyInFlightRef.current = probePromise;
-      try {
-        await probePromise;
-      } finally {
-        if (authVerifyInFlightRef.current === probePromise) {
-          authVerifyInFlightRef.current = null;
-        }
-      }
+      await verifySessionPrincipal(message, reqSessionGen, options);
     },
-    [clearSessionAndWorkspace, resetInFlightOperationState]
+    [verifySessionPrincipal]
   );
+
+  const ensureSessionVerified = useCallback(async (): Promise<boolean> => {
+    const isVerified = () => crossTabSessionSyncStateRef.current === "verified";
+    if (isVerified()) {
+      return true;
+    }
+    const existing = authVerifyInFlightRef.current;
+    if (existing && existing.gen === sessionGenerationRef.current) {
+      const ok = await existing.promise;
+      return ok && isVerified();
+    }
+    const reqSessionGen = sessionGenerationRef.current;
+    const message =
+      pendingCrossTabMessageRef.current ??
+      "Your administrator session changed in another tab. Please sign in again.";
+    const ok = await verifySessionPrincipal(message, reqSessionGen, {
+      source: "cross_tab",
+    });
+    return ok && isVerified();
+  }, [verifySessionPrincipal]);
+
+  const verifiedAdminFetch = useCallback(
+    async <T,>(
+      path: string,
+      init?: RequestInit & { allowEmpty?: boolean }
+    ): Promise<T> => {
+      if (crossTabSessionSyncStateRef.current !== "verified") {
+        const verified = await ensureSessionVerified();
+        if (!verified) {
+          throw new AdminApiError({
+            status: 0,
+            code: "session_verification_required",
+            message:
+              "Another tab changed your session. Actions are paused until session verification succeeds.",
+            validationErrors: [],
+            isConflict: false,
+            isAuthError: false,
+          });
+        }
+      }
+      return adminFetch<T>(path, init);
+    },
+    [ensureSessionVerified]
+  );
+
+  useEffect(() => {
+    return subscribeCrossTabSessionEvents((event) => {
+      if (
+        (event.kind === "signed_in" || event.kind === "signed_out") &&
+        principalRef.current
+      ) {
+        sessionGenerationRef.current += 1;
+        const nextGen = sessionGenerationRef.current;
+        sessionAbortRef.current?.abort();
+        sessionAbortRef.current = new AbortController();
+        resetInFlightOperationState();
+        const eventMessage =
+          event.kind === "signed_out"
+            ? "Signed out in another tab."
+            : "Signed in as a different administrator in another tab.";
+        pendingCrossTabMessageRef.current = eventMessage;
+        setCrossTabSyncState("verifying");
+        void verifySessionPrincipal(eventMessage, nextGen, {
+          source: "cross_tab",
+          eventKind: event.kind,
+        });
+      }
+    });
+  }, [resetInFlightOperationState, setCrossTabSyncState, verifySessionPrincipal]);
 
   const triggerStatusRefresh = useCallback(
     async (range: StatusRange, force = false, silent = false) => {
       if (!principalUid || statusAutoRefreshInFlightRef.current) return;
+      if (!(await ensureSessionVerified())) return;
+      if (statusAutoRefreshInFlightRef.current) return;
       const reqSessionGen = sessionGenerationRef.current;
       const sessionSignal = getSessionAbortSignal();
       statusAutoRefreshInFlightRef.current = true;
@@ -815,7 +935,7 @@ export function ControlCentreShell({
         setStatusRefreshNote(null);
       }
       try {
-        const res = await adminFetch<StatusRefreshResponse>(
+        const res = await verifiedAdminFetch<StatusRefreshResponse>(
           `status/refresh?range=${encodeURIComponent(range)}&force=${force ? "true" : "false"}`,
           { method: "POST", body: JSON.stringify({}), signal: sessionSignal }
         );
@@ -833,6 +953,7 @@ export function ControlCentreShell({
       } catch (err) {
         if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
         if (err instanceof Error && err.name === "AbortError") return;
+        if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
         const normalized = normalizeThrownError(err, "Failed refreshing system status.");
         if (normalized.isAuthError) {
           void handleVerifiedAuthError(normalized.message, reqSessionGen, {
@@ -848,17 +969,18 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, handleVerifiedAuthError, getSessionAbortSignal]
+    [principalUid, ensureSessionVerified, verifiedAdminFetch, handleVerifiedAuthError, getSessionAbortSignal]
   );
 
   const handleSendTestWhatsAppAlert = useCallback(async () => {
     if (!principalUid || sendingTestAlert) return;
+    if (!(await ensureSessionVerified())) return;
     const reqSessionGen = sessionGenerationRef.current;
     const sessionSignal = getSessionAbortSignal();
     setSendingTestAlert(true);
     setTestAlertResult(null);
     try {
-      const res = await adminFetch<StatusTestAlertResponse>("status/test-alert", {
+      const res = await verifiedAdminFetch<StatusTestAlertResponse>("status/test-alert", {
         method: "POST",
         body: JSON.stringify({}),
         signal: sessionSignal,
@@ -868,6 +990,7 @@ export function ControlCentreShell({
     } catch (err) {
       if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       if (err instanceof Error && err.name === "AbortError") return;
+      if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
       const normalized = normalizeThrownError(err, "Failed sending test WhatsApp alert.");
       if (normalized.isAuthError) {
         void handleVerifiedAuthError(normalized.message, reqSessionGen, { source: "user" });
@@ -879,7 +1002,7 @@ export function ControlCentreShell({
         setSendingTestAlert(false);
       }
     }
-  }, [principalUid, sendingTestAlert, handleVerifiedAuthError, getSessionAbortSignal]);
+  }, [principalUid, sendingTestAlert, ensureSessionVerified, verifiedAdminFetch, handleVerifiedAuthError, getSessionAbortSignal]);
 
   const loadSystemStatus = useCallback(
     async (
@@ -899,7 +1022,7 @@ export function ControlCentreShell({
       statusAbortRef.current = controller;
       if (!silent) setStatusLoading(true);
       try {
-        const res = await adminFetch<SystemStatusOverview>(
+        const res = await verifiedAdminFetch<SystemStatusOverview>(
           `status/overview?range=${encodeURIComponent(range)}`,
           { signal: controller.signal }
         );
@@ -924,6 +1047,7 @@ export function ControlCentreShell({
           return;
         }
         if (err instanceof Error && err.name === "AbortError") return;
+        if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
         const normalized = normalizeThrownError(err, "Failed loading system status.");
         if (normalized.isAuthError) {
           void handleVerifiedAuthError(normalized.message, reqSessionGen, {
@@ -949,7 +1073,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, triggerStatusRefresh, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, verifiedAdminFetch, triggerStatusRefresh, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadAnalytics = useCallback(
@@ -966,7 +1090,7 @@ export function ControlCentreShell({
       if (!silent) setAnalyticsLoading(true);
       try {
         const refreshParam = forceRefresh ? "&refresh=1" : "";
-        const res = await adminFetch<AnalyticsOverview>(
+        const res = await verifiedAdminFetch<AnalyticsOverview>(
           `analytics/overview?range=${encodeURIComponent(range)}${refreshParam}`,
           { signal: controller.signal }
         );
@@ -988,6 +1112,7 @@ export function ControlCentreShell({
           return;
         }
         if (err instanceof Error && err.name === "AbortError") return;
+        if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
         const normalized = normalizeThrownError(err, "Failed loading analytics overview.");
         if (normalized.isAuthError) {
           void handleVerifiedAuthError(normalized.message, reqSessionGen, {
@@ -1013,7 +1138,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, verifiedAdminFetch, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadAnalyticsInstalls = useCallback(
@@ -1034,7 +1159,7 @@ export function ControlCentreShell({
       if (!silent) setInstallsLoading(true);
       try {
         const refreshParam = forceRefresh ? "&refresh=1" : "";
-        const res = await adminFetch<import("@/lib/control-centre/types").AnalyticsInstallsHistory>(
+        const res = await verifiedAdminFetch<import("@/lib/control-centre/types").AnalyticsInstallsHistory>(
           `analytics/installs?range=${encodeURIComponent(range)}${refreshParam}`,
           { signal: controller.signal }
         );
@@ -1056,6 +1181,7 @@ export function ControlCentreShell({
           return;
         }
         if (err instanceof Error && err.name === "AbortError") return;
+        if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
         const normalized = normalizeThrownError(err, "Failed loading daily installation history.");
         if (normalized.isAuthError) {
           void handleVerifiedAuthError(normalized.message, reqSessionGen, {
@@ -1078,7 +1204,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, verifiedAdminFetch, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadTraffic = useCallback(
@@ -1101,7 +1227,7 @@ export function ControlCentreShell({
       trafficInFlightRef.current = true;
       if (!silent) setTrafficLoading(true);
       try {
-        const res = await adminFetch<TrafficOverview>(
+        const res = await verifiedAdminFetch<TrafficOverview>(
           buildTrafficOverviewPath(range, environment, refresh),
           { signal: controller.signal }
         );
@@ -1123,6 +1249,7 @@ export function ControlCentreShell({
           return;
         }
         if (err instanceof Error && err.name === "AbortError") return;
+        if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
         const normalized = normalizeThrownError(err, "Failed loading backend traffic overview.");
         if (normalized.isAuthError) {
           void handleVerifiedAuthError(normalized.message, reqSessionGen, {
@@ -1149,7 +1276,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, verifiedAdminFetch, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadNotifications = useCallback(
@@ -1166,7 +1293,7 @@ export function ControlCentreShell({
       if (!silent) setNotifLoading(true);
       try {
         const refreshParam = forceRefresh ? "&refresh=1" : "";
-        const res = await adminFetch<NotificationsAdminOverview>(
+        const res = await verifiedAdminFetch<NotificationsAdminOverview>(
           `notifications/overview?range=${encodeURIComponent(range)}${refreshParam}`,
           { signal: controller.signal }
         );
@@ -1188,6 +1315,7 @@ export function ControlCentreShell({
           return;
         }
         if (err instanceof Error && err.name === "AbortError") return;
+        if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
         const normalized = normalizeThrownError(err, "Failed loading notification metrics.");
         if (normalized.isAuthError) {
           void handleVerifiedAuthError(normalized.message, reqSessionGen, {
@@ -1210,7 +1338,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, verifiedAdminFetch, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadWatchRetention = useCallback(
@@ -1232,7 +1360,7 @@ export function ControlCentreShell({
           silent,
           forceRefresh,
           signal: controller.signal,
-          fetchMetric: (path) => adminFetch<unknown>(path, { signal: controller.signal }),
+          fetchMetric: (path) => verifiedAdminFetch<unknown>(path, { signal: controller.signal }),
         });
         if (
           seq !== watchRetentionReqSeqRef.current ||
@@ -1243,6 +1371,12 @@ export function ControlCentreShell({
         }
         const overviewError = overview && "error" in overview ? overview.error : null;
         const experimentsError = experiments && "error" in experiments ? experiments.error : null;
+        if (
+          overviewError?.code === "session_verification_required" ||
+          experimentsError?.code === "session_verification_required"
+        ) {
+          return;
+        }
         const authError = overviewError?.isAuthError ? overviewError : experimentsError;
         if (authError?.isAuthError) {
           void handleVerifiedAuthError(authError.message, reqSessionGen, {
@@ -1291,7 +1425,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, handleVerifiedAuthError, isPollBackedOff, getSessionAbortSignal]
+    [principalUid, verifiedAdminFetch, handleVerifiedAuthError, isPollBackedOff, getSessionAbortSignal]
   );
 
   const loadEiOverview = useCallback(
@@ -1309,7 +1443,7 @@ export function ControlCentreShell({
       if (!silent) setEiLoading(true);
       try {
         const refreshParam = forceRefresh ? "?refresh=1" : "";
-        const ovRes = await adminFetch<EiAdminOverview>(`ei/overview${refreshParam}`, {
+        const ovRes = await verifiedAdminFetch<EiAdminOverview>(`ei/overview${refreshParam}`, {
           signal: controller.signal,
         });
         if (
@@ -1333,11 +1467,12 @@ export function ControlCentreShell({
             indexStats: embeddedCatalog,
           });
         } else if (!isPollBackedOff("eiCatalogStatus") || forceRefresh) {
-          const catRes = await adminFetch<import("@/lib/control-centre/types").EiCatalogStatusResponse>(
+          const catRes = await verifiedAdminFetch<import("@/lib/control-centre/types").EiCatalogStatusResponse>(
             "ei/catalog/status",
             { signal: controller.signal }
           ).catch((catErr) => {
             if (catErr instanceof Error && catErr.name === "AbortError") throw catErr;
+            if (catErr instanceof AdminApiError && catErr.normalized.code === "session_verification_required") throw catErr;
             const norm = normalizeThrownError(catErr, "Failed loading catalog status.");
             if (norm.isAuthError) throw catErr;
             if (sessionGenerationRef.current === reqSessionGen) {
@@ -1371,6 +1506,7 @@ export function ControlCentreShell({
           return;
         }
         if (err instanceof Error && err.name === "AbortError") return;
+        if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
         const normalized = normalizeThrownError(err, "Failed loading EI 3.0 & Model Gateway metrics.");
         if (normalized.isAuthError) {
           void handleVerifiedAuthError(normalized.message, reqSessionGen, {
@@ -1393,17 +1529,18 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, verifiedAdminFetch, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const handleTriggerCatalogSync = useCallback(async () => {
     if (!principalUid || catalogSyncing) return;
+    if (!(await ensureSessionVerified())) return;
     const reqSessionGen = sessionGenerationRef.current;
     const sessionSignal = getSessionAbortSignal();
     setCatalogSyncing(true);
     setCatalogActionMessage(null);
     try {
-      const res = await adminFetch<Record<string, unknown>>(
+      const res = await verifiedAdminFetch<Record<string, unknown>>(
         "ei/catalog/sync",
         { method: "POST", body: JSON.stringify({}), signal: sessionSignal }
       );
@@ -1413,6 +1550,7 @@ export function ControlCentreShell({
     } catch (err) {
       if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       if (err instanceof Error && err.name === "AbortError") return;
+      if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
       const normalized = normalizeThrownError(err, "Catalog sync failed.");
       if (normalized.isAuthError) {
         void handleVerifiedAuthError(normalized.message, reqSessionGen, { source: "user" });
@@ -1424,16 +1562,17 @@ export function ControlCentreShell({
         setCatalogSyncing(false);
       }
     }
-  }, [principalUid, catalogSyncing, loadEiOverview, handleVerifiedAuthError, getSessionAbortSignal]);
+  }, [principalUid, catalogSyncing, ensureSessionVerified, verifiedAdminFetch, loadEiOverview, handleVerifiedAuthError, getSessionAbortSignal]);
 
   const handleMigrateCatalog = useCallback(async () => {
     if (!principalUid || catalogSyncing) return;
+    if (!(await ensureSessionVerified())) return;
     const reqSessionGen = sessionGenerationRef.current;
     const sessionSignal = getSessionAbortSignal();
     setCatalogSyncing(true);
     setCatalogActionMessage(null);
     try {
-      const res = await adminFetch<{ migratedShards?: number; migratedRecords?: number }>(
+      const res = await verifiedAdminFetch<{ migratedShards?: number; migratedRecords?: number }>(
         "ei/catalog/migrate",
         { method: "POST", signal: sessionSignal }
       );
@@ -1445,6 +1584,7 @@ export function ControlCentreShell({
     } catch (err) {
       if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       if (err instanceof Error && err.name === "AbortError") return;
+      if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
       const normalized = normalizeThrownError(err, "Catalog shard migration failed.");
       if (normalized.isAuthError) {
         void handleVerifiedAuthError(normalized.message, reqSessionGen, { source: "user" });
@@ -1456,13 +1596,17 @@ export function ControlCentreShell({
         setCatalogSyncing(false);
       }
     }
-  }, [principalUid, catalogSyncing, loadEiOverview, handleVerifiedAuthError, getSessionAbortSignal]);
+  }, [principalUid, catalogSyncing, ensureSessionVerified, verifiedAdminFetch, loadEiOverview, handleVerifiedAuthError, getSessionAbortSignal]);
 
   const loadWorkspace = useCallback(
     async (
       withSpinner = false,
       options?: { silentAuthProbe?: boolean; discardLocalDraft?: boolean }
     ) => {
+      if (principalRef.current && crossTabSessionSyncStateRef.current !== "verified") {
+        const verified = await ensureSessionVerified();
+        if (!verified) return;
+      }
       workspaceAbortRef.current?.abort();
       const reqSessionGen = sessionGenerationRef.current;
       const seq = ++workspaceReqSeqRef.current;
@@ -1481,7 +1625,7 @@ export function ControlCentreShell({
       if (withSpinner) setLoadingWorkspace(true);
       setReleasesLoading(true);
       try {
-        const me = await adminFetch<AdminPrincipal>("me", { signal });
+        const me = await verifiedAdminFetch<AdminPrincipal>("me", { signal });
         if (
           seq !== workspaceReqSeqRef.current ||
           sessionGenerationRef.current !== reqSessionGen ||
@@ -1496,9 +1640,9 @@ export function ControlCentreShell({
 
         // Wave 1: Load core workspace state first so UI renders immediately without competing with secondary lists/releases.
         const [ovRes, catRes, pubRes] = await Promise.allSettled([
-          adminFetch<AdminOverview>("overview", { signal }),
-          adminFetch<CapabilitiesCatalog>("capabilities", { signal }),
-          adminFetch<PublishedConfigRecord>("published", { signal }),
+          verifiedAdminFetch<AdminOverview>("overview", { signal }),
+          verifiedAdminFetch<CapabilitiesCatalog>("capabilities", { signal }),
+          verifiedAdminFetch<PublishedConfigRecord>("published", { signal }),
         ]);
         if (
           seq !== workspaceReqSeqRef.current ||
@@ -1619,9 +1763,9 @@ export function ControlCentreShell({
 
         // Wave 2: Load history, audit log, and release catalogue after core workspace resolves.
         const [revRes, audRes, relRes] = await Promise.allSettled([
-          adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30", { signal }),
-          adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50", { signal }),
-          adminFetch<ReleaseCatalogueResponse>("releases", { signal }),
+          verifiedAdminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30", { signal }),
+          verifiedAdminFetch<{ events: AuditEventRecord[] }>("audit?limit=50", { signal }),
+          verifiedAdminFetch<ReleaseCatalogueResponse>("releases", { signal }),
         ]);
         if (
           seq !== workspaceReqSeqRef.current ||
@@ -1711,6 +1855,7 @@ export function ControlCentreShell({
           return;
         }
         if (err instanceof Error && err.name === "AbortError") return;
+        if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
         const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
         if (normalized.isAuthError) {
           // Only the initial unauthenticated mount probe clears directly without re-probing /api/admin/me;
@@ -1744,7 +1889,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal]
+    [clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal, ensureSessionVerified, verifiedAdminFetch]
   );
 
   useEffect(() => {
@@ -2351,6 +2496,7 @@ export function ControlCentreShell({
 
   async function handleValidateDraft(silentSuccess = false): Promise<DraftValidationResult | null> {
     if (!draftConfig) return null;
+    if (!(await ensureSessionVerified())) return null;
     const valSeq = ++validationReqSeqRef.current;
     const startSessionGeneration = sessionGenerationRef.current;
     const sessionSignal = getSessionAbortSignal();
@@ -2360,7 +2506,7 @@ export function ControlCentreShell({
     if (!silentSuccess) setBannerMessage(null);
     try {
       const safeConfig = buildPublishSafeConfigPayload(draftConfig, backendSupportsFestive);
-      const result = await adminFetch<DraftValidationResult>("draft/validate", {
+      const result = await verifiedAdminFetch<DraftValidationResult>("draft/validate", {
         method: "POST",
         body: JSON.stringify({ config: safeConfig }),
         signal: sessionSignal,
@@ -2401,6 +2547,9 @@ export function ControlCentreShell({
       return result;
     } catch (err) {
       if (sessionSignal.aborted || (err instanceof Error && err.name === "AbortError")) {
+        return null;
+      }
+      if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") {
         return null;
       }
       const normalized = normalizeThrownError(err, "Could not validate changes before publishing.");
@@ -2450,6 +2599,10 @@ export function ControlCentreShell({
       setPendingSectionAfterPublish(null);
       return;
     }
+    if (!(await ensureSessionVerified())) {
+      setPendingSectionAfterPublish(null);
+      return;
+    }
     const reqSessionGen = sessionGenerationRef.current;
     const sessionSignal = getSessionAbortSignal();
     const startDraftVersion = draftVersionRef.current;
@@ -2459,8 +2612,8 @@ export function ControlCentreShell({
     try {
       const [val, latestPub, latestOv] = await Promise.all([
         handleValidateDraft(true),
-        adminFetch<PublishedConfigRecord>("published", { signal: sessionSignal }).catch(() => null),
-        adminFetch<AdminOverview>("overview", { signal: sessionSignal }).catch(() => null),
+        verifiedAdminFetch<PublishedConfigRecord>("published", { signal: sessionSignal }).catch(() => null),
+        verifiedAdminFetch<AdminOverview>("overview", { signal: sessionSignal }).catch(() => null),
       ]);
       if (
         sessionGenerationRef.current !== reqSessionGen ||
@@ -2511,6 +2664,17 @@ export function ControlCentreShell({
 
   async function handleConfirmPublish(summary: string) {
     if (!published || !draftConfig || publishing || unresolvedRebaseConflictsRef.current.length > 0) return;
+    if (!(await ensureSessionVerified())) {
+      throw new AdminApiError({
+        status: 0,
+        code: "session_verification_required",
+        message:
+          "Another tab changed your session. Actions are paused until session verification succeeds.",
+        validationErrors: [],
+        isConflict: false,
+        isAuthError: false,
+      });
+    }
     const reqSessionGen = sessionGenerationRef.current;
     const sessionSignal = getSessionAbortSignal();
     const expectedBaseRevision = resolvePublishExpectedBaseRevision({
@@ -2521,9 +2685,14 @@ export function ControlCentreShell({
     const startWorkspaceSeq = workspaceReqSeqRef.current;
     setPublishing(true);
     try {
-      const latestPubBeforePublish = await adminFetch<PublishedConfigRecord>("published", {
+      const latestPubBeforePublish = await verifiedAdminFetch<PublishedConfigRecord>("published", {
         signal: sessionSignal,
-      }).catch(() => null);
+      }).catch((preErr) => {
+        if (preErr instanceof AdminApiError && preErr.normalized.code === "session_verification_required") {
+          throw preErr;
+        }
+        return null;
+      });
       if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       const effectiveLatestPub = latestPubBeforePublish ?? published;
       if (effectiveLatestPub.revision !== expectedBaseRevision) {
@@ -2534,7 +2703,7 @@ export function ControlCentreShell({
         }
         setPublished(effectiveLatestPub);
         publishedRef.current = effectiveLatestPub;
-        const latestOv = await adminFetch<AdminOverview>("overview", {
+        const latestOv = await verifiedAdminFetch<AdminOverview>("overview", {
           signal: sessionSignal,
         }).catch(() => null);
         if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
@@ -2552,7 +2721,7 @@ export function ControlCentreShell({
 
       if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       const safeConfig = buildPublishSafeConfigPayload(draftConfig, backendSupportsFestive);
-      const nextPub = await adminFetch<PublishedConfigRecord>("publish", {
+      const nextPub = await verifiedAdminFetch<PublishedConfigRecord>("publish", {
         method: "POST",
         signal: sessionSignal,
         body: JSON.stringify({
@@ -2583,9 +2752,9 @@ export function ControlCentreShell({
       setRebaseLiveSnapshot(null);
       setUnresolvedRebaseConflicts([]);
       const [ov, revRes, audRes] = await Promise.all([
-        adminFetch<AdminOverview>("overview", { signal: sessionSignal }).catch(() => null),
-        adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30", { signal: sessionSignal }).catch(() => null),
-        adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50", { signal: sessionSignal }).catch(() => null),
+        verifiedAdminFetch<AdminOverview>("overview", { signal: sessionSignal }).catch(() => null),
+        verifiedAdminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30", { signal: sessionSignal }).catch(() => null),
+        verifiedAdminFetch<{ events: AuditEventRecord[] }>("audit?limit=50", { signal: sessionSignal }).catch(() => null),
       ]);
       if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       if (ov) setOverview(ov);
@@ -2632,10 +2801,10 @@ export function ControlCentreShell({
       }
       if (normalized.isConflict) {
         const [latestPub, latestOv, revRes, audRes] = await Promise.all([
-          adminFetch<PublishedConfigRecord>("published", { signal: sessionSignal }).catch(() => null),
-          adminFetch<AdminOverview>("overview", { signal: sessionSignal }).catch(() => null),
-          adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30", { signal: sessionSignal }).catch(() => null),
-          adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50", { signal: sessionSignal }).catch(() => null),
+          verifiedAdminFetch<PublishedConfigRecord>("published", { signal: sessionSignal }).catch(() => null),
+          verifiedAdminFetch<AdminOverview>("overview", { signal: sessionSignal }).catch(() => null),
+          verifiedAdminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30", { signal: sessionSignal }).catch(() => null),
+          verifiedAdminFetch<{ events: AuditEventRecord[] }>("audit?limit=50", { signal: sessionSignal }).catch(() => null),
         ]);
         if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
         if (draftBaseRevisionRef.current === null) {
@@ -2671,7 +2840,7 @@ export function ControlCentreShell({
         }
         if (draftConfig) {
           const safeConfig = buildPublishSafeConfigPayload(draftConfig, backendSupportsFestive);
-          const reval = await adminFetch<DraftValidationResult>("draft/validate", {
+          const reval = await verifiedAdminFetch<DraftValidationResult>("draft/validate", {
             method: "POST",
             signal: sessionSignal,
             body: JSON.stringify({ config: safeConfig }),
@@ -2706,6 +2875,7 @@ export function ControlCentreShell({
 
   async function handleRollback(targetRevision: number) {
     if (!published || usingStaleWorkspace) return;
+    if (!(await ensureSessionVerified())) return;
     const confirmed = window.confirm(
       "Restore these previously published settings so they become live in Laterbox?"
     );
@@ -2716,7 +2886,7 @@ export function ControlCentreShell({
     setRollingBackRev(targetRevision);
     setBannerMessage(null);
     try {
-      await adminFetch<PublishedConfigRecord>("rollback", {
+      await verifiedAdminFetch<PublishedConfigRecord>("rollback", {
         method: "POST",
         signal: sessionSignal,
         body: JSON.stringify({
@@ -2755,6 +2925,7 @@ export function ControlCentreShell({
     } catch (err) {
       if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       if (err instanceof Error && err.name === "AbortError") return;
+      if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
       const normalized = normalizeThrownError(err, "Could not restore those settings.");
       if (normalized.isAuthError) {
         void handleVerifiedAuthError(normalized.message, reqSessionGen, {
@@ -3204,6 +3375,33 @@ export function ControlCentreShell({
 
         {/* Main Workspace Canvas */}
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-24 lg:pb-8 space-y-5">
+          {crossTabSessionSyncState !== "verified" && bannerMessage?.code !== "session_change_unverified" && (
+            <AlertBanner
+              tone="warning"
+              title={
+                crossTabSessionSyncState === "verifying"
+                  ? "Verifying session after change in another tab…"
+                  : "Session changed in another tab — verification required"
+              }
+              message={
+                crossTabSessionSyncState === "verifying"
+                  ? "Another tab changed the session. Actions are paused briefly while we verify your administrator session."
+                  : "Another tab changed the session and actions are paused until session verification succeeds. Your local edits were kept."
+              }
+              action={
+                crossTabSessionSyncState === "unverified" ? (
+                  <button
+                    type="button"
+                    onClick={() => void ensureSessionVerified()}
+                    className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-3 py-1 text-xs font-medium text-[var(--accent-on)] cursor-pointer"
+                  >
+                    Retry Verification
+                  </button>
+                ) : undefined
+              }
+            />
+          )}
+
           {bannerMessage && (
             <AlertBanner
               tone={bannerMessage.kind}
@@ -3211,7 +3409,15 @@ export function ControlCentreShell({
               message={bannerMessage.text}
               onDismiss={() => setBannerMessage(null)}
               action={
-                bannerMessage.showReload ? (
+                bannerMessage.showVerifySession ? (
+                  <button
+                    type="button"
+                    onClick={() => void ensureSessionVerified()}
+                    className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-3 py-1 text-xs font-medium text-[var(--accent-on)] cursor-pointer"
+                  >
+                    Retry Verification
+                  </button>
+                ) : bannerMessage.showReload ? (
                   <div className="flex flex-wrap items-center gap-2">
                     {hasRevisionConflict && (
                       <button
@@ -3528,6 +3734,7 @@ export function ControlCentreShell({
                   latestAndroidVersionCode={effectiveLatestAndroidRelease.versionCode ?? REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE}
                   fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
+                  onEnsureSessionVerified={ensureSessionVerified}
                 />
               )}
 

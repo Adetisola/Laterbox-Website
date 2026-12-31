@@ -11,7 +11,6 @@ import {
   ADMIN_SESSION_VERSION_COOKIE_PREFIX,
   ADMIN_SIGNOUT_TOMBSTONE_MAX_AGE_SECONDS,
   ADMIN_SIGNOUT_VERSION_COOKIE_PREFIX,
-  allocateFallbackAuthVersion,
   buildClearNamedCookieHeader,
   extractSessionCookie,
   isPlainJsonRecord,
@@ -48,10 +47,12 @@ import {
   openSessionAuthLeaseDb,
   performSignOutRequest,
   readJsonWithAbortSignal,
+  readTextWithAbortSignal,
   linkAbortSignals,
   runSignInWithSessionBarrier,
   subscribeCrossTabSessionEvents,
   trackPendingSignOut,
+  verifyControlCentreSession,
   waitForPendingSignOut,
   withSessionAuthLock,
   type SessionAuthLeaseRecord,
@@ -803,7 +804,7 @@ describe("Control Centre deep audit regressions", () => {
 
     const start = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback");
     assert.ok(start >= 0);
-    const end = shellSrc.indexOf("}, [resetInFlightOperationState]);", start);
+    const end = shellSrc.indexOf("}, [resetInFlightOperationState, setCrossTabSyncState]);", start);
     assert.ok(end > start);
     const clearBlock = shellSrc.slice(start, end);
 
@@ -890,7 +891,7 @@ describe("Control Centre deep audit regressions", () => {
     // Confirm loadWorkspace reads (never bumps/mutates) sessionGenerationRef
     const lwStart = shellSrc.indexOf("const loadWorkspace = useCallback(");
     const lwEnd = shellSrc.indexOf(
-      "[clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal]",
+      "[clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal, ensureSessionVerified, verifiedAdminFetch]",
       lwStart
     );
     assert.ok(lwStart >= 0 && lwEnd > lwStart);
@@ -959,7 +960,7 @@ describe("Control Centre deep audit regressions", () => {
 
     const lwStart = shellSrc.indexOf("const loadWorkspace = useCallback(");
     const lwEnd = shellSrc.indexOf(
-      "[clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal]",
+      "[clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal, ensureSessionVerified, verifiedAdminFetch]",
       lwStart
     );
     assert.ok(lwStart >= 0 && lwEnd > lwStart);
@@ -1084,7 +1085,7 @@ describe("Control Centre deep audit regressions", () => {
 
     // clearSessionAndWorkspace aborts sessionAbortRef and resets conflict refs
     const clearStart = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback");
-    const clearEnd = shellSrc.indexOf("}, [resetInFlightOperationState]);", clearStart);
+    const clearEnd = shellSrc.indexOf("}, [resetInFlightOperationState, setCrossTabSyncState]);", clearStart);
     assert.ok(clearStart >= 0 && clearEnd > clearStart);
     const clearBlock = shellSrc.slice(clearStart, clearEnd);
     assert.ok(clearBlock.includes("sessionAbortRef.current?.abort();"));
@@ -1100,7 +1101,7 @@ describe("Control Centre deep audit regressions", () => {
     const pubSlice = shellSrc.slice(pubStart, pubEnd);
     assert.ok(pubSlice.includes("const reqSessionGen = sessionGenerationRef.current;"));
     assert.ok(pubSlice.includes("const sessionSignal = getSessionAbortSignal();"));
-    const publishPostIdx = pubSlice.indexOf('adminFetch<PublishedConfigRecord>("publish"');
+    const publishPostIdx = pubSlice.indexOf('verifiedAdminFetch<PublishedConfigRecord>("publish"');
     assert.ok(publishPostIdx > 0);
     const beforePost = pubSlice.slice(0, publishPostIdx);
     const afterPost = pubSlice.slice(publishPostIdx);
@@ -1570,7 +1571,7 @@ describe("Control Centre deep audit regressions", () => {
     assert.equal(soSlice.includes("abort("), false);
 
     const clearStart = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback");
-    const clearEnd = shellSrc.indexOf("}, [resetInFlightOperationState]);", clearStart);
+    const clearEnd = shellSrc.indexOf("}, [resetInFlightOperationState, setCrossTabSyncState]);", clearStart);
     assert.ok(clearStart >= 0 && clearEnd > clearStart);
     const clearBlock = shellSrc.slice(clearStart, clearEnd);
     assert.equal(clearBlock.includes("signOutAbortsRef"), false);
@@ -2752,9 +2753,9 @@ describe("Control Centre deep audit regressions", () => {
     assert.throws(() => buildClearNamedCookieHeader("laterbox_cc_session_v_0", true));
     assert.throws(() => buildClearNamedCookieHeader("other_cookie", true));
 
-    const v1 = allocateFallbackAuthVersion(0, 1_700_000_000_000);
-    const v2 = allocateFallbackAuthVersion(v1, 1_700_000_000_000);
-    assert.ok(v2 > v1);
+    const bffSrc = readRepoFile("src/lib/control-centre/bff-helpers.ts");
+    assert.equal(bffSrc.includes("allocateFallbackAuthVersion"), false);
+    assert.equal(bffSrc.includes("lastServerAuthVersion"), false);
 
     const injectedState = parseSessionCookieState(
       "laterbox_cc_session_v_5=tok5; laterbox_cc_session_v_99;x=evil; laterbox_cc_signout_v_3=1; laterbox_cc_session=legacyTok"
@@ -2908,27 +2909,73 @@ describe("Control Centre deep audit regressions", () => {
         });
       };
 
-      // Invalid fence header returns 400 on POST and DELETE
-      const badPost = await sessionRoute.POST(
-        makeReq("https://admin.laterbox.xyz/api/auth/session", "POST", {
-          fence: "0",
-          body: { idToken: "x".repeat(30), expiresHours: 8 },
-        })
-      );
-      assert.equal(badPost.status, 400);
-      const badLogin = await loginRoute.POST(
-        makeReq("https://admin.laterbox.xyz/api/auth/login", "POST", {
-          fence: "abc",
-          body: { email: "a@b.com", password: "secret" },
-        })
-      );
-      assert.equal(badLogin.status, 400);
-      const badDelete = await sessionRoute.DELETE(
-        makeReq("https://admin.laterbox.xyz/api/auth/session?revoke=1", "DELETE", {
-          fence: "",
-        })
-      );
-      assert.equal(badDelete.status, 400);
+      // Missing or invalid fence header returns 400 missing_auth_fence on POST/DELETE without calling upstream or emitting Set-Cookie
+      let upstreamCallCount = 0;
+      const countingFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        upstreamCallCount += 1;
+        const url = String(input);
+        if (url.includes("identitytoolkit.googleapis.com")) {
+          return new Response(JSON.stringify({ idToken: "fake-firebase-id-token-1234567890" }), {
+            status: 200,
+          });
+        }
+        if (url.endsWith("/config/v1/admin/session")) {
+          sessionMintSeq += 1;
+          return new Response(
+            JSON.stringify({
+              sessionCookie: `session_tok_${sessionMintSeq}`,
+              expiresInSeconds: 3600,
+              admin: { uid: `admin_${sessionMintSeq}`, email: `admin${sessionMintSeq}@laterbox.xyz` },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith("/config/v1/admin/session/revoke")) {
+          const headers = new Headers(init?.headers);
+          const tok = headers.get("X-Firebase-Session");
+          if (tok) revokedTokens.push(tok);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected upstream fetch in test: ${url}`);
+      }) as typeof fetch;
+      globalThis.fetch = countingFetch;
+
+      for (const fenceVal of [undefined, "", "0", "-1", "abc"]) {
+        const resPost = await sessionRoute.POST(
+          makeReq("https://admin.laterbox.xyz/api/auth/session", "POST", {
+            fence: fenceVal,
+            body: { idToken: "x".repeat(30), expiresHours: 8 },
+          })
+        );
+        assert.equal(resPost.status, 400);
+        assert.equal(resPost.headers.get("cache-control"), "no-store");
+        assert.equal(resPost.headers.getSetCookie().length, 0);
+        assert.equal(((await resPost.json()) as { code?: string }).code, "missing_auth_fence");
+
+        const resLogin = await loginRoute.POST(
+          makeReq("https://admin.laterbox.xyz/api/auth/login", "POST", {
+            fence: fenceVal,
+            body: { email: "a@b.com", password: "secret" },
+          })
+        );
+        assert.equal(resLogin.status, 400);
+        assert.equal(resLogin.headers.get("cache-control"), "no-store");
+        assert.equal(resLogin.headers.getSetCookie().length, 0);
+        assert.equal(((await resLogin.json()) as { code?: string }).code, "missing_auth_fence");
+
+        const resDelete = await sessionRoute.DELETE(
+          makeReq("https://admin.laterbox.xyz/api/auth/session?revoke=1", "DELETE", {
+            cookie: `${ADMIN_SESSION_VERSION_COOKIE_PREFIX}10=existing_tok`,
+            fence: fenceVal,
+          })
+        );
+        assert.equal(resDelete.status, 400);
+        assert.equal(resDelete.headers.get("cache-control"), "no-store");
+        assert.equal(resDelete.headers.getSetCookie().length, 0);
+        assert.equal(((await resDelete.json()) as { code?: string }).code, "missing_auth_fence");
+      }
+      assert.equal(upstreamCallCount, 0);
+      assert.deepEqual(revokedTokens, []);
 
       // (a) Suspended Tab A sign-out (fence 100) leaves server BEFORE Tab B signs in (fence 200),
       //     and Tab A's Set-Cookie arrives in browser AFTER Tab B's Set-Cookie.
@@ -3328,15 +3375,20 @@ describe("Control Centre deep audit regressions", () => {
     unsubscribe();
 
     const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+    const barrierSrc = readRepoFile("src/lib/control-centre/session-barrier.ts");
     assert.ok(shellSrc.includes("subscribeCrossTabSessionEvents"));
-    assert.ok(shellSrc.includes('event.kind === "signed_in" && principalRef.current'));
+    assert.ok(shellSrc.includes('event.kind === "signed_in" || event.kind === "signed_out"'));
     assert.ok(shellSrc.includes("const handleVerifiedAuthError = useCallback("));
-    assert.ok(shellSrc.includes('fetch("/api/admin/me"'));
+    assert.ok(shellSrc.includes("verifyControlCentreSession("));
+    assert.ok(barrierSrc.includes('fetchImpl("/api/admin/me"'));
     assert.ok(shellSrc.includes("authVerifyInFlightRef"));
-    assert.ok(shellSrc.includes("currentPrincipal.uid !== livePrincipal.uid"));
+    assert.ok(shellSrc.includes("crossTabSessionSyncStateRef"));
+    assert.ok(shellSrc.includes("verifiedAdminFetch"));
+    assert.ok(shellSrc.includes("ensureSessionVerified"));
+    assert.ok(barrierSrc.includes("options.currentPrincipalUid !== livePrincipal.uid"));
     assert.ok(shellSrc.includes("Signed in as a different administrator in another tab."));
     assert.ok(shellSrc.includes("Session refreshed in another tab"));
-    assert.ok(shellSrc.includes("epochAfter > epochBefore"));
+    assert.ok(barrierSrc.includes("epochAfter > epochBefore"));
     assert.ok(shellSrc.includes("options?.silentAuthProbe && !principalRef.current"));
 
     // Verify AuthGate sends X-Laterbox-Auth-Fence, handles 409 stale_auth_fence, and notifies signed_in
@@ -3346,5 +3398,240 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(authGateSrc.includes("advanceAuthFenceFloor"));
     assert.ok(authGateSrc.includes('notifyCrossTabSessionChanged("signed_in"'));
     assert.ok(authGateSrc.includes("SessionAuthCoordinationUnavailableError"));
+  });
+
+  // Pass 9 Findings 1-3: Cross-tab verification gating, body timeout cancellation, post-body gen/epoch re-checks
+  it("gates cross-tab session changes, cancels stalled /api/admin/me bodies, and rejects stale post-body responses", async () => {
+    // 1. readTextWithAbortSignal cancels stalled body on abort and supports null-body mocks
+    let stalledCancelled = false;
+    const stalledStream = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel() {
+        stalledCancelled = true;
+      },
+    });
+    const stalledController = new AbortController();
+    const abortTimer = setTimeout(() => {
+      stalledController.abort(new DOMException("Session verification timed out.", "TimeoutError"));
+    }, 30);
+    try {
+      await assert.rejects(
+        () =>
+          readTextWithAbortSignal(
+            new Response(stalledStream, { status: 200 }),
+            stalledController.signal,
+            "Session verification timed out."
+          ),
+        (err: unknown) => err instanceof DOMException && err.name === "TimeoutError"
+      );
+      assert.equal(stalledCancelled, true);
+    } finally {
+      clearTimeout(abortTimer);
+    }
+
+    // Null-body fallback still races abort signal
+    const nullBodyController = new AbortController();
+    const nullBodyTimer = setTimeout(() => {
+      nullBodyController.abort(new DOMException("Session verification timed out.", "TimeoutError"));
+    }, 30);
+    try {
+      const fakeNullBodyRes = {
+        body: null,
+        text: () => new Promise<string>(() => {}),
+      } as unknown as Response;
+      await assert.rejects(
+        () =>
+          readTextWithAbortSignal(
+            fakeNullBodyRes,
+            nullBodyController.signal,
+            "Session verification timed out."
+          ),
+        (err: unknown) => err instanceof DOMException && err.name === "TimeoutError"
+      );
+    } finally {
+      clearTimeout(nullBodyTimer);
+    }
+
+    // 2. Stalled /api/admin/me body after 200 headers times out via verifyControlCentreSession
+    let meBodyCancelled = false;
+    const startStall = Date.now();
+    const stallOutcome = await verifyControlCentreSession({
+      expectedGen: 1,
+      getSessionGen: () => 1,
+      controller: new AbortController(),
+      currentPrincipalUid: "admin-a",
+      source: "cross_tab",
+      timeoutMs: 40,
+      fetchImpl: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start() {},
+            cancel() {
+              meBodyCancelled = true;
+            },
+          }),
+          { status: 200 }
+        ),
+    });
+    assert.deepEqual(stallOutcome, {
+      status: "transient_error",
+      reason: "network_or_timeout",
+    });
+    assert.equal(meBodyCancelled, true);
+    assert.ok(Date.now() - startStall < 1_000);
+
+    // Subsequent verification succeeds immediately (nothing wedged)
+    const diffOutcome = await verifyControlCentreSession({
+      expectedGen: 1,
+      getSessionGen: () => 1,
+      controller: new AbortController(),
+      currentPrincipalUid: "admin-a",
+      source: "cross_tab",
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ uid: "admin-b", email: "b@laterbox.xyz" }), { status: 200 }),
+    });
+    assert.equal(diffOutcome.status, "different_principal");
+    if (diffOutcome.status === "different_principal") {
+      assert.equal(diffOutcome.principal.uid, "admin-b");
+    }
+
+    const sameOutcome = await verifyControlCentreSession({
+      expectedGen: 1,
+      getSessionGen: () => 1,
+      controller: new AbortController(),
+      currentPrincipalUid: "admin-a",
+      source: "cross_tab",
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ uid: "admin-a", email: "a@laterbox.xyz" }), { status: 200 }),
+    });
+    assert.equal(sameOutcome.status, "verified");
+    if (sameOutcome.status === "verified") {
+      assert.equal(sameOutcome.principal.uid, "admin-a");
+      assert.equal(sameOutcome.bumpSession, false);
+    }
+
+    // 3. Generation changing mid-body returns stale on 200, 401, 5xx, and catch
+    for (const status of [200, 401, 500, "throw"] as const) {
+      let gen = 5;
+      const bodyOutcome = await verifyControlCentreSession({
+        expectedGen: 5,
+        getSessionGen: () => gen,
+        controller: new AbortController(),
+        currentPrincipalUid: "admin-a",
+        source: "cross_tab",
+        fetchImpl: async () => {
+          if (status === "throw") {
+            gen = 6;
+            throw new TypeError("network reset");
+          }
+          const encoder = new TextEncoder();
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(ctrl) {
+                ctrl.enqueue(encoder.encode('{"uid":"admin-b"}'));
+                gen = 6;
+                ctrl.close();
+              },
+            }),
+            { status }
+          );
+        },
+      });
+      assert.deepEqual(
+        bodyOutcome,
+        { status: "stale" },
+        `Expected stale outcome for status=${String(status)} when generation changed mid-body`
+      );
+    }
+
+    // 4. Epoch advancing mid-body triggers re-probe on 200/401/5xx/catch instead of applying stale body
+    for (const firstStatus of [200, 401, 500, "throw"] as const) {
+      let epoch = 100;
+      let calls = 0;
+      const reprobeOutcome = await verifyControlCentreSession({
+        expectedGen: 2,
+        getSessionGen: () => 2,
+        controller: new AbortController(),
+        currentPrincipalUid: "admin-a",
+        source: "cross_tab",
+        getEpoch: () => epoch,
+        fetchImpl: async () => {
+          calls += 1;
+          if (calls === 1) {
+            if (firstStatus === "throw") {
+              epoch = 101;
+              throw new TypeError("interrupted");
+            }
+            const encoder = new TextEncoder();
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(ctrl) {
+                  ctrl.enqueue(encoder.encode('{"uid":"stale-admin"}'));
+                  epoch = 101;
+                  ctrl.close();
+                },
+              }),
+              { status: firstStatus }
+            );
+          }
+          return new Response(JSON.stringify({ uid: "admin-a", email: "a@laterbox.xyz" }), {
+            status: 200,
+          });
+        },
+      });
+      assert.equal(calls, 2, `Expected re-probe after epoch advance for ${String(firstStatus)}`);
+      assert.equal(reprobeOutcome.status, "verified");
+      if (reprobeOutcome.status === "verified") {
+        assert.equal(reprobeOutcome.principal.uid, "admin-a");
+      }
+    }
+
+    // 5. Exhausted retries while epoch keeps advancing return stale without applying old body
+    let advancingEpoch = 200;
+    let advancingCalls = 0;
+    const exhaustedOutcome = await verifyControlCentreSession({
+      expectedGen: 3,
+      getSessionGen: () => 3,
+      controller: new AbortController(),
+      currentPrincipalUid: "admin-a",
+      source: "cross_tab",
+      maxAttempts: 2,
+      getEpoch: () => advancingEpoch,
+      fetchImpl: async () => {
+        advancingCalls += 1;
+        const encoder = new TextEncoder();
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(encoder.encode('{"uid":"admin-stale"}'));
+              advancingEpoch += 1;
+              ctrl.close();
+            },
+          }),
+          { status: 401 }
+        );
+      },
+    });
+    assert.equal(advancingCalls, 2);
+    assert.deepEqual(exhaustedOutcome, { status: "stale" });
+
+    // 6. Verify shell and hero-asset upload wiring gate all admin actions/mutations
+    const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+    assert.ok(shellSrc.includes("onEnsureSessionVerified={ensureSessionVerified}"));
+    assert.equal(shellSrc.includes("await adminFetch<"), false);
+    assert.ok(shellSrc.includes('setCrossTabSyncState("verifying")'));
+    assert.ok(shellSrc.includes('setCrossTabSyncState("unverified")'));
+    assert.ok(shellSrc.includes("authVerifyInFlightRef.current?.promise === probePromise"));
+    assert.ok(shellSrc.includes("existing.gen > reqSessionGen"));
+    assert.ok(shellSrc.includes("existing.controller.abort("));
+
+    const uiSrc = readRepoFile("src/components/control-centre/sections/UiConfigurationSection.tsx");
+    const uploadStart = uiSrc.indexOf("async function handleSlideImageUpload(");
+    const uploadEnd = uiSrc.indexOf("function addFeaturedCard()", uploadStart);
+    assert.ok(uploadStart >= 0 && uploadEnd > uploadStart);
+    const uploadSlice = uiSrc.slice(uploadStart, uploadEnd);
+    const verifyIdx = uploadSlice.indexOf("await onEnsureSessionVerified()");
+    const fetchIdx = uploadSlice.indexOf('fetch("/api/admin/hero-assets"');
+    assert.ok(verifyIdx >= 0 && fetchIdx > verifyIdx);
   });
 });

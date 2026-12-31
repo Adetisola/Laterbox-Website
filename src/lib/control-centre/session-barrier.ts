@@ -411,15 +411,15 @@ export function linkAbortSignals(signals: AbortSignal[]): {
 }
 
 /**
- * Parses a `Response` JSON body while remaining cancellable by `signal`.
- * Cancels the underlying response body stream and re-throws abort/timeout
- * errors instead of swallowing them into `{}`.
+ * Reads a `Response` body as UTF-8 text while remaining cancellable by `signal`.
+ * Cancels the underlying response body stream and re-throws abort/timeout errors.
+ * Falls back to racing `response.text()` when `response.body` is null (e.g. mocks).
  */
-export async function readJsonWithAbortSignal(
+export async function readTextWithAbortSignal(
   response: Response,
   signal: AbortSignal,
-  timeoutMessage = "Sign-in request timed out. Please try again."
-): Promise<unknown> {
+  timeoutMessage = "Request timed out."
+): Promise<string> {
   if (signal.aborted) {
     void response.body?.cancel?.().catch(() => {});
     throw signal.reason ?? new DOMException(timeoutMessage, "TimeoutError");
@@ -439,10 +439,9 @@ export async function readJsonWithAbortSignal(
   });
   abortPromise.catch(() => {});
 
-  const jsonPromise = (async () => {
+  const textPromise = (async () => {
     if (!response.body) {
-      const text = await response.text();
-      return text.trim() ? JSON.parse(text) : {};
+      return await response.text();
     }
     const activeReader = response.body.getReader();
     reader = activeReader;
@@ -461,16 +460,40 @@ export async function readJsonWithAbortSignal(
       reader = null;
       activeReader.releaseLock();
     }
-    if (totalBytes === 0) return {};
+    if (totalBytes === 0) return "";
     const merged = new Uint8Array(totalBytes);
     let offset = 0;
     for (const chunk of chunks) {
       merged.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    const text = new TextDecoder().decode(merged);
+    return new TextDecoder().decode(merged);
+  })();
+  textPromise.catch(() => {});
+
+  try {
+    return await Promise.race([textPromise, abortPromise]);
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
+/**
+ * Parses a `Response` JSON body while remaining cancellable by `signal`.
+ * Cancels the underlying response body stream and re-throws abort/timeout
+ * errors instead of swallowing them into `{}`.
+ */
+export async function readJsonWithAbortSignal(
+  response: Response,
+  signal: AbortSignal,
+  timeoutMessage = "Sign-in request timed out. Please try again."
+): Promise<unknown> {
+  try {
+    const text = await readTextWithAbortSignal(response, signal, timeoutMessage);
     return text.trim() ? JSON.parse(text) : {};
-  })().catch((err) => {
+  } catch (err) {
     if (signal.aborted) {
       throw (
         signal.reason ??
@@ -480,15 +503,170 @@ export async function readJsonWithAbortSignal(
       );
     }
     return {};
-  });
+  }
+}
 
-  try {
-    return await Promise.race([jsonPromise, abortPromise]);
-  } finally {
-    if (onAbort) {
-      signal.removeEventListener("abort", onAbort);
+export const SESSION_VERIFY_TIMEOUT_MS = 10_000;
+
+export type CrossTabSessionSyncState = "verified" | "verifying" | "unverified";
+
+export type SessionVerificationOutcome =
+  | {
+      status: "verified";
+      principal: Record<string, unknown> & { uid: string };
+      bumpSession: boolean;
+    }
+  | {
+      status: "different_principal";
+      principal: Record<string, unknown> & { uid: string };
+    }
+  | { status: "unauthorized" }
+  | {
+      status: "transient_error";
+      reason: "invalid_response" | "server_error" | "network_or_timeout";
+    }
+  | { status: "stale" };
+
+export interface VerifyControlCentreSessionOptions {
+  expectedGen: number;
+  getSessionGen: () => number;
+  getSessionSignal?: () => AbortSignal | null | undefined;
+  controller: AbortController;
+  currentPrincipalUid: string | null;
+  source: "user" | "background" | "cross_tab";
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  maxAttempts?: number;
+  getEpoch?: () => number;
+}
+
+/**
+ * Probes `/api/admin/me` with a per-attempt timeout kept armed strictly through
+ * response body consumption, linked to both the probe `controller` and the
+ * active session abort signal. Re-checks session generation and cross-tab
+ * epoch after body consumption on every branch (200, 401/403, 5xx, and catch)
+ * so stale responses are never applied.
+ */
+export async function verifyControlCentreSession(
+  options: VerifyControlCentreSessionOptions
+): Promise<SessionVerificationOutcome> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? SESSION_VERIFY_TIMEOUT_MS;
+  const maxAttempts = options.maxAttempts ?? 2;
+  const getEpoch = options.getEpoch ?? getCrossTabSessionEpoch;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const sessionSignal = options.getSessionSignal?.() ?? null;
+    if (
+      options.getSessionGen() !== options.expectedGen ||
+      options.controller.signal.aborted ||
+      sessionSignal?.aborted
+    ) {
+      return { status: "stale" };
+    }
+
+    const epochBefore = getEpoch();
+    const attemptController = new AbortController();
+    const signalsToLink: AbortSignal[] = [
+      attemptController.signal,
+      options.controller.signal,
+    ];
+    if (sessionSignal) {
+      signalsToLink.push(sessionSignal);
+    }
+    const { signal, cleanup } = linkAbortSignals(signalsToLink);
+    const timer = setTimeout(() => {
+      attemptController.abort(
+        new DOMException("Session verification timed out.", "TimeoutError")
+      );
+    }, timeoutMs);
+
+    try {
+      const res = await fetchImpl("/api/admin/me", {
+        method: "GET",
+        cache: "no-store",
+        signal,
+      });
+      const text = await readTextWithAbortSignal(
+        res,
+        signal,
+        "Session verification timed out."
+      );
+
+      // Re-check generation and cross-tab epoch AFTER body consumption on EVERY branch.
+      if (
+        options.getSessionGen() !== options.expectedGen ||
+        options.controller.signal.aborted ||
+        sessionSignal?.aborted
+      ) {
+        return { status: "stale" };
+      }
+      const epochAfter = getEpoch();
+      if (epochAfter > epochBefore) {
+        if (attempt < maxAttempts - 1) {
+          continue;
+        }
+        return { status: "stale" };
+      }
+
+      if (res.ok) {
+        let parsed: unknown;
+        try {
+          parsed = text.trim() ? JSON.parse(text) : null;
+        } catch {
+          return { status: "transient_error", reason: "invalid_response" };
+        }
+        if (
+          !parsed ||
+          typeof parsed !== "object" ||
+          Array.isArray(parsed) ||
+          typeof (parsed as { uid?: unknown }).uid !== "string" ||
+          !(parsed as { uid: string }).uid
+        ) {
+          return { status: "transient_error", reason: "invalid_response" };
+        }
+        const livePrincipal = parsed as Record<string, unknown> & { uid: string };
+        if (
+          options.currentPrincipalUid &&
+          options.currentPrincipalUid !== livePrincipal.uid
+        ) {
+          return { status: "different_principal", principal: livePrincipal };
+        }
+        return {
+          status: "verified",
+          principal: livePrincipal,
+          bumpSession: options.source !== "cross_tab",
+        };
+      }
+
+      if (res.status === 401 || res.status === 403) {
+        return { status: "unauthorized" };
+      }
+
+      return { status: "transient_error", reason: "server_error" };
+    } catch {
+      if (
+        options.getSessionGen() !== options.expectedGen ||
+        options.controller.signal.aborted ||
+        sessionSignal?.aborted
+      ) {
+        return { status: "stale" };
+      }
+      const epochAfter = getEpoch();
+      if (epochAfter > epochBefore) {
+        if (attempt < maxAttempts - 1) {
+          continue;
+        }
+        return { status: "stale" };
+      }
+      return { status: "transient_error", reason: "network_or_timeout" };
+    } finally {
+      clearTimeout(timer);
+      cleanup();
     }
   }
+
+  return { status: "stale" };
 }
 
 function createLockOwnerId(): string {
