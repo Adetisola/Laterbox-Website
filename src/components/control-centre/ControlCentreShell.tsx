@@ -541,10 +541,20 @@ export function ControlCentreShell({
   const lastEiFetchAtRef = useRef<number>(0);
   const staleWorkspaceKeyRef = useRef<string | null>(null);
   const workspaceReqSeqRef = useRef<number>(0);
+  const workspaceLoadStartCountRef = useRef<number>(0);
   const workspaceAbortRef = useRef<AbortController | null>(null);
   const workspaceLoadInFlightRef = useRef<{
     seq: number;
+    loadId: number;
     gen: number;
+    withSpinner: boolean;
+    options?: {
+      silentAuthProbe?: boolean;
+      discardLocalDraft?: boolean;
+      reverifyAttempt?: number;
+    };
+  } | null>(null);
+  const pendingWorkspaceResumeRef = useRef<{
     withSpinner: boolean;
     options?: {
       silentAuthProbe?: boolean;
@@ -655,6 +665,7 @@ export function ControlCentreShell({
       new DOMException("Session cleared.", "AbortError")
     );
     pendingCrossTabMessageRef.current = null;
+    pendingWorkspaceResumeRef.current = null;
     setCrossTabSyncState("verified");
     // Do NOT abort or forget in-flight sign-out DELETE requests here; session-barrier.ts
     // keeps tracking them until settlement so a subsequent sign-in waits before setting a new cookie.
@@ -733,7 +744,11 @@ export function ControlCentreShell({
     async (
       message: string,
       reqSessionGen: number,
-      options?: { source?: "user" | "background" | "cross_tab"; eventKind?: "signed_in" | "signed_out" }
+      options?: {
+        source?: "user" | "background" | "cross_tab";
+        eventKind?: "signed_in" | "signed_out";
+        callerLoadId?: number;
+      }
     ): Promise<boolean> => {
       if (sessionGenerationRef.current !== reqSessionGen) {
         return false;
@@ -785,6 +800,13 @@ export function ControlCentreShell({
         if (outcome.status === "verified") {
           const livePrincipal = outcome.principal as unknown as AdminPrincipal;
           if (outcome.bumpSession) {
+            const activeLoad = workspaceLoadInFlightRef.current;
+            if (activeLoad && activeLoad.loadId !== options?.callerLoadId) {
+              pendingWorkspaceResumeRef.current = {
+                withSpinner: activeLoad.withSpinner,
+                options: activeLoad.options,
+              };
+            }
             sessionGenerationRef.current += 1;
             sessionAbortRef.current?.abort();
             sessionAbortRef.current = new AbortController();
@@ -804,6 +826,25 @@ export function ControlCentreShell({
               title: "Session refreshed in another tab",
               text: "Your administrator session was refreshed in another tab. Your local edits were kept — please retry your action.",
             });
+          }
+          const pendingResume = pendingWorkspaceResumeRef.current;
+          if (pendingResume !== null) {
+            pendingWorkspaceResumeRef.current = null;
+            const nextAttempt = (pendingResume.options?.reverifyAttempt ?? 0) + 1;
+            if (nextAttempt <= 3) {
+              if (!publishedRef.current) setCheckingAuth(true);
+              void loadWorkspaceRef.current(pendingResume.withSpinner, {
+                ...pendingResume.options,
+                reverifyAttempt: nextAttempt,
+              });
+            } else {
+              setBannerMessage({
+                kind: "danger",
+                title: "Unable to complete Control Centre reload",
+                text: "Your administrator session changed repeatedly while loading workspace data. Click Reload to try again.",
+                showReload: true,
+              });
+            }
           }
           return true;
         }
@@ -884,7 +925,7 @@ export function ControlCentreShell({
     async (
       message: string,
       reqSessionGen: number,
-      options?: { source?: "user" | "background" }
+      options?: { source?: "user" | "background"; callerLoadId?: number }
     ): Promise<boolean> => {
       return await verifySessionPrincipal(message, reqSessionGen, options);
     },
@@ -948,6 +989,9 @@ export function ControlCentreShell({
         };
       } | null
     ) => {
+      if (resumeLoad) {
+        pendingWorkspaceResumeRef.current = resumeLoad;
+      }
       sessionGenerationRef.current += 1;
       const nextGen = sessionGenerationRef.current;
       sessionAbortRef.current?.abort();
@@ -958,24 +1002,6 @@ export function ControlCentreShell({
       void verifySessionPrincipal(eventMessage, nextGen, {
         source: "cross_tab",
         eventKind,
-      }).then((verified) => {
-        if (
-          !verified ||
-          !resumeLoad ||
-          sessionGenerationRef.current !== lastVerifiedSessionGenRef.current ||
-          crossTabSessionSyncStateRef.current !== "verified" ||
-          !principalRef.current
-        ) {
-          return;
-        }
-        const nextAttempt = (resumeLoad.options?.reverifyAttempt ?? 0) + 1;
-        if (nextAttempt <= 3) {
-          if (!publishedRef.current) setCheckingAuth(true);
-          void loadWorkspaceRef.current(resumeLoad.withSpinner, {
-            ...resumeLoad.options,
-            reverifyAttempt: nextAttempt,
-          });
-        }
       });
     },
     [resetInFlightOperationState, setCrossTabSyncState, verifySessionPrincipal]
@@ -997,17 +1023,18 @@ export function ControlCentreShell({
             interruptedLoad
               ? {
                   withSpinner: interruptedLoad.withSpinner,
-                  options: { ...interruptedLoad.options, reverifyAttempt: 0 },
+                  options: interruptedLoad.options,
                 }
               : null
           );
           return;
         }
+        const loadToRestart = interruptedLoad ?? pendingWorkspaceResumeRef.current;
         clearSessionAndWorkspace(null);
-        if (interruptedLoad !== null) {
+        if (loadToRestart !== null) {
           setCheckingAuth(true);
-          void loadWorkspaceRef.current(interruptedLoad.withSpinner, {
-            ...interruptedLoad.options,
+          void loadWorkspaceRef.current(loadToRestart.withSpinner, {
+            ...loadToRestart.options,
             reverifyAttempt: 0,
           });
         }
@@ -1700,13 +1727,22 @@ export function ControlCentreShell({
         reverifyAttempt?: number;
       }
     ) => {
-      if (principalRef.current && crossTabSessionSyncStateRef.current !== "verified") {
+      const isSessionUnverified = () => crossTabSessionSyncStateRef.current !== "verified";
+      if (principalRef.current && isSessionUnverified()) {
+        pendingWorkspaceResumeRef.current = null;
         const verified = await ensureSessionVerified();
-        if (!verified) return;
+        if (!verified) {
+          if (principalRef.current && isSessionUnverified()) {
+            pendingWorkspaceResumeRef.current = { withSpinner, options };
+          }
+          return;
+        }
       }
+      pendingWorkspaceResumeRef.current = null;
       workspaceAbortRef.current?.abort();
       const reqSessionGen = sessionGenerationRef.current;
       const seq = ++workspaceReqSeqRef.current;
+      const loadId = ++workspaceLoadStartCountRef.current;
       const startDraftVersion = draftVersionRef.current;
       const startDraft = draftConfigRef.current;
       const startPublished = publishedRef.current;
@@ -1720,6 +1756,7 @@ export function ControlCentreShell({
       workspaceAbortRef.current = controller;
       workspaceLoadInFlightRef.current = {
         seq,
+        loadId,
         gen: reqSessionGen,
         withSpinner,
         options,
@@ -1818,11 +1855,14 @@ export function ControlCentreShell({
           const authMsg = normalizeThrownError(wave1AuthFailure.reason).message;
           const verified = await handleVerifiedAuthError(authMsg, reqSessionGen, {
             source: "background",
+            callerLoadId: loadId,
           });
           if (
             verified &&
-            principalRef.current &&
-            crossTabSessionSyncStateRef.current === "verified"
+            loadId === workspaceLoadStartCountRef.current &&
+            sessionGenerationRef.current === lastVerifiedSessionGenRef.current &&
+            crossTabSessionSyncStateRef.current === "verified" &&
+            principalRef.current
           ) {
             if (reverifyAttempt < 3) {
               restarted = true;
@@ -1831,7 +1871,7 @@ export function ControlCentreShell({
                 ...options,
                 reverifyAttempt: reverifyAttempt + 1,
               });
-            } else if (!publishedRef.current) {
+            } else {
               setBannerMessage({
                 kind: "danger",
                 title: "Unable to load Control Centre settings",
@@ -1987,11 +2027,14 @@ export function ControlCentreShell({
           const authMsg = normalizeThrownError(wave2AuthFailure.reason).message;
           const verified = await handleVerifiedAuthError(authMsg, reqSessionGen, {
             source: "background",
+            callerLoadId: loadId,
           });
           if (
             verified &&
-            principalRef.current &&
-            crossTabSessionSyncStateRef.current === "verified"
+            loadId === workspaceLoadStartCountRef.current &&
+            sessionGenerationRef.current === lastVerifiedSessionGenRef.current &&
+            crossTabSessionSyncStateRef.current === "verified" &&
+            principalRef.current
           ) {
             if (reverifyAttempt < 3) {
               restarted = true;
@@ -2000,7 +2043,7 @@ export function ControlCentreShell({
                 ...options,
                 reverifyAttempt: reverifyAttempt + 1,
               });
-            } else if (!publishedRef.current) {
+            } else {
               setBannerMessage({
                 kind: "danger",
                 title: "Unable to load Control Centre settings",
@@ -2102,11 +2145,14 @@ export function ControlCentreShell({
           } else {
             const verified = await handleVerifiedAuthError(normalized.message, reqSessionGen, {
               source: withSpinner ? "user" : "background",
+              callerLoadId: loadId,
             });
             if (
               verified &&
-              principalRef.current &&
-              crossTabSessionSyncStateRef.current === "verified"
+              loadId === workspaceLoadStartCountRef.current &&
+              sessionGenerationRef.current === lastVerifiedSessionGenRef.current &&
+              crossTabSessionSyncStateRef.current === "verified" &&
+              principalRef.current
             ) {
               if (reverifyAttempt < 3) {
                 restarted = true;
@@ -2115,7 +2161,7 @@ export function ControlCentreShell({
                   ...options,
                   reverifyAttempt: reverifyAttempt + 1,
                 });
-              } else if (!publishedRef.current) {
+              } else {
                 setBannerMessage({
                   kind: "danger",
                   title: "Unable to load Control Centre settings",

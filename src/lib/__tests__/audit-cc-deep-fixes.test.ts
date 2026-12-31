@@ -3947,12 +3947,12 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(subSlice.includes("const interruptedLoad = workspaceLoadInFlightRef.current;"));
     assert.ok(subSlice.includes("workspaceLoadInFlightRef.current = null;"));
     assert.ok(subSlice.includes("clearSessionAndWorkspace(null);"));
-    assert.ok(subSlice.includes("if (interruptedLoad !== null)"));
-    assert.ok(subSlice.includes("loadWorkspaceRef.current(interruptedLoad.withSpinner"));
+    assert.ok(subSlice.includes("if (loadToRestart !== null)"));
+    assert.ok(subSlice.includes("loadWorkspaceRef.current(loadToRestart.withSpinner"));
     assert.ok(subSlice.includes("reverifyAttempt: 0"));
     assert.ok(
       subSlice.indexOf("clearSessionAndWorkspace(null);") <
-        subSlice.indexOf("loadWorkspaceRef.current(interruptedLoad.withSpinner")
+        subSlice.indexOf("loadWorkspaceRef.current(loadToRestart.withSpinner")
     );
 
     const clearStart = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback(");
@@ -3989,19 +3989,35 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(lwSlice.includes("!restarted &&"));
     assert.ok(lwSlice.includes("if (workspaceLoadInFlightRef.current?.seq === seq)"));
 
-    // 3. Pass 12: triggerCrossTabReverify resumes interrupted Wave 2/reload loads after same-admin
-    //    verification, and loadWorkspace awaits handleVerifiedAuthError and retries boundedly.
+    // 3. Pass 12/13: pendingWorkspaceResumeRef persists across superseding cross-tab events and
+    //    transient verification failures (resuming on manual Retry Verification), loadWorkspace guards
+    //    post-await retries with workspaceLoadStartCountRef + lastVerifiedSessionGenRef, and retry
+    //    exhaustion always shows an actionable banner regardless of publishedRef.current.
     const tcrStart = shellSrc.indexOf("const triggerCrossTabReverify = useCallback(");
     const tcrEnd = shellSrc.indexOf("return subscribeCrossTabSessionEvents(", tcrStart);
     assert.ok(tcrStart >= 0 && tcrEnd > tcrStart);
     const tcrSlice = shellSrc.slice(tcrStart, tcrEnd);
     assert.ok(tcrSlice.includes("resumeLoad?:"));
-    assert.ok(tcrSlice.includes(".then((verified) =>"));
-    assert.ok(tcrSlice.includes("sessionGenerationRef.current !== lastVerifiedSessionGenRef.current"));
-    assert.ok(tcrSlice.includes('crossTabSessionSyncStateRef.current !== "verified"'));
-    assert.ok(tcrSlice.includes("nextAttempt <= 3"));
-    assert.ok(tcrSlice.includes("loadWorkspaceRef.current(resumeLoad.withSpinner"));
+    assert.ok(tcrSlice.includes("if (resumeLoad) {\n        pendingWorkspaceResumeRef.current = resumeLoad;"));
     assert.ok(subSlice.includes("withSpinner: interruptedLoad.withSpinner"));
+    assert.ok(subSlice.includes("const loadToRestart = interruptedLoad ?? pendingWorkspaceResumeRef.current;"));
+    assert.ok(clearSlice.includes("pendingWorkspaceResumeRef.current = null;"));
+
+    const resetStart = shellSrc.indexOf("const resetInFlightOperationState = useCallback(");
+    const resetEnd = shellSrc.indexOf("const setCrossTabSyncState = useCallback(", resetStart);
+    assert.ok(resetStart >= 0 && resetEnd > resetStart);
+    assert.equal(shellSrc.slice(resetStart, resetEnd).includes("pendingWorkspaceResumeRef"), false);
+
+    const vspStart = shellSrc.indexOf("const verifySessionPrincipal = useCallback(");
+    const vspEnd = shellSrc.indexOf("const handleVerifiedAuthError = useCallback(", vspStart);
+    assert.ok(vspStart >= 0 && vspEnd > vspStart);
+    const vspSlice = shellSrc.slice(vspStart, vspEnd);
+    assert.ok(vspSlice.includes("const pendingResume = pendingWorkspaceResumeRef.current;"));
+    assert.ok(vspSlice.includes("pendingWorkspaceResumeRef.current = null;"));
+    assert.ok(vspSlice.includes("nextAttempt <= 3"));
+    assert.ok(vspSlice.includes("loadWorkspaceRef.current(pendingResume.withSpinner"));
+    assert.ok(vspSlice.includes("Unable to complete Control Centre reload"));
+
     assert.ok(
       shellSrc.includes(
         "const handleVerifiedAuthError = useCallback("
@@ -4009,8 +4025,21 @@ describe("Control Centre deep audit regressions", () => {
         shellSrc.includes("): Promise<boolean> => {\n      return await verifySessionPrincipal(")
     );
     assert.ok(
-      (lwSlice.match(/const verified = await handleVerifiedAuthError\(/g)?.length ?? 0) >= 3,
-      "Expected loadWorkspace to await handleVerifiedAuthError in wave1AuthFailure, wave2AuthFailure, and catch"
+      (lwSlice.match(/callerLoadId: loadId/g)?.length ?? 0) >= 3,
+      "Expected callerLoadId: loadId in all 3 loadWorkspace auth-error branches"
+    );
+    assert.ok(
+      (lwSlice.match(/loadId === workspaceLoadStartCountRef\.current/g)?.length ?? 0) >= 3,
+      "Expected post-await loadId ownership check in all 3 loadWorkspace auth-error branches"
+    );
+    assert.ok(
+      (lwSlice.match(/sessionGenerationRef\.current === lastVerifiedSessionGenRef\.current/g)?.length ?? 0) >= 3,
+      "Expected post-await session generation check in all 3 loadWorkspace auth-error branches"
+    );
+    assert.equal(
+      lwSlice.includes("} else if (!publishedRef.current) {"),
+      false,
+      "Exhaustion banners must not be suppressed when publishedRef.current exists"
     );
   });
 
