@@ -181,3 +181,26 @@ export function resolveEffectiveFocusedServiceId(
   if (!focusedServiceId) return null;
   return activeServiceIds.includes(focusedServiceId) ? focusedServiceId : null;
 }
+
+/**
+ * Reconciles persisted focusedServiceId state against the current TrafficSection state.
+ * Clears stored focus only when a matched, successfully loaded dataset (not loading,
+ * no error, and not remote_unavailable) no longer includes the focused service with
+ * requests > 0. Preserves stored focus while loading, errored, or when no valid dataset is loaded.
+ */
+export function resolvePersistedFocusedServiceId(params: {
+  data: TrafficOverview | null;
+  loading: boolean;
+  error: string | null;
+  focusedServiceId: string | null;
+}): string | null {
+  const { data, loading, error, focusedServiceId } = params;
+  if (!focusedServiceId) return null;
+  if (!data || loading || error || data.storageMode === "remote_unavailable") {
+    return focusedServiceId;
+  }
+  const activeServiceIds = data.services
+    .filter((s) => s.requests > 0)
+    .map((s) => s.serviceId);
+  return resolveEffectiveFocusedServiceId(activeServiceIds, focusedServiceId);
+}

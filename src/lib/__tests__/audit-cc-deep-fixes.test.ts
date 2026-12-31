@@ -62,9 +62,17 @@ import {
   type SessionAuthLockManager,
 } from "../control-centre/session-barrier.ts";
 import { resolveActiveTimelineSegment } from "../control-centre/system-status.ts";
-import { resolveEffectiveFocusedServiceId } from "../control-centre/traffic.ts";
+import {
+  resolveEffectiveFocusedServiceId,
+  resolvePersistedFocusedServiceId,
+} from "../control-centre/traffic.ts";
 import { applyMonitorRecommendationToggle } from "../control-centre/version-policy-state.ts";
-import type { ConfigPayload, VersionPolicy } from "../control-centre/types.ts";
+import type {
+  ConfigPayload,
+  TrafficOverview,
+  TrafficServiceStats,
+  VersionPolicy,
+} from "../control-centre/types.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
@@ -4268,5 +4276,186 @@ describe("Control Centre deep audit regressions", () => {
     const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
     assert.ok(shellSrc.includes("const beginSessionScopedAction = useCallback("));
     assert.ok(shellSrc.includes("onBeginSessionScopedAction={beginSessionScopedAction}"));
+  });
+
+  it("Pass 17: TrafficSection clears persisted focusedServiceId when loaded dataset drops service, without clearing while loading/errored/unavailable", () => {
+    function makeService(serviceId: string, requests: number): TrafficServiceStats {
+      return {
+        serviceId,
+        label: serviceId,
+        description: `${serviceId} traffic`,
+        requests,
+        sharePercent: requests > 0 ? 50 : 0,
+        successCount: requests,
+        errorCount: 0,
+        clientErrorCount: 0,
+        serverErrorCount: 0,
+        errorRatePercent: 0,
+        avgLatencyMs: requests > 0 ? 42 : null,
+        p95LatencyMs: requests > 0 ? 90 : null,
+      };
+    }
+
+    function makeOverview(
+      services: TrafficServiceStats[],
+      overrides?: Partial<TrafficOverview>
+    ): TrafficOverview {
+      const totalRequests = services.reduce((sum, s) => sum + s.requests, 0);
+      return {
+        generatedAt: "2026-12-31T15:00:00.000Z",
+        lastUpdatedAt: "2026-12-31T15:00:00.000Z",
+        environment: "production",
+        localEnvironment: "production",
+        range: "1h",
+        bucketSeconds: 60,
+        windowStartAt: "2026-12-31T14:00:00.000Z",
+        windowEndAt: "2026-12-31T15:00:00.000Z",
+        trackingStartedAt: "2026-12-30T00:00:00.000Z",
+        hasPreTrackingGap: false,
+        isStale: false,
+        dataAvailable: true,
+        storageMode: "firestore_hybrid",
+        retentionDays: 30,
+        summary: {
+          totalRequests,
+          requestsLastMinute: 1,
+          avgRequestsPerMinute5m: 1,
+          successfulRequests: totalRequests,
+          successRatePercent: 100,
+          clientErrorRequests: 0,
+          serverErrorRequests: 0,
+          errorRequests: 0,
+          errorRatePercent: 0,
+          excludedInternalRequests: 0,
+        },
+        statusBreakdown: { "2xx": totalRequests, "3xx": 0, "4xx": 0, "5xx": 0 },
+        services,
+        excludedBreakdown: [],
+        trend: [],
+        coverageNote: "",
+        downloadsNote: "",
+        ...overrides,
+      };
+    }
+
+    const withAssistant = makeOverview([
+      makeService("discovery_catalogue", 12),
+      makeService("assistant_ai", 4),
+    ]);
+    const assistantZeroRequests = makeOverview([
+      makeService("discovery_catalogue", 12),
+      makeService("assistant_ai", 0),
+    ]);
+    const assistantRemoved = makeOverview([makeService("discovery_catalogue", 12)]);
+    const remoteUnavailable = makeOverview([makeService("discovery_catalogue", 12)], {
+      storageMode: "remote_unavailable",
+      dataAvailable: false,
+    });
+
+    // 1. Focus preserved while service still has requests > 0 in loaded dataset
+    assert.equal(
+      resolvePersistedFocusedServiceId({
+        data: withAssistant,
+        loading: false,
+        error: null,
+        focusedServiceId: "assistant_ai",
+      }),
+      "assistant_ai"
+    );
+
+    // 2. Focus cleared when successfully loaded dataset drops service (0 requests or removed)
+    const afterZero = resolvePersistedFocusedServiceId({
+      data: assistantZeroRequests,
+      loading: false,
+      error: null,
+      focusedServiceId: "assistant_ai",
+    });
+    assert.equal(afterZero, null);
+    assert.equal(
+      resolvePersistedFocusedServiceId({
+        data: assistantRemoved,
+        loading: false,
+        error: null,
+        focusedServiceId: "assistant_ai",
+      }),
+      null
+    );
+    // Once cleared, a later dataset bringing the service back does not silently re-enable the filter
+    assert.equal(
+      resolvePersistedFocusedServiceId({
+        data: withAssistant,
+        loading: false,
+        error: null,
+        focusedServiceId: afterZero,
+      }),
+      null
+    );
+
+    // 3. Focus preserved while loading, missing data, errored, or remote_unavailable
+    assert.equal(
+      resolvePersistedFocusedServiceId({
+        data: null,
+        loading: true,
+        error: null,
+        focusedServiceId: "assistant_ai",
+      }),
+      "assistant_ai"
+    );
+    assert.equal(
+      resolvePersistedFocusedServiceId({
+        data: assistantRemoved,
+        loading: true,
+        error: null,
+        focusedServiceId: "assistant_ai",
+      }),
+      "assistant_ai"
+    );
+    assert.equal(
+      resolvePersistedFocusedServiceId({
+        data: null,
+        loading: false,
+        error: null,
+        focusedServiceId: "assistant_ai",
+      }),
+      "assistant_ai"
+    );
+    assert.equal(
+      resolvePersistedFocusedServiceId({
+        data: assistantRemoved,
+        loading: false,
+        error: "Network timeout",
+        focusedServiceId: "assistant_ai",
+      }),
+      "assistant_ai"
+    );
+    assert.equal(
+      resolvePersistedFocusedServiceId({
+        data: remoteUnavailable,
+        loading: false,
+        error: null,
+        focusedServiceId: "assistant_ai",
+      }),
+      "assistant_ai"
+    );
+
+    // 4. Wiring check in TrafficSection.tsx
+    const trafficSectionSrc = readRepoFile("src/components/control-centre/sections/TrafficSection.tsx");
+    assert.ok(
+      trafficSectionSrc.includes(
+        `const nextPersistedFocusedServiceId = resolvePersistedFocusedServiceId({
+    data,
+    loading,
+    error,
+    focusedServiceId,
+  });`
+      )
+    );
+    assert.ok(
+      trafficSectionSrc.includes(
+        `if (nextPersistedFocusedServiceId !== focusedServiceId) {
+    setFocusedServiceId(nextPersistedFocusedServiceId);
+  }`
+      )
+    );
   });
 });

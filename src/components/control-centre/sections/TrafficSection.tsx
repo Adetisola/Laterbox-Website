@@ -18,6 +18,7 @@ import {
   getTrafficFreshnessMeta,
   getTrafficServiceColor,
   resolveEffectiveFocusedServiceId,
+  resolvePersistedFocusedServiceId,
   summarizeTrafficErrors,
 } from "@/lib/control-centre/traffic";
 import {
@@ -62,13 +63,23 @@ export function TrafficSection({
     return data.services.filter((s) => s.requests > 0);
   }, [data]);
 
+  const nextPersistedFocusedServiceId = resolvePersistedFocusedServiceId({
+    data,
+    loading,
+    error,
+    focusedServiceId,
+  });
+  if (nextPersistedFocusedServiceId !== focusedServiceId) {
+    setFocusedServiceId(nextPersistedFocusedServiceId);
+  }
+
   const effectiveFocusedServiceId = useMemo(
     () =>
       resolveEffectiveFocusedServiceId(
         activeServices.map((s) => s.serviceId),
-        focusedServiceId
+        nextPersistedFocusedServiceId
       ),
-    [activeServices, focusedServiceId]
+    [activeServices, nextPersistedFocusedServiceId]
   );
 
   const maxServiceRequests = useMemo(() => {
