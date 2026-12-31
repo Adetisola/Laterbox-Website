@@ -4,11 +4,14 @@ import React, { useRef, useState } from "react";
 import type {
   CapabilitiesCatalog,
   ConfigPayload,
-  HeroAssetUploadResult,
   HeroSlideItem,
   UiComponentConfig,
 } from "@/lib/control-centre/types";
 import { APP_SURFACE_OPTIONS } from "@/lib/control-centre/maintenance-state";
+import {
+  executeHeroSlideImageUpload,
+  type SessionScopedActionHandle,
+} from "@/lib/control-centre/session-barrier";
 import {
   FormField,
   SectionCard,
@@ -24,6 +27,7 @@ interface UiConfigurationSectionProps {
   fieldErrors: Record<string, string>;
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
   onEnsureSessionVerified?: () => Promise<boolean>;
+  onBeginSessionScopedAction?: () => SessionScopedActionHandle;
 }
 
 const DESTINATION_LABELS: Array<{ value: string; label: string }> = [
@@ -54,6 +58,7 @@ export function UiConfigurationSection({
   fieldErrors,
   onChange,
   onEnsureSessionVerified,
+  onBeginSessionScopedAction,
 }: UiConfigurationSectionProps) {
   const [uploadingSlideId, setUploadingSlideId] = useState<string | null>(null);
   const [uploadErrorBySlide, setUploadErrorBySlide] = useState<Record<string, string>>({});
@@ -239,6 +244,10 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
 }
 
   async function handleSlideImageUpload(slideId: string, file: File) {
+    const scope = onBeginSessionScopedAction?.();
+    if (scope && !scope.isCurrent()) {
+      return;
+    }
     setUploadingSlideId(slideId);
     setUploadErrorBySlide((prev) => {
       const copy = { ...prev };
@@ -246,67 +255,41 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
       return copy;
     });
     try {
-      const preparedFile = await downscaleHeroImageIfNeeded(file);
-      if (onEnsureSessionVerified) {
-        const verified = await onEnsureSessionVerified();
-        if (!verified) {
-          throw new Error(
-            "Another tab changed your session. Actions are paused until session verification succeeds."
+      const result = await executeHeroSlideImageUpload({
+        file,
+        prepareFile: downscaleHeroImageIfNeeded,
+        scope,
+        onEnsureSessionVerified,
+        onUploaded: (meta) => {
+          if (scope && !scope.isCurrent()) {
+            return;
+          }
+          if (
+            typeof meta.width === "number" &&
+            typeof meta.height === "number" &&
+            typeof meta.sizeBytes === "number"
+          ) {
+            setUploadedDimensionsByUrl((prev) => ({
+              ...prev,
+              [meta.url]: {
+                width: meta.width!,
+                height: meta.height!,
+                sizeBytes: meta.sizeBytes!,
+              },
+            }));
+          }
+          updateSlides((slides) =>
+            slides.map((s) => (s.id === slideId ? { ...s, imageUrl: meta.url } : s))
           );
-        }
-      }
-      const formData = new FormData();
-      formData.append("file", preparedFile);
-      const res = await fetch("/api/admin/hero-assets", {
-        method: "POST",
-        body: formData,
+        },
       });
-      const rawText = await res.text();
-      let json: Record<string, unknown> | null = null;
-      try {
-        json = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
-      } catch {
-        json = null;
+      if (result.status === "stale") {
+        return;
       }
-      if (!res.ok) {
-        const detail = json?.detail;
-        const msg =
-          typeof detail === "string"
-            ? detail
-            : detail &&
-              typeof detail === "object" &&
-              typeof (detail as { message?: unknown }).message === "string"
-            ? String((detail as { message: string }).message)
-            : res.status === 401
-            ? "Your administrator session expired. Please refresh and sign in again."
-            : res.status === 413
-            ? "Image file size exceeds the 650 KB limit."
-            : "Could not upload image.";
-        throw new Error(msg);
-      }
-      const meta = json as Partial<HeroAssetUploadResult> | null;
-      if (!meta || typeof meta.url !== "string" || !meta.url.trim()) {
-        throw new Error("Server did not return a valid uploaded image URL.");
-      }
-      const uploadedUrl = meta.url.trim();
-      if (
-        typeof meta.width === "number" &&
-        typeof meta.height === "number" &&
-        typeof meta.sizeBytes === "number"
-      ) {
-        setUploadedDimensionsByUrl((prev) => ({
-          ...prev,
-          [uploadedUrl]: {
-            width: meta.width!,
-            height: meta.height!,
-            sizeBytes: meta.sizeBytes!,
-          },
-        }));
-      }
-      updateSlides((slides) =>
-        slides.map((s) => (s.id === slideId ? { ...s, imageUrl: uploadedUrl } : s))
-      );
     } catch (err) {
+      if (scope && !scope.isCurrent()) {
+        return;
+      }
       setUploadErrorBySlide((prev) => ({
         ...prev,
         [slideId]: err instanceof Error ? err.message : "Image upload failed.",

@@ -26,6 +26,7 @@ const SESSION_AUTH_FENCE_STORAGE_KEY = "laterbox-cc-session-auth-fence-v1";
 const SESSION_EVENT_STORAGE_KEY = "laterbox-cc-session-event-v1";
 const SESSION_EVENT_CHANNEL_NAME = "laterbox_cc_session_events";
 const ADMIN_AUTH_FENCE_REQUEST_HEADER = "X-Laterbox-Auth-Fence";
+const TAB_INSTANCE_ID = createLockOwnerId();
 const SESSION_AUTH_LOCK_TTL_BUFFER_MS = 5_000;
 const SESSION_AUTH_LOCK_DEFAULT_TTL_MS =
   Math.max(SIGN_OUT_REQUEST_TIMEOUT_MS, SIGN_IN_REQUEST_TIMEOUT_MS) +
@@ -82,6 +83,7 @@ export interface CrossTabSessionEvent {
   kind: "signed_in" | "signed_out";
   version: number;
   timestamp: number;
+  sourceId?: string;
 }
 
 export interface PerformSignOutResult {
@@ -90,6 +92,44 @@ export interface PerformSignOutResult {
   bodyReadInterrupted: boolean;
   authFence: number;
 }
+
+export interface PerformSignInResult {
+  response: Response;
+  data: unknown;
+  authFence: number;
+  bodyReadInterrupted: boolean;
+}
+
+export interface SessionScopedActionHandle {
+  sessionGen: number;
+  signal: AbortSignal;
+  isCurrent: () => boolean;
+}
+
+export interface ExecuteHeroSlideImageUploadOptions {
+  file: File;
+  prepareFile?: (file: File) => Promise<File>;
+  scope?: SessionScopedActionHandle | null;
+  onBeginSessionScopedAction?: () => SessionScopedActionHandle;
+  onEnsureSessionVerified?: () => Promise<boolean>;
+  fetchImpl?: typeof fetch;
+  onUploaded?: (result: {
+    url: string;
+    width?: number;
+    height?: number;
+    sizeBytes?: number;
+  }) => void;
+}
+
+export type ExecuteHeroSlideImageUploadOutcome =
+  | {
+      status: "uploaded";
+      url: string;
+      width?: number;
+      height?: number;
+      sizeBytes?: number;
+    }
+  | { status: "stale" };
 
 export class SessionAuthCoordinationUnavailableError extends Error {
   constructor(
@@ -239,7 +279,12 @@ function parseCrossTabSessionEvent(raw: unknown): CrossTabSessionEvent | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return null;
   }
-  const rec = raw as { kind?: unknown; version?: unknown; timestamp?: unknown };
+  const rec = raw as {
+    kind?: unknown;
+    version?: unknown;
+    timestamp?: unknown;
+    sourceId?: unknown;
+  };
   if (rec.kind !== "signed_in" && rec.kind !== "signed_out") {
     return null;
   }
@@ -251,7 +296,13 @@ function parseCrossTabSessionEvent(raw: unknown): CrossTabSessionEvent | null {
     typeof rec.timestamp === "number" && Number.isFinite(rec.timestamp)
       ? rec.timestamp
       : Date.now();
-  return { kind: rec.kind, version, timestamp };
+  const sourceId =
+    typeof rec.sourceId === "string" && rec.sourceId.length > 0
+      ? rec.sourceId
+      : undefined;
+  return sourceId
+    ? { kind: rec.kind, version, timestamp, sourceId }
+    : { kind: rec.kind, version, timestamp };
 }
 
 function readStoredSessionEvent(): CrossTabSessionEvent | null {
@@ -288,6 +339,7 @@ export function notifyCrossTabSessionChanged(
     kind,
     version: safeVersion,
     timestamp: Date.now(),
+    sourceId: TAB_INSTANCE_ID,
   };
 
   const storage = getSafeLocalStorage();
@@ -354,7 +406,11 @@ export function subscribeCrossTabSessionEvents(
     if (typeof BroadcastChannel !== "undefined") {
       channel = new BroadcastChannel(SESSION_EVENT_CHANNEL_NAME);
       channel.onmessage = (msg: MessageEvent) => {
-        deliver(parseCrossTabSessionEvent(msg.data));
+        const parsed = parseCrossTabSessionEvent(msg.data);
+        if (parsed && parsed.sourceId === TAB_INSTANCE_ID) {
+          return;
+        }
+        deliver(parsed);
       };
     }
   } catch {
@@ -1382,6 +1438,9 @@ export function performSignOutRequest(
           },
           signal,
         });
+        if (response.ok) {
+          notifyCrossTabSessionChanged("signed_out", authFence);
+        }
         let rawBody: unknown;
         let bodyReadInterrupted = false;
         try {
@@ -1432,4 +1491,197 @@ export function performSignOutRequest(
       }
     },
   };
+}
+
+/**
+ * Executes a sign-in `POST` request inside the shared cross-tab session-auth
+ * barrier with a bounded timeout. Immediately notifies other tabs as soon as
+ * `2xx` headers arrive (before reading the response body), then reads JSON with
+ * `readJsonWithAbortSignal`. If the body parses cleanly with a higher
+ * `sessionVersion > authFence`, emits a follow-up notification with that version.
+ */
+export async function performSignInRequest(
+  url: string,
+  payload: unknown,
+  options?: {
+    timeoutMs?: number;
+    fetchImpl?: typeof fetch;
+  } & SessionAuthLockOptions
+): Promise<PerformSignInResult> {
+  const timeoutMs = options?.timeoutMs ?? SIGN_IN_REQUEST_TIMEOUT_MS;
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const lockTtlMs = Math.max(
+    options?.lockTtlMs ?? 0,
+    timeoutMs + SESSION_AUTH_LOCK_TTL_BUFFER_MS
+  );
+  const maxWaitMs =
+    options?.maxWaitMs ?? Math.max(SESSION_AUTH_LOCK_MAX_WAIT_MS, lockTtlMs + 5_000);
+
+  return runSignInWithSessionBarrier(
+    async (leaseSignal, authFence): Promise<PerformSignInResult> => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => {
+        controller.abort(
+          new DOMException("Sign-in request timed out. Please try again.", "TimeoutError")
+        );
+      }, timeoutMs);
+      const { signal, cleanup } = linkAbortSignals([controller.signal, leaseSignal]);
+      try {
+        if (signal.aborted) {
+          throw (
+            signal.reason ??
+            new DOMException(
+              "Sign-in request was interrupted. Please try again.",
+              "AbortError"
+            )
+          );
+        }
+        const response = await fetchImpl(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            [ADMIN_AUTH_FENCE_REQUEST_HEADER]: String(authFence),
+          },
+          body: JSON.stringify(payload),
+          signal,
+        });
+        // Notify sibling tabs immediately once 2xx headers arrive (Set-Cookie is already applied).
+        if (response.ok) {
+          notifyCrossTabSessionChanged("signed_in", authFence);
+        }
+        let data: unknown = {};
+        let bodyReadInterrupted = false;
+        try {
+          data = await readJsonWithAbortSignal(
+            response,
+            signal,
+            "Sign-in request timed out. Please try again."
+          );
+        } catch {
+          bodyReadInterrupted = true;
+          data = {};
+        }
+        if (response.ok && !bodyReadInterrupted) {
+          const parsedVersion =
+            data && typeof data === "object" && !Array.isArray(data)
+              ? (data as { sessionVersion?: unknown }).sessionVersion
+              : undefined;
+          if (
+            typeof parsedVersion === "number" &&
+            Number.isSafeInteger(parsedVersion) &&
+            parsedVersion > authFence
+          ) {
+            notifyCrossTabSessionChanged("signed_in", parsedVersion);
+          }
+        }
+        return { response, data, authFence, bodyReadInterrupted };
+      } finally {
+        cleanup();
+        clearTimeout(timeoutId);
+      }
+    },
+    {
+      locks: options?.locks,
+      leaseStore: options?.leaseStore,
+      lockTtlMs,
+      pollIntervalMs: options?.pollIntervalMs,
+      maxWaitMs,
+      txTimeoutMs: options?.txTimeoutMs,
+      now: options?.now,
+    }
+  );
+}
+
+/**
+ * Executes a hero slide image upload bound end-to-end to the initiating session
+ * generation and abort signal: captures scope before file preparation, re-checks
+ * currency after preparation and after session verification, passes the session
+ * signal to `fetch` and `readTextWithAbortSignal`, and skips callbacks/throws if
+ * the session rotated or aborted mid-flight.
+ */
+export async function executeHeroSlideImageUpload(
+  options: ExecuteHeroSlideImageUploadOptions
+): Promise<ExecuteHeroSlideImageUploadOutcome> {
+  const scope = options.scope ?? options.onBeginSessionScopedAction?.() ?? null;
+  if (scope && !scope.isCurrent()) {
+    return { status: "stale" };
+  }
+  try {
+    const preparedFile = options.prepareFile
+      ? await options.prepareFile(options.file)
+      : options.file;
+    if (scope && !scope.isCurrent()) {
+      return { status: "stale" };
+    }
+    if (options.onEnsureSessionVerified) {
+      const verified = await options.onEnsureSessionVerified();
+      if (scope && !scope.isCurrent()) {
+        return { status: "stale" };
+      }
+      if (!verified) {
+        throw new Error(
+          "Another tab changed your session. Actions are paused until session verification succeeds."
+        );
+      }
+    }
+    const fetchImpl = options.fetchImpl ?? fetch;
+    const formData = new FormData();
+    formData.append("file", preparedFile);
+    const res = await fetchImpl("/api/admin/hero-assets", {
+      method: "POST",
+      body: formData,
+      signal: scope?.signal,
+    });
+    const rawText = scope
+      ? await readTextWithAbortSignal(res, scope.signal, "Image upload was interrupted.")
+      : await res.text();
+    if (scope && !scope.isCurrent()) {
+      return { status: "stale" };
+    }
+    let json: Record<string, unknown> | null = null;
+    try {
+      json = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
+    } catch {
+      json = null;
+    }
+    if (!res.ok) {
+      const detail = json?.detail;
+      const msg =
+        typeof detail === "string"
+          ? detail
+          : detail &&
+            typeof detail === "object" &&
+            typeof (detail as { message?: unknown }).message === "string"
+          ? String((detail as { message: string }).message)
+          : res.status === 401
+          ? "Your administrator session expired. Please refresh and sign in again."
+          : res.status === 413
+          ? "Image file size exceeds the 650 KB limit."
+          : "Could not upload image.";
+      throw new Error(msg);
+    }
+    const meta = json as {
+      url?: unknown;
+      width?: unknown;
+      height?: unknown;
+      sizeBytes?: unknown;
+    } | null;
+    if (!meta || typeof meta.url !== "string" || !meta.url.trim()) {
+      throw new Error("Server did not return a valid uploaded image URL.");
+    }
+    if (scope && !scope.isCurrent()) {
+      return { status: "stale" };
+    }
+    const uploadedUrl = meta.url.trim();
+    const width = typeof meta.width === "number" ? meta.width : undefined;
+    const height = typeof meta.height === "number" ? meta.height : undefined;
+    const sizeBytes = typeof meta.sizeBytes === "number" ? meta.sizeBytes : undefined;
+    options.onUploaded?.({ url: uploadedUrl, width, height, sizeBytes });
+    return { status: "uploaded", url: uploadedUrl, width, height, sizeBytes };
+  } catch (err) {
+    if (scope && !scope.isCurrent()) {
+      return { status: "stale" };
+    }
+    throw err;
+  }
 }

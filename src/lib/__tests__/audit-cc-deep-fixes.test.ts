@@ -41,10 +41,12 @@ import {
   SIGN_IN_REQUEST_TIMEOUT_MS,
   SessionAuthCoordinationUnavailableError,
   advanceAuthFenceFloor,
+  executeHeroSlideImageUpload,
   getCrossTabSessionEpoch,
   hasPendingSignOut,
   notifyCrossTabSessionChanged,
   openSessionAuthLeaseDb,
+  performSignInRequest,
   performSignOutRequest,
   readJsonWithAbortSignal,
   readTextWithAbortSignal,
@@ -891,7 +893,7 @@ describe("Control Centre deep audit regressions", () => {
     // Confirm loadWorkspace reads (never bumps/mutates) sessionGenerationRef
     const lwStart = shellSrc.indexOf("const loadWorkspace = useCallback(");
     const lwEnd = shellSrc.indexOf(
-      "[clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal, ensureSessionVerified, verifiedAdminFetch]",
+      "[clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal, ensureSessionVerified, verifiedAdminFetch, triggerCrossTabReverify]",
       lwStart
     );
     assert.ok(lwStart >= 0 && lwEnd > lwStart);
@@ -960,7 +962,7 @@ describe("Control Centre deep audit regressions", () => {
 
     const lwStart = shellSrc.indexOf("const loadWorkspace = useCallback(");
     const lwEnd = shellSrc.indexOf(
-      "[clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal, ensureSessionVerified, verifiedAdminFetch]",
+      "[clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal, ensureSessionVerified, verifiedAdminFetch, triggerCrossTabReverify]",
       lwStart
     );
     assert.ok(lwStart >= 0 && lwEnd > lwStart);
@@ -1577,23 +1579,27 @@ describe("Control Centre deep audit regressions", () => {
     assert.equal(clearBlock.includes("signOutAbortsRef"), false);
 
     const authGateSrc = readRepoFile("src/components/control-centre/ControlCentreAuthGate.tsx");
-    assert.ok(authGateSrc.includes("runSignInWithSessionBarrier"));
+    assert.ok(authGateSrc.includes("performSignInRequest"));
     const exchangeStart = authGateSrc.indexOf("async function exchangeTokenForSession(");
-    const sessionPostIdx = authGateSrc.indexOf('fetch("/api/auth/session"', exchangeStart);
-    assert.ok(exchangeStart >= 0 && sessionPostIdx > exchangeStart);
+    const sessionCallIdx = authGateSrc.indexOf('"/api/auth/session"', exchangeStart);
+    assert.ok(exchangeStart >= 0 && sessionCallIdx > exchangeStart);
     assert.ok(
       authGateSrc
-        .slice(exchangeStart, sessionPostIdx)
-        .includes("runSignInWithSessionBarrier(")
+        .slice(exchangeStart, sessionCallIdx)
+        .includes("performSignInRequest(")
     );
     const loginStart = authGateSrc.indexOf("async function handleEmailSignIn(");
-    const loginPostIdx = authGateSrc.indexOf('fetch("/api/auth/login"', loginStart);
-    assert.ok(loginStart >= 0 && loginPostIdx > loginStart);
+    const loginCallIdx = authGateSrc.indexOf('"/api/auth/login"', loginStart);
+    assert.ok(loginStart >= 0 && loginCallIdx > loginStart);
     assert.ok(
       authGateSrc
-        .slice(loginStart, loginPostIdx)
-        .includes("runSignInWithSessionBarrier(")
+        .slice(loginStart, loginCallIdx)
+        .includes("performSignInRequest(")
     );
+    const barrierSrc = readRepoFile("src/lib/control-centre/session-barrier.ts");
+    const signInHelperStart = barrierSrc.indexOf("export async function performSignInRequest(");
+    assert.ok(signInHelperStart >= 0);
+    assert.ok(barrierSrc.slice(signInHelperStart).includes("runSignInWithSessionBarrier("));
   });
 
   // Pass 5 Finding 1: Sub-gap partitioning preserves compatible insertion order around shared new IDs
@@ -2312,20 +2318,26 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(exchangeStart >= 0 && loginStart > exchangeStart && googleStart > loginStart);
 
     const exchangeSlice = authGateSrc.slice(exchangeStart, loginStart);
-    assert.ok(exchangeSlice.includes("new AbortController()"));
-    assert.ok(exchangeSlice.includes("SIGN_IN_REQUEST_TIMEOUT_MS"));
-    assert.ok(exchangeSlice.includes("linkAbortSignals([controller.signal, leaseSignal])"));
-    assert.ok(exchangeSlice.includes("readJsonWithAbortSignal(response, signal)"));
-    assert.ok(exchangeSlice.includes("clearTimeout(timeoutId)"));
-    assert.ok(exchangeSlice.includes('fetch("/api/auth/session"'));
+    assert.ok(exchangeSlice.includes("performSignInRequest("));
+    assert.ok(exchangeSlice.includes('"/api/auth/session"'));
+    assert.ok(exchangeSlice.includes("timeoutMs: SIGN_IN_REQUEST_TIMEOUT_MS"));
 
     const loginSlice = authGateSrc.slice(loginStart, googleStart);
-    assert.ok(loginSlice.includes("new AbortController()"));
-    assert.ok(loginSlice.includes("SIGN_IN_REQUEST_TIMEOUT_MS"));
-    assert.ok(loginSlice.includes("linkAbortSignals([controller.signal, leaseSignal])"));
-    assert.ok(loginSlice.includes("readJsonWithAbortSignal(response, signal)"));
-    assert.ok(loginSlice.includes("clearTimeout(timeoutId)"));
-    assert.ok(loginSlice.includes('fetch("/api/auth/login"'));
+    assert.ok(loginSlice.includes("performSignInRequest("));
+    assert.ok(loginSlice.includes('"/api/auth/login"'));
+    assert.ok(loginSlice.includes("timeoutMs: SIGN_IN_REQUEST_TIMEOUT_MS"));
+
+    const barrierSrc = readRepoFile("src/lib/control-centre/session-barrier.ts");
+    const signInStart = barrierSrc.indexOf("export async function performSignInRequest(");
+    const signInEnd = barrierSrc.indexOf("export async function executeHeroSlideImageUpload(", signInStart);
+    assert.ok(signInStart >= 0 && signInEnd > signInStart);
+    const signInSlice = barrierSrc.slice(signInStart, signInEnd);
+    assert.ok(signInSlice.includes("new AbortController()"));
+    assert.ok(signInSlice.includes("SIGN_IN_REQUEST_TIMEOUT_MS"));
+    assert.ok(signInSlice.includes("linkAbortSignals([controller.signal, leaseSignal])"));
+    assert.ok(signInSlice.includes("readJsonWithAbortSignal("));
+    assert.ok(signInSlice.includes("clearTimeout(timeoutId)"));
+    assert.ok(signInSlice.includes("runSignInWithSessionBarrier("));
   });
 
   // Pass 7 Finding 1: Admin proxy routes must never clear the shared session cookie on upstream 401
@@ -2720,21 +2732,37 @@ describe("Control Centre deep audit regressions", () => {
       ["exchangeTokenForSession", authGateSrc.slice(exchangeStart, loginStart)],
       ["handleEmailSignIn", authGateSrc.slice(loginStart, googleStart)],
     ] as const) {
-      const fetchIdx = slice.indexOf("await fetch(");
-      const readJsonIdx = slice.indexOf("await readJsonWithAbortSignal(response, signal)");
-      const finallyIdx = slice.indexOf("} finally {");
-      const clearIdx = slice.indexOf("clearTimeout(timeoutId)");
-      const cleanupIdx = slice.indexOf("cleanup()", finallyIdx);
-      assert.ok(fetchIdx >= 0, `${label} must await fetch`);
-      assert.ok(readJsonIdx > fetchIdx, `${label} must parse JSON after fetch`);
-      assert.ok(finallyIdx > readJsonIdx, `${label} must keep finally after body parsing`);
-      assert.ok(clearIdx > finallyIdx, `${label} must clear timeout inside finally`);
-      assert.ok(cleanupIdx > finallyIdx, `${label} must cleanup linked signals inside finally`);
       assert.ok(
-        slice.includes("linkAbortSignals([controller.signal, leaseSignal])"),
-        `${label} must link timeout and leaseSignal`
+        slice.includes("await performSignInRequest("),
+        `${label} must delegate to performSignInRequest`
+      );
+      assert.ok(
+        slice.includes("timeoutMs: SIGN_IN_REQUEST_TIMEOUT_MS"),
+        `${label} must pass SIGN_IN_REQUEST_TIMEOUT_MS`
       );
     }
+
+    const barrierSrc = readRepoFile("src/lib/control-centre/session-barrier.ts");
+    const signInStart = barrierSrc.indexOf("export async function performSignInRequest(");
+    const signInEnd = barrierSrc.indexOf("export async function executeHeroSlideImageUpload(", signInStart);
+    assert.ok(signInStart >= 0 && signInEnd > signInStart);
+    const signInSlice = barrierSrc.slice(signInStart, signInEnd);
+    const fetchIdx = signInSlice.indexOf("await fetchImpl(");
+    const notifyIdx = signInSlice.indexOf('notifyCrossTabSessionChanged("signed_in", authFence)');
+    const readJsonIdx = signInSlice.indexOf("await readJsonWithAbortSignal(");
+    const finallyIdx = signInSlice.indexOf("} finally {");
+    const clearIdx = signInSlice.indexOf("clearTimeout(timeoutId)");
+    const cleanupIdx = signInSlice.indexOf("cleanup()", finallyIdx);
+    assert.ok(fetchIdx >= 0, "performSignInRequest must await fetchImpl");
+    assert.ok(notifyIdx > fetchIdx && notifyIdx < readJsonIdx, "performSignInRequest must notify signed_in before body read");
+    assert.ok(readJsonIdx > fetchIdx, "performSignInRequest must parse JSON after fetch");
+    assert.ok(finallyIdx > readJsonIdx, "performSignInRequest must keep finally after body parsing");
+    assert.ok(clearIdx > finallyIdx, "performSignInRequest must clear timeout inside finally");
+    assert.ok(cleanupIdx > finallyIdx, "performSignInRequest must cleanup linked signals inside finally");
+    assert.ok(
+      signInSlice.includes("linkAbortSignals([controller.signal, leaseSignal])"),
+      "performSignInRequest must link timeout and leaseSignal"
+    );
   });
 
   // Pass 8 Finding 1: Server-side session fencing & versioned cookies across suspended tabs
@@ -3391,13 +3419,14 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(barrierSrc.includes("epochAfter > epochBefore"));
     assert.ok(shellSrc.includes("options?.silentAuthProbe && !principalRef.current"));
 
-    // Verify AuthGate sends X-Laterbox-Auth-Fence, handles 409 stale_auth_fence, and notifies signed_in
+    // Verify AuthGate uses performSignInRequest (sending X-Laterbox-Auth-Fence and notifying signed_in) and handles 409 stale_auth_fence
     const authGateSrc = readRepoFile("src/components/control-centre/ControlCentreAuthGate.tsx");
-    assert.ok(authGateSrc.includes("ADMIN_AUTH_FENCE_HEADER"));
+    assert.ok(authGateSrc.includes("performSignInRequest"));
     assert.ok(authGateSrc.includes("handleStaleAuthFenceResponse"));
     assert.ok(authGateSrc.includes("advanceAuthFenceFloor"));
-    assert.ok(authGateSrc.includes('notifyCrossTabSessionChanged("signed_in"'));
     assert.ok(authGateSrc.includes("SessionAuthCoordinationUnavailableError"));
+    assert.ok(barrierSrc.includes("ADMIN_AUTH_FENCE_REQUEST_HEADER"));
+    assert.ok(barrierSrc.includes('notifyCrossTabSessionChanged("signed_in"'));
   });
 
   // Pass 9 Findings 1-3: Cross-tab verification gating, body timeout cancellation, post-body gen/epoch re-checks
@@ -3630,8 +3659,501 @@ describe("Control Centre deep audit regressions", () => {
     const uploadEnd = uiSrc.indexOf("function addFeaturedCard()", uploadStart);
     assert.ok(uploadStart >= 0 && uploadEnd > uploadStart);
     const uploadSlice = uiSrc.slice(uploadStart, uploadEnd);
-    const verifyIdx = uploadSlice.indexOf("await onEnsureSessionVerified()");
-    const fetchIdx = uploadSlice.indexOf('fetch("/api/admin/hero-assets"');
+    assert.ok(uploadSlice.includes("executeHeroSlideImageUpload("));
+    assert.ok(uploadSlice.includes("onBeginSessionScopedAction?.()"));
+    assert.ok(uploadSlice.includes("onEnsureSessionVerified"));
+
+    const barrierSrc = readRepoFile("src/lib/control-centre/session-barrier.ts");
+    const helperStart = barrierSrc.indexOf("export async function executeHeroSlideImageUpload(");
+    assert.ok(helperStart >= 0);
+    const helperSlice = barrierSrc.slice(helperStart);
+    const verifyIdx = helperSlice.indexOf("await options.onEnsureSessionVerified()");
+    const fetchIdx = helperSlice.indexOf('fetchImpl("/api/admin/hero-assets"');
     assert.ok(verifyIdx >= 0 && fetchIdx > verifyIdx);
+  });
+
+  // Pass 10 Finding 1: Pre-body-read header notification parity & same-tab BroadcastChannel echo suppression
+  it("notifies sibling tabs immediately on 2xx headers before body read and suppresses same-tab BroadcastChannel echoes", async () => {
+    const fakeLocks: SessionAuthLockManager = {
+      request: async (_name, _opts, cb) => cb(),
+    };
+
+    type BroadcastHandler = ((ev: MessageEvent) => void) | null;
+    const instances = new Set<{
+      name: string;
+      onmessage: BroadcastHandler;
+      closed: boolean;
+    }>();
+    const postedPayloads: unknown[] = [];
+    let onBroadcastPost: ((data: unknown) => void) | null = null;
+
+    class MockBroadcastChannel {
+      name: string;
+      onmessage: BroadcastHandler = null;
+      closed = false;
+      constructor(name: string) {
+        this.name = name;
+        instances.add(this);
+      }
+      postMessage(data: unknown) {
+        postedPayloads.push(data);
+        onBroadcastPost?.(data);
+        // Simulate BroadcastChannel echo to all open instances (including same-tab subscribers)
+        for (const inst of Array.from(instances)) {
+          if (!inst.closed && inst.name === this.name && inst !== this) {
+            inst.onmessage?.({ data } as MessageEvent);
+          }
+        }
+      }
+      close() {
+        this.closed = true;
+        instances.delete(this);
+      }
+    }
+
+    const globalAny = globalThis as unknown as { BroadcastChannel?: typeof BroadcastChannel };
+    const prevBc = globalAny.BroadcastChannel;
+    globalAny.BroadcastChannel = MockBroadcastChannel as unknown as typeof BroadcastChannel;
+
+    const received: Array<{ kind: string; version: number; sourceId?: string }> = [];
+    const unsubscribe = subscribeCrossTabSessionEvents((event) => {
+      received.push({ kind: event.kind, version: event.version, sourceId: event.sourceId });
+    });
+
+    try {
+      // 1. Same-tab notifyCrossTabSessionChanged must NOT echo back to same-tab subscriber
+      const baseEpoch = getCrossTabSessionEpoch();
+      const sameTabVersion = Math.max(baseEpoch + 100, Date.now() * 100 + 100);
+      notifyCrossTabSessionChanged("signed_in", sameTabVersion);
+      assert.equal(received.length, 0, "Expected same-tab BroadcastChannel echo to be suppressed");
+      const lastPosted = postedPayloads.at(-1) as { sourceId?: string; version?: number };
+      assert.equal(typeof lastPosted?.sourceId, "string");
+      assert.ok((lastPosted?.sourceId ?? "").length > 0);
+      assert.equal(lastPosted?.version, sameTabVersion);
+
+      // 2. External BroadcastChannel messages (different sourceId & untagged) DO deliver
+      const externalVersion = sameTabVersion + 10;
+      const untaggedVersion = externalVersion + 10;
+      for (const inst of instances) {
+        inst.onmessage?.({
+          data: {
+            kind: "signed_out",
+            version: externalVersion,
+            timestamp: Date.now(),
+            sourceId: "other-tab-id",
+          },
+        } as MessageEvent);
+        inst.onmessage?.({
+          data: {
+            kind: "signed_in",
+            version: untaggedVersion,
+            timestamp: Date.now(),
+          },
+        } as MessageEvent);
+      }
+      assert.equal(received.length, 2);
+      assert.deepEqual(received[0], {
+        kind: "signed_out",
+        version: externalVersion,
+        sourceId: "other-tab-id",
+      });
+      assert.deepEqual(received[1], {
+        kind: "signed_in",
+        version: untaggedVersion,
+        sourceId: undefined,
+      });
+
+      // 3. performSignInRequest emits signed_in IMMEDIATELY on 2xx headers BEFORE stalled body times out
+      postedPayloads.length = 0;
+      let signInBodyCancelled = false;
+      let signInBodyReadStarted = false;
+      let sawNotificationBeforeBodyTimeout = false;
+      onBroadcastPost = (data) => {
+        const ev = data as { kind?: string } | undefined;
+        if (ev?.kind === "signed_in" && !signInBodyReadStarted && !signInBodyCancelled) {
+          sawNotificationBeforeBodyTimeout = true;
+        }
+      };
+      const stalledSignInBody = new ReadableStream<Uint8Array>({
+        start() {},
+        cancel() {
+          signInBodyCancelled = true;
+        },
+      });
+      const origSignInGetReader = stalledSignInBody.getReader.bind(stalledSignInBody);
+      stalledSignInBody.getReader = (() => {
+        signInBodyReadStarted = true;
+        return origSignInGetReader();
+      }) as typeof stalledSignInBody.getReader;
+      const signInRes = await performSignInRequest(
+        "/api/auth/session",
+        { idToken: "tok", expiresHours: 8 },
+        {
+          locks: fakeLocks,
+          timeoutMs: 40,
+          fetchImpl: async (_input, init) => {
+            const hdrs = new Headers(init?.headers);
+            assert.ok(parseAuthFenceHeader(hdrs.get(ADMIN_AUTH_FENCE_HEADER)) !== null);
+            return new Response(stalledSignInBody, { status: 200 });
+          },
+        }
+      );
+      onBroadcastPost = null;
+      assert.equal(signInRes.response.status, 200);
+      assert.equal(signInRes.bodyReadInterrupted, true);
+      assert.equal(signInBodyCancelled, true);
+      assert.equal(sawNotificationBeforeBodyTimeout, true);
+      assert.equal(postedPayloads.length, 1);
+      assert.equal((postedPayloads[0] as { kind?: string; version?: number }).kind, "signed_in");
+      assert.equal(
+        (postedPayloads[0] as { kind?: string; version?: number }).version,
+        signInRes.authFence
+      );
+
+      // 4. performSignInRequest emits follow-up ONLY when sessionVersion > authFence
+      postedPayloads.length = 0;
+      let capturedHigherFence = 0;
+      const sameVerRes = await performSignInRequest(
+        "/api/auth/login",
+        { email: "a@b.com", password: "pw", expiresHours: 8 },
+        {
+          locks: fakeLocks,
+          timeoutMs: 500,
+          fetchImpl: async (_input, init) => {
+            const hdrs = new Headers(init?.headers);
+            const f = parseAuthFenceHeader(hdrs.get(ADMIN_AUTH_FENCE_HEADER))!;
+            return new Response(JSON.stringify({ sessionVersion: f }), { status: 200 });
+          },
+        }
+      );
+      assert.equal(sameVerRes.response.ok, true);
+      assert.equal(sameVerRes.bodyReadInterrupted, false);
+      assert.equal(postedPayloads.length, 1, "Must not double-broadcast identical sessionVersion");
+
+      postedPayloads.length = 0;
+      const higherVerRes = await performSignInRequest(
+        "/api/auth/login",
+        { email: "a@b.com", password: "pw", expiresHours: 8 },
+        {
+          locks: fakeLocks,
+          timeoutMs: 500,
+          fetchImpl: async (_input, init) => {
+            const hdrs = new Headers(init?.headers);
+            capturedHigherFence = parseAuthFenceHeader(hdrs.get(ADMIN_AUTH_FENCE_HEADER))!;
+            return new Response(JSON.stringify({ sessionVersion: capturedHigherFence + 25 }), {
+              status: 200,
+            });
+          },
+        }
+      );
+      assert.equal(higherVerRes.response.ok, true);
+      assert.equal(postedPayloads.length, 2);
+      assert.equal((postedPayloads[0] as { version?: number }).version, capturedHigherFence);
+      assert.equal((postedPayloads[1] as { version?: number }).version, capturedHigherFence + 25);
+
+      // 5. Non-2xx (e.g. 409 stale_auth_fence) does NOT emit signed_in
+      postedPayloads.length = 0;
+      const staleRes = await performSignInRequest(
+        "/api/auth/session",
+        { idToken: "tok", expiresHours: 8 },
+        {
+          locks: fakeLocks,
+          timeoutMs: 500,
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({ code: "stale_auth_fence", currentVersion: capturedHigherFence + 50 }),
+              { status: 409 }
+            ),
+        }
+      );
+      assert.equal(staleRes.response.status, 409);
+      assert.equal(staleRes.bodyReadInterrupted, false);
+      assert.equal((staleRes.data as { code?: string }).code, "stale_auth_fence");
+      assert.equal(postedPayloads.length, 0, "Non-2xx sign-in must not emit signed_in");
+
+      // 6. performSignOutRequest emits signed_out IMMEDIATELY on 2xx headers before stalled body times out
+      postedPayloads.length = 0;
+      let signOutBodyCancelled = false;
+      let signOutBodyReadStarted = false;
+      let sawSignOutBeforeBodyTimeout = false;
+      onBroadcastPost = (data) => {
+        const ev = data as { kind?: string } | undefined;
+        if (ev?.kind === "signed_out" && !signOutBodyReadStarted && !signOutBodyCancelled) {
+          sawSignOutBeforeBodyTimeout = true;
+        }
+      };
+      const stalledSignOutBody = new ReadableStream<Uint8Array>({
+        start() {},
+        cancel() {
+          signOutBodyCancelled = true;
+        },
+      });
+      const origSignOutGetReader = stalledSignOutBody.getReader.bind(stalledSignOutBody);
+      stalledSignOutBody.getReader = (() => {
+        signOutBodyReadStarted = true;
+        return origSignOutGetReader();
+      }) as typeof stalledSignOutBody.getReader;
+      const { promise: signOutPromise } = performSignOutRequest("/api/auth/session", {
+        locks: fakeLocks,
+        timeoutMs: 40,
+        fetchImpl: async () => new Response(stalledSignOutBody, { status: 200 }),
+      });
+      const signOutRes = await signOutPromise;
+      onBroadcastPost = null;
+      assert.equal(signOutRes.response.status, 200);
+      assert.equal(signOutRes.bodyReadInterrupted, true);
+      assert.equal(signOutBodyCancelled, true);
+      assert.equal(sawSignOutBeforeBodyTimeout, true);
+      assert.equal(postedPayloads.length, 1);
+      assert.equal((postedPayloads[0] as { kind?: string; version?: number }).kind, "signed_out");
+      assert.equal(
+        (postedPayloads[0] as { kind?: string; version?: number }).version,
+        signOutRes.authFence
+      );
+
+      // 7. handleSignOut avoids redundant signed_out broadcast when sessionVersion <= authFence
+      const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+      const soStart = shellSrc.indexOf("async function handleSignOut(");
+      const soEnd = shellSrc.indexOf("const effectiveLatestAndroidRelease", soStart);
+      assert.ok(soStart >= 0 && soEnd > soStart);
+      const soSlice = shellSrc.slice(soStart, soEnd);
+      assert.ok(soSlice.includes("if (sessionVersion > authFence)"));
+      const bodyIntBlockStart = soSlice.indexOf("if (resp.ok && bodyReadInterrupted)");
+      const bodyIntBlockEnd = soSlice.indexOf("if (!resp.ok)", bodyIntBlockStart);
+      assert.equal(
+        soSlice.slice(bodyIntBlockStart, bodyIntBlockEnd).includes("notifyCrossTabSessionChanged"),
+        false
+      );
+    } finally {
+      unsubscribe();
+      if (prevBc === undefined) {
+        delete globalAny.BroadcastChannel;
+      } else {
+        globalAny.BroadcastChannel = prevBc;
+      }
+    }
+  });
+
+  // Pass 10 Finding 2: Cross-tab session events during initial workspace load (principalRef.current === null)
+  it("handles cross-tab session events when principalRef.current is null and guards loadWorkspace epochs/UIDs", () => {
+    const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+
+    // 1. Subscription is NOT gated on principalRef.current and restarts interrupted initial loads
+    const subStart = shellSrc.indexOf("return subscribeCrossTabSessionEvents((event) => {");
+    const subEnd = shellSrc.indexOf("const triggerStatusRefresh = useCallback(", subStart);
+    assert.ok(subStart >= 0 && subEnd > subStart);
+    const subSlice = shellSrc.slice(subStart, subEnd);
+    assert.equal(subSlice.includes('&&\n        principalRef.current'), false);
+    assert.ok(subSlice.includes("const interruptedLoad = workspaceLoadInFlightRef.current;"));
+    assert.ok(subSlice.includes("workspaceLoadInFlightRef.current = null;"));
+    assert.ok(subSlice.includes("sessionGenerationRef.current += 1;"));
+    assert.ok(subSlice.includes("sessionAbortRef.current?.abort();"));
+    assert.ok(subSlice.includes("workspaceAbortRef.current?.abort();"));
+    assert.ok(subSlice.includes("workspaceReqSeqRef.current += 1;"));
+    assert.ok(subSlice.includes("resetInFlightOperationState();"));
+    assert.ok(subSlice.includes("authVerifyInFlightRef.current?.controller.abort("));
+    assert.ok(subSlice.includes("pendingCrossTabMessageRef.current = null;"));
+    assert.ok(subSlice.includes('setCrossTabSyncState("verified");'));
+    assert.ok(subSlice.includes("if (interruptedLoad !== null)"));
+    assert.ok(subSlice.includes("loadWorkspaceRef.current(interruptedLoad.withSpinner"));
+    assert.ok(subSlice.includes("reverifyAttempt: 0"));
+
+    // 2. loadWorkspace tracks in-flight load, guards epochAtStart across /me, Wave 1, Wave 2, catch,
+    //    guards UID mismatch, sets principalRef.current synchronously, and avoids premature finally clear
+    const lwStart = shellSrc.indexOf("const loadWorkspace = useCallback(");
+    const lwEnd = shellSrc.indexOf("loadWorkspaceRef.current = loadWorkspace;", lwStart);
+    assert.ok(lwStart >= 0 && lwEnd > lwStart);
+    const lwSlice = shellSrc.slice(lwStart, lwEnd);
+    assert.ok(lwSlice.includes("workspaceLoadInFlightRef.current = {"));
+    assert.ok(lwSlice.includes("const epochAtStart = getCrossTabSessionEpoch();"));
+    assert.ok(
+      (lwSlice.match(/getCrossTabSessionEpoch\(\) !== epochAtStart/g)?.length ?? 0) >= 4,
+      "Expected epochAtStart guard after /me, Wave 1, Wave 2, and auth error catch"
+    );
+    assert.ok(lwSlice.includes("reverifyAttempt < 3"));
+    assert.ok(lwSlice.includes("restarted = true;"));
+    assert.ok(lwSlice.includes("principalRef.current && principalRef.current.uid !== me.uid"));
+    assert.ok(lwSlice.includes("Signed in as a different administrator in another tab."));
+    assert.ok(lwSlice.includes("principalRef.current = me;"));
+    assert.ok(lwSlice.indexOf("principalRef.current = me;") < lwSlice.indexOf("setPrincipal(me);"));
+    assert.ok(lwSlice.includes("!restarted &&"));
+    assert.ok(lwSlice.includes("if (workspaceLoadInFlightRef.current?.seq === seq)"));
+  });
+
+  // Pass 10 Finding 3: End-to-end session-scoped hero image upload binding
+  it("binds hero slide image upload to initiating session generation and abort signal across all async stages", async () => {
+    const makeScope = () => {
+      let currentGen = 1;
+      const controller = new AbortController();
+      return {
+        rotate() {
+          currentGen += 1;
+          controller.abort(new DOMException("Session rotated", "AbortError"));
+        },
+        rotateOnly() {
+          currentGen += 1;
+        },
+        handle: {
+          sessionGen: 1,
+          signal: controller.signal,
+          isCurrent: () => currentGen === 1 && !controller.signal.aborted,
+        },
+      };
+    };
+    const file = new File(["img"], "banner.png", { type: "image/png" });
+
+    // 1. Session rotates during prepareFile -> skips verify, fetch, and onUploaded
+    {
+      const scope = makeScope();
+      let verifyCalled = false;
+      let fetchCalled = false;
+      let uploadedCalled = false;
+      const outcome = await executeHeroSlideImageUpload({
+        file,
+        onBeginSessionScopedAction: () => scope.handle,
+        prepareFile: async (f) => {
+          scope.rotate();
+          return f;
+        },
+        onEnsureSessionVerified: async () => {
+          verifyCalled = true;
+          return true;
+        },
+        fetchImpl: async () => {
+          fetchCalled = true;
+          return new Response("{}", { status: 200 });
+        },
+        onUploaded: () => {
+          uploadedCalled = true;
+        },
+      });
+      assert.deepEqual(outcome, { status: "stale" });
+      assert.equal(verifyCalled, false);
+      assert.equal(fetchCalled, false);
+      assert.equal(uploadedCalled, false);
+    }
+
+    // 2. Session rotates during onEnsureSessionVerified even when verify returns true for NEW session
+    {
+      const scope = makeScope();
+      let fetchCalled = false;
+      let uploadedCalled = false;
+      const outcome = await executeHeroSlideImageUpload({
+        file,
+        onBeginSessionScopedAction: () => scope.handle,
+        onEnsureSessionVerified: async () => {
+          scope.rotateOnly();
+          return true;
+        },
+        fetchImpl: async () => {
+          fetchCalled = true;
+          return new Response("{}", { status: 200 });
+        },
+        onUploaded: () => {
+          uploadedCalled = true;
+        },
+      });
+      assert.deepEqual(outcome, { status: "stale" });
+      assert.equal(fetchCalled, false);
+      assert.equal(uploadedCalled, false);
+    }
+
+    // 3. Session aborts during fetch -> signal is passed & forwarded, returns stale, no onUploaded
+    {
+      const scope = makeScope();
+      let uploadedCalled = false;
+      let sawSignal = false;
+      const outcome = await executeHeroSlideImageUpload({
+        file,
+        onBeginSessionScopedAction: () => scope.handle,
+        fetchImpl: async (_input, init) => {
+          sawSignal = init?.signal === scope.handle.signal;
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+            queueMicrotask(() => scope.rotate());
+          });
+        },
+        onUploaded: () => {
+          uploadedCalled = true;
+        },
+      });
+      assert.equal(sawSignal, true);
+      assert.deepEqual(outcome, { status: "stale" });
+      assert.equal(uploadedCalled, false);
+    }
+
+    // 4. Session aborts during stalled response body read -> body cancelled, returns stale, no onUploaded
+    {
+      const scope = makeScope();
+      let bodyCancelled = false;
+      let uploadedCalled = false;
+      const stalledBody = new ReadableStream<Uint8Array>({
+        start() {},
+        cancel() {
+          bodyCancelled = true;
+        },
+      });
+      const outcome = await executeHeroSlideImageUpload({
+        file,
+        onBeginSessionScopedAction: () => scope.handle,
+        fetchImpl: async () => {
+          queueMicrotask(() => scope.rotate());
+          return new Response(stalledBody, { status: 200 });
+        },
+        onUploaded: () => {
+          uploadedCalled = true;
+        },
+      });
+      assert.deepEqual(outcome, { status: "stale" });
+      assert.equal(bodyCancelled, true);
+      assert.equal(uploadedCalled, false);
+    }
+
+    // 5. Happy path delivers uploaded metadata and invokes onUploaded
+    {
+      const scope = makeScope();
+      let uploaded: { url: string; width?: number; height?: number; sizeBytes?: number } | null =
+        null;
+      const outcome = await executeHeroSlideImageUpload({
+        file,
+        onBeginSessionScopedAction: () => scope.handle,
+        onEnsureSessionVerified: async () => true,
+        fetchImpl: async (_input, init) => {
+          assert.equal(init?.signal, scope.handle.signal);
+          return new Response(
+            JSON.stringify({
+              url: "/config/v1/assets/hero_abcdef0123456789",
+              width: 1280,
+              height: 720,
+              sizeBytes: 123456,
+            }),
+            { status: 200 }
+          );
+        },
+        onUploaded: (meta) => {
+          uploaded = meta;
+        },
+      });
+      assert.deepEqual(outcome, {
+        status: "uploaded",
+        url: "/config/v1/assets/hero_abcdef0123456789",
+        width: 1280,
+        height: 720,
+        sizeBytes: 123456,
+      });
+      assert.deepEqual(uploaded, {
+        url: "/config/v1/assets/hero_abcdef0123456789",
+        width: 1280,
+        height: 720,
+        sizeBytes: 123456,
+      });
+    }
+
+    // 6. ControlCentreShell passes beginSessionScopedAction to UiConfigurationSection
+    const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+    assert.ok(shellSrc.includes("const beginSessionScopedAction = useCallback("));
+    assert.ok(shellSrc.includes("onBeginSessionScopedAction={beginSessionScopedAction}"));
   });
 });

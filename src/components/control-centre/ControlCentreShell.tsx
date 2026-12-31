@@ -99,9 +99,11 @@ import { signOutFirebaseClient } from "@/lib/control-centre/firebase-client";
 import {
   advanceAuthFenceFloor,
   type CrossTabSessionSyncState,
+  getCrossTabSessionEpoch,
   notifyCrossTabSessionChanged,
   performSignOutRequest,
   SessionAuthCoordinationUnavailableError,
+  type SessionScopedActionHandle,
   SIGN_OUT_REQUEST_TIMEOUT_MS,
   subscribeCrossTabSessionEvents,
   verifyControlCentreSession,
@@ -507,6 +509,16 @@ export function ControlCentreShell({
     return sessionAbortRef.current.signal;
   }, []);
 
+  const beginSessionScopedAction = useCallback((): SessionScopedActionHandle => {
+    const sessionGen = sessionGenerationRef.current;
+    const signal = getSessionAbortSignal();
+    return {
+      sessionGen,
+      signal,
+      isCurrent: () => sessionGenerationRef.current === sessionGen && !signal.aborted,
+    };
+  }, [getSessionAbortSignal]);
+
   useEffect(() => {
     principalRef.current = principal;
   }, [principal]);
@@ -529,6 +541,26 @@ export function ControlCentreShell({
   const staleWorkspaceKeyRef = useRef<string | null>(null);
   const workspaceReqSeqRef = useRef<number>(0);
   const workspaceAbortRef = useRef<AbortController | null>(null);
+  const workspaceLoadInFlightRef = useRef<{
+    seq: number;
+    gen: number;
+    withSpinner: boolean;
+    options?: {
+      silentAuthProbe?: boolean;
+      discardLocalDraft?: boolean;
+      reverifyAttempt?: number;
+    };
+  } | null>(null);
+  const loadWorkspaceRef = useRef<
+    (
+      withSpinner?: boolean,
+      options?: {
+        silentAuthProbe?: boolean;
+        discardLocalDraft?: boolean;
+        reverifyAttempt?: number;
+      }
+    ) => Promise<void>
+  >(async () => {});
   const openPublishInFlightRef = useRef<boolean>(false);
   const backGuardActiveRef = useRef(false);
   const pendingBackBypassRef = useRef<{ expiresAt: number } | null>(null);
@@ -564,6 +596,7 @@ export function ControlCentreShell({
     workspaceReqSeqRef.current += 1;
     workspaceAbortRef.current?.abort();
     workspaceAbortRef.current = null;
+    workspaceLoadInFlightRef.current = null;
     analyticsReqSeqRef.current += 1;
     analyticsAbortRef.current?.abort();
     analyticsAbortRef.current = null;
@@ -897,30 +930,60 @@ export function ControlCentreShell({
     [ensureSessionVerified]
   );
 
+  const triggerCrossTabReverify = useCallback(
+    (eventMessage: string, eventKind?: "signed_in" | "signed_out") => {
+      sessionGenerationRef.current += 1;
+      const nextGen = sessionGenerationRef.current;
+      sessionAbortRef.current?.abort();
+      sessionAbortRef.current = new AbortController();
+      resetInFlightOperationState();
+      pendingCrossTabMessageRef.current = eventMessage;
+      setCrossTabSyncState("verifying");
+      void verifySessionPrincipal(eventMessage, nextGen, {
+        source: "cross_tab",
+        eventKind,
+      });
+    },
+    [resetInFlightOperationState, setCrossTabSyncState, verifySessionPrincipal]
+  );
+
   useEffect(() => {
     return subscribeCrossTabSessionEvents((event) => {
-      if (
-        (event.kind === "signed_in" || event.kind === "signed_out") &&
-        principalRef.current
-      ) {
+      if (event.kind === "signed_in" || event.kind === "signed_out") {
+        const interruptedLoad = workspaceLoadInFlightRef.current;
+        workspaceLoadInFlightRef.current = null;
+        if (principalRef.current && (!interruptedLoad || publishedRef.current)) {
+          const eventMessage =
+            event.kind === "signed_out"
+              ? "Signed out in another tab."
+              : "Signed in as a different administrator in another tab.";
+          triggerCrossTabReverify(eventMessage, event.kind);
+          return;
+        }
+        principalRef.current = null;
+        setPrincipal(null);
         sessionGenerationRef.current += 1;
-        const nextGen = sessionGenerationRef.current;
         sessionAbortRef.current?.abort();
         sessionAbortRef.current = new AbortController();
+        workspaceAbortRef.current?.abort();
+        workspaceAbortRef.current = null;
+        workspaceReqSeqRef.current += 1;
         resetInFlightOperationState();
-        const eventMessage =
-          event.kind === "signed_out"
-            ? "Signed out in another tab."
-            : "Signed in as a different administrator in another tab.";
-        pendingCrossTabMessageRef.current = eventMessage;
-        setCrossTabSyncState("verifying");
-        void verifySessionPrincipal(eventMessage, nextGen, {
-          source: "cross_tab",
-          eventKind: event.kind,
-        });
+        authVerifyInFlightRef.current?.controller.abort(
+          new DOMException("Superseded by cross-tab session change.", "AbortError")
+        );
+        pendingCrossTabMessageRef.current = null;
+        setCrossTabSyncState("verified");
+        if (interruptedLoad !== null) {
+          setCheckingAuth(true);
+          void loadWorkspaceRef.current(interruptedLoad.withSpinner, {
+            ...interruptedLoad.options,
+            reverifyAttempt: 0,
+          });
+        }
       }
     });
-  }, [resetInFlightOperationState, setCrossTabSyncState, verifySessionPrincipal]);
+  }, [resetInFlightOperationState, setCrossTabSyncState, triggerCrossTabReverify]);
 
   const triggerStatusRefresh = useCallback(
     async (range: StatusRange, force = false, silent = false) => {
@@ -1601,7 +1664,11 @@ export function ControlCentreShell({
   const loadWorkspace = useCallback(
     async (
       withSpinner = false,
-      options?: { silentAuthProbe?: boolean; discardLocalDraft?: boolean }
+      options?: {
+        silentAuthProbe?: boolean;
+        discardLocalDraft?: boolean;
+        reverifyAttempt?: number;
+      }
     ) => {
       if (principalRef.current && crossTabSessionSyncStateRef.current !== "verified") {
         const verified = await ensureSessionVerified();
@@ -1618,12 +1685,21 @@ export function ControlCentreShell({
       );
       const hasPendingConflictsAtStart = unresolvedRebaseConflictsRef.current.length > 0;
       const discardLocalDraft = Boolean(options?.discardLocalDraft);
+      const reverifyAttempt = options?.reverifyAttempt ?? 0;
       const { controller, cleanup } = createLinkedAbortController(getSessionAbortSignal());
       workspaceAbortRef.current = controller;
+      workspaceLoadInFlightRef.current = {
+        seq,
+        gen: reqSessionGen,
+        withSpinner,
+        options,
+      };
       const signal = controller.signal;
+      let restarted = false;
 
       if (withSpinner) setLoadingWorkspace(true);
       setReleasesLoading(true);
+      const epochAtStart = getCrossTabSessionEpoch();
       try {
         const me = await verifiedAdminFetch<AdminPrincipal>("me", { signal });
         if (
@@ -1633,9 +1709,35 @@ export function ControlCentreShell({
         ) {
           return;
         }
+        if (getCrossTabSessionEpoch() !== epochAtStart) {
+          if (principalRef.current) {
+            triggerCrossTabReverify(
+              pendingCrossTabMessageRef.current ??
+                "Your administrator session changed in another tab. Please sign in again."
+            );
+          } else if (reverifyAttempt < 3) {
+            restarted = true;
+            void loadWorkspaceRef.current(withSpinner, {
+              ...options,
+              reverifyAttempt: reverifyAttempt + 1,
+            });
+          } else {
+            clearSessionAndWorkspace(
+              "Your administrator session changed repeatedly in another tab. Please sign in again."
+            );
+          }
+          return;
+        }
+        if (principalRef.current && principalRef.current.uid !== me.uid) {
+          clearSessionAndWorkspace(
+            "Signed in as a different administrator in another tab."
+          );
+          return;
+        }
 
         const staleKey = `laterbox-cc-stale-workspace-v1:${me.uid}`;
         staleWorkspaceKeyRef.current = staleKey;
+        principalRef.current = me;
         setPrincipal(me);
 
         // Wave 1: Load core workspace state first so UI renders immediately without competing with secondary lists/releases.
@@ -1649,6 +1751,29 @@ export function ControlCentreShell({
           sessionGenerationRef.current !== reqSessionGen ||
           signal.aborted
         ) {
+          return;
+        }
+        if (getCrossTabSessionEpoch() !== epochAtStart) {
+          if (principalRef.current && publishedRef.current) {
+            triggerCrossTabReverify(
+              pendingCrossTabMessageRef.current ??
+                "Your administrator session changed in another tab. Please sign in again."
+            );
+          } else {
+            principalRef.current = null;
+            setPrincipal(null);
+            if (reverifyAttempt < 3) {
+              restarted = true;
+              void loadWorkspaceRef.current(withSpinner, {
+                ...options,
+                reverifyAttempt: reverifyAttempt + 1,
+              });
+            } else {
+              clearSessionAndWorkspace(
+                "Your administrator session changed repeatedly in another tab. Please sign in again."
+              );
+            }
+          }
           return;
         }
 
@@ -1774,6 +1899,29 @@ export function ControlCentreShell({
         ) {
           return;
         }
+        if (getCrossTabSessionEpoch() !== epochAtStart) {
+          if (principalRef.current && publishedRef.current) {
+            triggerCrossTabReverify(
+              pendingCrossTabMessageRef.current ??
+                "Your administrator session changed in another tab. Please sign in again."
+            );
+          } else {
+            principalRef.current = null;
+            setPrincipal(null);
+            if (reverifyAttempt < 3) {
+              restarted = true;
+              void loadWorkspaceRef.current(withSpinner, {
+                ...options,
+                reverifyAttempt: reverifyAttempt + 1,
+              });
+            } else {
+              clearSessionAndWorkspace(
+                "Your administrator session changed repeatedly in another tab. Please sign in again."
+              );
+            }
+          }
+          return;
+        }
 
         const wave2AuthFailure =
           [revRes, audRes].find(
@@ -1858,9 +2006,23 @@ export function ControlCentreShell({
         if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
         const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
         if (normalized.isAuthError) {
-          // Only the initial unauthenticated mount probe clears directly without re-probing /api/admin/me;
-          // post-login verification and mid-session reloads verify the live session first.
-          if (options?.silentAuthProbe && !principalRef.current) {
+          if (getCrossTabSessionEpoch() !== epochAtStart) {
+            if (principalRef.current) {
+              triggerCrossTabReverify(normalized.message);
+            } else if (reverifyAttempt < 3) {
+              restarted = true;
+              void loadWorkspaceRef.current(withSpinner, {
+                ...options,
+                reverifyAttempt: reverifyAttempt + 1,
+              });
+            } else {
+              clearSessionAndWorkspace(
+                "Your administrator session changed repeatedly in another tab. Please sign in again."
+              );
+            }
+          } else if (options?.silentAuthProbe && !principalRef.current) {
+            // Only the initial unauthenticated mount probe clears directly without re-probing /api/admin/me;
+            // post-login verification and mid-session reloads verify the live session first.
             clearSessionAndWorkspace(null);
           } else {
             void handleVerifiedAuthError(normalized.message, reqSessionGen, {
@@ -1876,7 +2038,11 @@ export function ControlCentreShell({
         }
       } finally {
         cleanup();
+        if (workspaceLoadInFlightRef.current?.seq === seq) {
+          workspaceLoadInFlightRef.current = null;
+        }
         if (
+          !restarted &&
           seq === workspaceReqSeqRef.current &&
           sessionGenerationRef.current === reqSessionGen
         ) {
@@ -1889,8 +2055,12 @@ export function ControlCentreShell({
         }
       }
     },
-    [clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal, ensureSessionVerified, verifiedAdminFetch]
+    [clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal, ensureSessionVerified, verifiedAdminFetch, triggerCrossTabReverify]
   );
+
+  useEffect(() => {
+    loadWorkspaceRef.current = loadWorkspace;
+  }, [loadWorkspace]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -2978,7 +3148,6 @@ export function ControlCentreShell({
       }
       if (resp.ok && bodyReadInterrupted) {
         await signOutFirebaseClient().catch(() => {});
-        notifyCrossTabSessionChanged("signed_out", authFence);
         if (sessionGenerationRef.current !== reqSessionGen) return;
         clearSessionAndWorkspace(
           "Signed out of this browser, but the server confirmation was interrupted before completing."
@@ -3007,7 +3176,9 @@ export function ControlCentreShell({
         body.sessionVersion > 0
           ? body.sessionVersion
           : authFence;
-      notifyCrossTabSessionChanged("signed_out", sessionVersion);
+      if (sessionVersion > authFence) {
+        notifyCrossTabSessionChanged("signed_out", sessionVersion);
+      }
       if (sessionGenerationRef.current !== reqSessionGen) return;
       const message =
         revokeTokens && body.revoked === false
@@ -3735,6 +3906,7 @@ export function ControlCentreShell({
                   fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
                   onEnsureSessionVerified={ensureSessionVerified}
+                  onBeginSessionScopedAction={beginSessionScopedAction}
                 />
               )}
 

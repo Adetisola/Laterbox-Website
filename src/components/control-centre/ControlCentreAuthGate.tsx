@@ -5,7 +5,6 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { LaterboxBrandMark } from "@/components/control-centre/ui/LaterboxBrandMark";
 import { AlertBanner, FormField, inputClassName } from "@/components/control-centre/ui/AdminPrimitives";
 import {
-  ADMIN_AUTH_FENCE_HEADER,
   isFirebaseNetworkAuthError,
   isPlainJsonRecord,
 } from "@/lib/control-centre/bff-helpers";
@@ -18,10 +17,7 @@ import {
   SIGN_IN_REQUEST_TIMEOUT_MS,
   SessionAuthCoordinationUnavailableError,
   advanceAuthFenceFloor,
-  linkAbortSignals,
-  notifyCrossTabSessionChanged,
-  readJsonWithAbortSignal,
-  runSignInWithSessionBarrier,
+  performSignInRequest,
 } from "@/lib/control-centre/session-barrier";
 
 function formatSignInError(err: unknown, fallback: string): string {
@@ -54,18 +50,6 @@ function handleStaleAuthFenceResponse(res: Response, data: unknown): void {
   }
 }
 
-function extractSessionVersion(data: unknown, fallback: number): number {
-  if (
-    isPlainJsonRecord(data) &&
-    typeof data.sessionVersion === "number" &&
-    Number.isSafeInteger(data.sessionVersion) &&
-    data.sessionVersion > 0
-  ) {
-    return data.sessionVersion;
-  }
-  return fallback;
-}
-
 interface ControlCentreAuthGateProps {
   onAuthenticated: () => Promise<void> | void;
   externalError?: string | null;
@@ -82,47 +66,24 @@ export function ControlCentreAuthGate({
   const firebaseStatus = getFirebaseWebConfigStatus();
 
   async function exchangeTokenForSession(idToken: string) {
-    const { res, data, authFence } = await runSignInWithSessionBarrier(async (leaseSignal, authFence) => {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => {
-        controller.abort(
-          new DOMException("Sign-in request timed out. Please try again.", "TimeoutError")
-        );
-      }, SIGN_IN_REQUEST_TIMEOUT_MS);
-      const { signal, cleanup } = linkAbortSignals([controller.signal, leaseSignal]);
-      try {
-        if (signal.aborted) {
-          throw (
-            signal.reason ??
-            new DOMException("Sign-in request was interrupted. Please try again.", "AbortError")
-          );
-        }
-        const response = await fetch("/api/auth/session", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            [ADMIN_AUTH_FENCE_HEADER]: String(authFence),
-          },
-          body: JSON.stringify({ idToken, expiresHours: 8 }),
-          signal,
-        });
-        const payload = await readJsonWithAbortSignal(response, signal);
-        return { res: response, data: payload, authFence };
-      } finally {
-        cleanup();
-        clearTimeout(timeoutId);
-      }
-    });
+    const { response: res, data, bodyReadInterrupted } = await performSignInRequest(
+      "/api/auth/session",
+      { idToken, expiresHours: 8 },
+      { timeoutMs: SIGN_IN_REQUEST_TIMEOUT_MS }
+    );
     if (!res.ok) {
-      handleStaleAuthFenceResponse(res, data);
+      if (!bodyReadInterrupted) {
+        handleStaleAuthFenceResponse(res, data);
+      }
       const normalized = normalizeAdminApiError(
         res.status,
         data,
-        "Your account is not authorized for Control Centre access."
+        bodyReadInterrupted
+          ? "Sign-in response was interrupted. Please try again."
+          : "Your account is not authorized for Control Centre access."
       );
       throw new Error(normalized.message);
     }
-    notifyCrossTabSessionChanged("signed_in", extractSessionVersion(data, authFence));
     await onAuthenticated();
   }
 
@@ -131,51 +92,28 @@ export function ControlCentreAuthGate({
     setError(null);
     setSubmitting(true);
     try {
-      const { res, data, authFence } = await runSignInWithSessionBarrier(async (leaseSignal, authFence) => {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => {
-          controller.abort(
-            new DOMException("Sign-in request timed out. Please try again.", "TimeoutError")
-          );
-        }, SIGN_IN_REQUEST_TIMEOUT_MS);
-        const { signal, cleanup } = linkAbortSignals([controller.signal, leaseSignal]);
-        try {
-          if (signal.aborted) {
-            throw (
-              signal.reason ??
-              new DOMException("Sign-in request was interrupted. Please try again.", "AbortError")
-            );
-          }
-          const response = await fetch("/api/auth/login", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              [ADMIN_AUTH_FENCE_HEADER]: String(authFence),
-            },
-            body: JSON.stringify({
-              email: email.trim(),
-              password,
-              expiresHours: 8,
-            }),
-            signal,
-          });
-          const payload = await readJsonWithAbortSignal(response, signal);
-          return { res: response, data: payload, authFence };
-        } finally {
-          cleanup();
-          clearTimeout(timeoutId);
-        }
-      });
+      const { response: res, data, bodyReadInterrupted } = await performSignInRequest(
+        "/api/auth/login",
+        {
+          email: email.trim(),
+          password,
+          expiresHours: 8,
+        },
+        { timeoutMs: SIGN_IN_REQUEST_TIMEOUT_MS }
+      );
       if (!res.ok) {
-        handleStaleAuthFenceResponse(res, data);
+        if (!bodyReadInterrupted) {
+          handleStaleAuthFenceResponse(res, data);
+        }
         const normalized = normalizeAdminApiError(
           res.status,
           data,
-          "Sign-in failed."
+          bodyReadInterrupted
+            ? "Sign-in response was interrupted. Please try again."
+            : "Sign-in failed."
         );
         throw new Error(normalized.message);
       }
-      notifyCrossTabSessionChanged("signed_in", extractSessionVersion(data, authFence));
       await onAuthenticated();
     } catch (err) {
       setError(formatSignInError(err, "Sign-in failed."));
