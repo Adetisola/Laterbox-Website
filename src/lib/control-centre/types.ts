@@ -59,6 +59,7 @@ export interface VersionPolicy {
   enforcementMode?: VersionEnforcementMode;
   minimumSupportedTag?: string;
   recommendedTag: string;
+  recommendLatestRelease?: boolean;
   updateMessage: string;
 }
 

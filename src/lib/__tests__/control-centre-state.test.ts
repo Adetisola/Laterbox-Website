@@ -466,6 +466,13 @@ test("version-policy mode transitions clear stale fields in disabled, preserve i
   assert.equal(monitorRecOff.recommendedVersionCode, 0);
   assert.equal(monitorRecOff.recommendedTag, "");
 
+  const auto = { ...monitor, recommendLatestRelease: true };
+  assert.deepEqual(validateVersionPolicyInline(auto, releases), []);
+  assert.equal(applyMonitorRecommendationToggle(auto, false, releases, latest).recommendLatestRelease, false);
+  const enforceFromAuto = applyVersionPolicyModeSelection(auto, "enforce", releases, latest);
+  assert.equal(enforceFromAuto.recommendLatestRelease, false);
+  assert.equal(enforceFromAuto.recommendedVersionCode, 205);
+
   // Switch to enforce: requires min & rec; recommendation toggle cannot turn off
   const enforce = applyVersionPolicyModeSelection(monitorRecOff, "enforce", releases, latest);
   assert.equal(enforce.enforcementMode, "enforce");

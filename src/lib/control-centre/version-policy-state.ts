@@ -74,6 +74,7 @@ export function applyVersionPolicyModeSelection(
       enforcementEnabled: false,
       minimumSupportedVersionCode: 0,
       minimumSupportedTag: "",
+      recommendLatestRelease: false,
       recommendedVersionCode: 0,
       recommendedTag: "",
     };
@@ -152,6 +153,7 @@ export function applyVersionPolicyModeSelection(
   return {
     ...prev,
     enforcementMode: "enforce",
+    recommendLatestRelease: false,
     enforcementEnabled: true,
     minimumSupportedVersionCode: minCode,
     minimumSupportedTag: minTag,
@@ -173,6 +175,7 @@ export function applyMonitorRecommendationToggle(
   if (!enabled) {
     return {
       ...prev,
+      recommendLatestRelease: false,
       recommendedVersionCode: 0,
       recommendedTag: "",
     };
@@ -182,6 +185,7 @@ export function applyMonitorRecommendationToggle(
   const preferred = pickDefaultRelease(production, latestRelease, minFloor);
   return {
     ...prev,
+    recommendLatestRelease: preferred.versionCode <= 0,
     recommendedVersionCode: preferred.versionCode,
     recommendedTag: preferred.tagName,
   };

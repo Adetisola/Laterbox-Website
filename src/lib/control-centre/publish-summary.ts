@@ -266,6 +266,7 @@ export function summarizePendingConfigChanges(
     const minLabel = vp.minimumSupportedTag
       ? `${vp.minimumSupportedTag} (Build ${vp.minimumSupportedVersionCode})`
       : `Build ${vp.minimumSupportedVersionCode}`;
+    const auto = mode === "monitor" && vp.recommendLatestRelease;
     const recLabel = vp.recommendedTag
       ? `${vp.recommendedTag} (Build ${vp.recommendedVersionCode})`
       : `Build ${vp.recommendedVersionCode}`;
@@ -281,7 +282,7 @@ export function summarizePendingConfigChanges(
       items.push({
         category: "App Version",
         title: `Monitoring minimum app version ${vp.minimumSupportedTag || `Build ${vp.minimumSupportedVersionCode}`}`,
-        effect: `Logs compatibility telemetry against ${minLabel} without blocking older installs.${vp.recommendedVersionCode > 0 ? ` Older builds see a dismissible Update Available modal for ${recLabel}.` : " Update prompts are turned off."}`,
+        effect: `Logs compatibility telemetry against ${minLabel} without blocking older installs.${auto ? " Older builds see the standard Update Available prompt for the latest production release." : vp.recommendedVersionCode > 0 ? ` Older builds see a dismissible Update Available modal for ${recLabel}.` : " Update prompts are turned off."}`,
         tone: "warning",
       });
     } else {

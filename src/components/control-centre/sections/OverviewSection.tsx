@@ -679,7 +679,9 @@ export function OverviewSection({
               (overview.versionPolicy.enforcementMode || (overview.versionPolicy.enforcementEnabled ? "enforce" : "disabled")) === "enforce"
                 ? `Blocking below min (HTTP 426) + required update to ${overview.versionPolicy.recommendedTag || "recommended release"}`
                 : overview.versionPolicy.enforcementMode === "monitor"
-                ? overview.versionPolicy.recommendedVersionCode > 0
+                ? overview.versionPolicy.recommendLatestRelease
+                  ? "Monitoring compatibility; dismissible update prompt follows the latest production release"
+                  : overview.versionPolicy.recommendedVersionCode > 0
                   ? `Monitoring compatibility; dismissible Update Available prompt for ${overview.versionPolicy.recommendedTag || "recommended release"}`
                   : "Monitoring older builds without blocking or prompting"
                 : "All versions allowed; update prompts off"

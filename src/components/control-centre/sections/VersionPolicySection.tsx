@@ -75,9 +75,10 @@ export function VersionPolicySection({
   const modeErr = fieldErrors["versionPolicy.enforcementMode"];
 
   const effectiveMode: VersionEnforcementMode = resolveEffectiveVersionMode(vp);
+  const autoRecommendation = effectiveMode === "monitor" && vp.recommendLatestRelease === true;
   const recommendationEnabled =
     effectiveMode === "enforce" ||
-    (effectiveMode === "monitor" && vp.recommendedVersionCode > 0);
+    (effectiveMode === "monitor" && (autoRecommendation || vp.recommendedVersionCode > 0));
 
   const matchedMinRelease = findReleaseByVersionCode(
     productionReleases,
@@ -94,9 +95,10 @@ export function VersionPolicySection({
       : "";
 
   const selectedRecValue =
-    effectiveMode !== "disabled" && vp.recommendedVersionCode > 0
-      ? String(vp.recommendedVersionCode)
-      : "";
+    autoRecommendation ? "auto" :
+      effectiveMode !== "disabled" && vp.recommendedVersionCode > 0
+        ? String(vp.recommendedVersionCode)
+        : "";
 
   const latestVerifiedCode =
     latestAndroidRelease.versionCode !== null && latestAndroidRelease.versionCode > 0
@@ -122,7 +124,7 @@ export function VersionPolicySection({
       ? `Build ${vp.minimumSupportedVersionCode}`
       : "None selected");
 
-  const recTagDisplay =
+  const recTagDisplay = autoRecommendation ? "Auto · Latest production release" :
     matchedRecRelease?.tagName ||
     vp.recommendedTag ||
     (vp.recommendedVersionCode > 0
@@ -203,7 +205,7 @@ export function VersionPolicySection({
               Recommended Release
             </p>
             <p className="mt-1 text-base font-semibold text-[var(--text-primary)] break-words">
-              {effectiveMode !== "disabled" && vp.recommendedVersionCode > 0
+              {recommendationEnabled
                 ? recTagDisplay
                 : "Off"}
             </p>
@@ -212,7 +214,7 @@ export function VersionPolicySection({
                 ? "No update modal is shown."
                 : effectiveMode === "enforce"
                 ? "Builds below this release see a non-dismissible Update Required modal targeting this build."
-                : vp.recommendedVersionCode > 0
+                : recommendationEnabled
                 ? "Builds below this release see a dismissible Update Available modal targeting this build."
                 : "Update recommendation prompt is switched off."}
             </p>
@@ -422,7 +424,7 @@ export function VersionPolicySection({
                     helperText={
                       effectiveMode === "enforce"
                         ? "Target release installed by the non-dismissible Update Required modal for builds below this version."
-                        : "Target release installed by the dismissible Update Available modal."
+                        : "Choose a specific version or follow the latest production release automatically."
                     }
                     error={recErr}
                   >
@@ -433,7 +435,8 @@ export function VersionPolicySection({
                       placeholder="Select published production release…"
                       hasError={Boolean(recErr)}
                       options={[
-                        ...(selectedRecValue !== "" &&
+                        ...(effectiveMode === "monitor" ? [{ value: "auto", label: "Auto · Latest production release" }] : []),
+                        ...(selectedRecValue !== "" && selectedRecValue !== "auto" &&
                         !findReleaseByVersionCode(productionReleases, Number(selectedRecValue))
                           ? [
                               {
@@ -454,6 +457,7 @@ export function VersionPolicySection({
                           ...prev,
                           versionPolicy: {
                             ...prev.versionPolicy,
+                            recommendLatestRelease: val === "auto",
                             recommendedVersionCode: chosenCode,
                             recommendedTag: rel ? rel.tagName : "",
                           },
@@ -464,7 +468,10 @@ export function VersionPolicySection({
                 )}
               </div>
 
-              {recommendationEnabled && (
+              {autoRecommendation && (
+                <p className="text-sm text-[var(--text-secondary)]">Older builds see the standard Update Available message when a new production release is ready.</p>
+              )}
+              {recommendationEnabled && !autoRecommendation && (
                 <FormField
                   label="Update prompt message (optional)"
                   htmlFor="field-versionPolicy.updateMessage"
@@ -569,7 +576,7 @@ export function VersionPolicySection({
               </div>
               <div>
                 <span className="text-[var(--text-tertiary)]">Rec Build:</span>{" "}
-                {vp.recommendedVersionCode}
+                {autoRecommendation ? "Auto" : vp.recommendedVersionCode}
               </div>
               <div>
                 <span className="text-[var(--text-tertiary)]">Rec Tag:</span>{" "}
