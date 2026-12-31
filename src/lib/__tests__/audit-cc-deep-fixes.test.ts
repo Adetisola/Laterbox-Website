@@ -21,13 +21,17 @@ import {
   stripOrderConflictSuffix,
 } from "../control-centre/editing-state.ts";
 import {
+  IDB_OPEN_TIMEOUT_MS,
   SESSION_AUTH_LOCK_DB_NAME,
   SESSION_AUTH_LOCK_KEY,
   SESSION_AUTH_LOCK_NAME,
   SESSION_AUTH_LOCK_STORE_NAME,
   SIGN_IN_REQUEST_TIMEOUT_MS,
   hasPendingSignOut,
+  openSessionAuthLeaseDb,
   performSignOutRequest,
+  readJsonWithAbortSignal,
+  linkAbortSignals,
   runSignInWithSessionBarrier,
   trackPendingSignOut,
   waitForPendingSignOut,
@@ -2217,15 +2221,426 @@ describe("Control Centre deep audit regressions", () => {
     const exchangeSlice = authGateSrc.slice(exchangeStart, loginStart);
     assert.ok(exchangeSlice.includes("new AbortController()"));
     assert.ok(exchangeSlice.includes("SIGN_IN_REQUEST_TIMEOUT_MS"));
-    assert.ok(exchangeSlice.includes("signal: controller.signal"));
+    assert.ok(exchangeSlice.includes("linkAbortSignals([controller.signal, leaseSignal])"));
+    assert.ok(exchangeSlice.includes("readJsonWithAbortSignal(response, signal)"));
     assert.ok(exchangeSlice.includes("clearTimeout(timeoutId)"));
     assert.ok(exchangeSlice.includes('fetch("/api/auth/session"'));
 
     const loginSlice = authGateSrc.slice(loginStart, googleStart);
     assert.ok(loginSlice.includes("new AbortController()"));
     assert.ok(loginSlice.includes("SIGN_IN_REQUEST_TIMEOUT_MS"));
-    assert.ok(loginSlice.includes("signal: controller.signal"));
+    assert.ok(loginSlice.includes("linkAbortSignals([controller.signal, leaseSignal])"));
+    assert.ok(loginSlice.includes("readJsonWithAbortSignal(response, signal)"));
     assert.ok(loginSlice.includes("clearTimeout(timeoutId)"));
     assert.ok(loginSlice.includes('fetch("/api/auth/login"'));
+  });
+
+  // Pass 7 Finding 1: Admin proxy routes must never clear the shared session cookie on upstream 401
+  it("keeps admin proxy routes from emitting Set-Cookie on upstream 401", () => {
+    const adminRouteFiles = [
+      "src/app/api/admin/[...path]/route.ts",
+      "src/app/api/admin/hero-assets/route.ts",
+    ];
+    for (const relPath of adminRouteFiles) {
+      const src = readRepoFile(relPath);
+      assert.equal(
+        src.includes("buildClearSessionCookieHeader"),
+        false,
+        `${relPath} must not reference buildClearSessionCookieHeader`
+      );
+      assert.equal(
+        src.includes("Set-Cookie"),
+        false,
+        `${relPath} must not emit Set-Cookie headers`
+      );
+    }
+
+    // Confirm explicit DELETE /api/auth/session still clears the session cookie
+    const sessionRouteSrc = readRepoFile("src/app/api/auth/session/route.ts");
+    const deleteStart = sessionRouteSrc.indexOf("export async function DELETE(");
+    assert.ok(deleteStart >= 0);
+    assert.ok(sessionRouteSrc.slice(deleteStart).includes("buildClearSessionCookieHeader"));
+  });
+
+  // Pass 7 Finding 2: Fallback lease fails closed on renewal failure or clock jump past leaseExpiresAt
+  it("aborts leaseSignal and fails closed when fallback lease is lost or expires", async () => {
+    const makeStore = (overrides?: Partial<SessionAuthLeaseStore>): {
+      store: SessionAuthLeaseStore;
+      records: Map<string, SessionAuthLeaseRecord>;
+      getRenewCalls: () => number;
+    } => {
+      const records = new Map<string, SessionAuthLeaseRecord>();
+      let renewCalls = 0;
+      const store: SessionAuthLeaseStore = {
+        tryAcquire: async (key, owner, expiresAt, now) => {
+          const existing = records.get(key) ?? null;
+          if (!existing || existing.expiresAt <= now) {
+            records.set(key, { owner, expiresAt });
+            return true;
+          }
+          return false;
+        },
+        renew: async (key, owner, expiresAt) => {
+          renewCalls += 1;
+          const existing = records.get(key) ?? null;
+          if (existing && existing.owner === owner) {
+            records.set(key, { owner, expiresAt });
+            return true;
+          }
+          return false;
+        },
+        release: async (key, owner) => {
+          const existing = records.get(key) ?? null;
+          if (existing && existing.owner === owner) {
+            records.delete(key);
+          }
+        },
+        ...overrides,
+      };
+      return { store, records, getRenewCalls: () => renewCalls };
+    };
+
+    // Case 1: renew() returns false -> aborts leaseSignal and rejects immediately
+    let lostSignal: AbortSignal | undefined;
+    const lostCase = makeStore({ renew: async () => false });
+    await assert.rejects(
+      () =>
+        withSessionAuthLock(
+          async (leaseSignal) => {
+            lostSignal = leaseSignal;
+            await new Promise<void>((_resolve, reject) => {
+              leaseSignal.addEventListener("abort", () => reject(leaseSignal.reason), {
+                once: true,
+              });
+            });
+            return "should-not-return";
+          },
+          {
+            locks: null,
+            leaseStore: lostCase.store,
+            lockTtlMs: 240,
+            pollIntervalMs: 10,
+            maxWaitMs: 2_000,
+          }
+        ),
+      (err: unknown) => err instanceof DOMException && err.name === "AbortError"
+    );
+    assert.equal(lostSignal?.aborted, true);
+    assert.equal(lostCase.records.get(SESSION_AUTH_LOCK_KEY), undefined);
+
+    // Case 2: renew() rejects/throws -> aborts leaseSignal and fails closed
+    let throwSignal: AbortSignal | undefined;
+    const throwCase = makeStore({
+      renew: async () => {
+        throw new Error("IDB transaction aborted");
+      },
+    });
+    await assert.rejects(
+      () =>
+        withSessionAuthLock(
+          async (leaseSignal) => {
+            throwSignal = leaseSignal;
+            await new Promise<void>((_resolve, reject) => {
+              leaseSignal.addEventListener("abort", () => reject(leaseSignal.reason), {
+                once: true,
+              });
+            });
+            return "should-not-return";
+          },
+          {
+            locks: null,
+            leaseStore: throwCase.store,
+            lockTtlMs: 240,
+            pollIntervalMs: 10,
+            maxWaitMs: 2_000,
+          }
+        ),
+      (err: unknown) => err instanceof DOMException && err.name === "AbortError"
+    );
+    assert.equal(throwSignal?.aborted, true);
+    assert.equal(throwCase.records.get(SESSION_AUTH_LOCK_KEY), undefined);
+
+    // Case 3: Clock jumps past leaseExpiresAt before callback finishes -> post-settlement check fails closed
+    let clockPost = 10_000;
+    let postSignal: AbortSignal | undefined;
+    const postCase = makeStore();
+    await assert.rejects(
+      () =>
+        runSignInWithSessionBarrier(
+          async (leaseSignal) => {
+            postSignal = leaseSignal;
+            clockPost += 30_000; // jump past 25_000ms TTL while suspended
+            return "unguarded-result";
+          },
+          {
+            locks: null,
+            leaseStore: postCase.store,
+            lockTtlMs: 25_000,
+            pollIntervalMs: 10,
+            maxWaitMs: 2_000,
+            now: () => clockPost,
+          }
+        ),
+      (err: unknown) => err instanceof DOMException && err.name === "AbortError"
+    );
+    assert.equal(postSignal?.aborted, true);
+    assert.equal(postCase.records.get(SESSION_AUTH_LOCK_KEY), undefined);
+
+    // Case 4: Clock jumps past leaseExpiresAt before heartbeat timer wakes -> never calls renew, aborts immediately
+    let clockWake = 10_000;
+    let wakeSignal: AbortSignal | undefined;
+    const wakeCase = makeStore();
+    await assert.rejects(
+      () =>
+        withSessionAuthLock(
+          async (leaseSignal) => {
+            wakeSignal = leaseSignal;
+            clockWake += 1_000; // jump past 240ms TTL
+            await new Promise<void>((resolve) => setTimeout(resolve, 400));
+            return "should-not-resolve";
+          },
+          {
+            locks: null,
+            leaseStore: wakeCase.store,
+            lockTtlMs: 240,
+            pollIntervalMs: 10,
+            maxWaitMs: 2_000,
+            now: () => clockWake,
+          }
+        ),
+      (err: unknown) => err instanceof DOMException && err.name === "AbortError"
+    );
+    assert.equal(wakeSignal?.aborted, true);
+    assert.equal(wakeCase.getRenewCalls(), 0);
+
+    // Case 5: Default TTL exceeds client timeout (20s) + buffer (>= 25_000ms)
+    const defaultNow = 50_000;
+    const ttlCase = makeStore();
+    let seenExpiresAt = 0;
+    const ttlSignOut = performSignOutRequest("/api/auth/session", {
+      locks: null,
+      leaseStore: ttlCase.store,
+      now: () => defaultNow,
+      fetchImpl: async () => {
+        seenExpiresAt = ttlCase.records.get(SESSION_AUTH_LOCK_KEY)?.expiresAt ?? 0;
+        return new Response("{}", { status: 200 });
+      },
+    });
+    await ttlSignOut.promise;
+    assert.ok(seenExpiresAt - defaultNow >= 25_000);
+
+    // Case 6: Clock jumps past leaseExpiresAt between tryAcquire and callback -> callback is skipped
+    let clockPre = 1_000;
+    let callbackRan = false;
+    const preCase = makeStore({
+      tryAcquire: async (key, owner, expiresAt) => {
+        preCase.records.set(key, { owner, expiresAt });
+        clockPre += 30_000;
+        return true;
+      },
+    });
+    await assert.rejects(
+      () =>
+        withSessionAuthLock(
+          async () => {
+            callbackRan = true;
+            return "nope";
+          },
+          {
+            locks: null,
+            leaseStore: preCase.store,
+            lockTtlMs: 25_000,
+            pollIntervalMs: 10,
+            maxWaitMs: 2_000,
+            now: () => clockPre,
+          }
+        ),
+      (err: unknown) => err instanceof DOMException && err.name === "AbortError"
+    );
+    assert.equal(callbackRan, false);
+    assert.equal(preCase.records.get(SESSION_AUTH_LOCK_KEY), undefined);
+  });
+
+  // Pass 7 Finding 3: Blocked or timed-out IndexedDB open settles cleanly and closes late connections
+  it("settles blocked or timed-out IndexedDB open to null and closes late connections", async () => {
+    assert.equal(IDB_OPEN_TIMEOUT_MS, 3_000);
+
+    const createFakeFactory = () => {
+      let req!: {
+        result: {
+          onversionchange: ((ev: unknown) => void) | null;
+          onclose: ((ev: unknown) => void) | null;
+          close: () => void;
+          objectStoreNames: { contains: () => boolean };
+          createObjectStore: () => void;
+        };
+        onupgradeneeded: (() => void) | null;
+        onsuccess: (() => void) | null;
+        onerror: (() => void) | null;
+        onblocked: (() => void) | null;
+      };
+      let closedCount = 0;
+      const fakeDb = {
+        onversionchange: null as ((ev: unknown) => void) | null,
+        onclose: null as ((ev: unknown) => void) | null,
+        close: () => {
+          closedCount += 1;
+        },
+        objectStoreNames: { contains: () => true },
+        createObjectStore: () => {},
+      };
+      const factory = {
+        open: () => {
+          req = {
+            result: fakeDb,
+            onupgradeneeded: null,
+            onsuccess: null,
+            onerror: null,
+            onblocked: null,
+          };
+          return req as unknown as IDBOpenDBRequest;
+        },
+      } as unknown as IDBFactory;
+      return {
+        factory,
+        getReq: () => req,
+        getDb: () => fakeDb,
+        getClosedCount: () => closedCount,
+      };
+    };
+
+    // 1. onblocked settles immediately to null and closes a late-opening connection
+    const blocked = createFakeFactory();
+    const blockedPromise = openSessionAuthLeaseDb({
+      factory: blocked.factory,
+      timeoutMs: 5_000,
+    });
+    assert.equal(typeof blocked.getReq().onblocked, "function");
+    blocked.getReq().onblocked?.();
+    assert.equal(await blockedPromise, null);
+    blocked.getReq().onsuccess?.();
+    assert.equal(typeof blocked.getDb().onversionchange, "function");
+    assert.equal(blocked.getClosedCount(), 1);
+
+    // 2. Hung open times out within timeoutMs, resolves to null, and closes late connection
+    const hung = createFakeFactory();
+    const start = Date.now();
+    const hungResult = await openSessionAuthLeaseDb({
+      factory: hung.factory,
+      timeoutMs: 40,
+    });
+    const elapsed = Date.now() - start;
+    assert.equal(hungResult, null);
+    assert.ok(elapsed < 1_000, `Expected bounded timeout, waited ${elapsed}ms`);
+    hung.getReq().onsuccess?.();
+    assert.equal(typeof hung.getDb().onversionchange, "function");
+    assert.equal(hung.getClosedCount(), 1);
+
+    // 3. Successful open registers onversionchange that closes the connection
+    const ok = createFakeFactory();
+    const okPromise = openSessionAuthLeaseDb({
+      factory: ok.factory,
+      timeoutMs: 5_000,
+    });
+    ok.getReq().onsuccess?.();
+    const db = await okPromise;
+    assert.ok(db !== null);
+    assert.equal(typeof ok.getDb().onversionchange, "function");
+    assert.equal(ok.getClosedCount(), 0);
+    ok.getDb().onversionchange?.({});
+    assert.equal(ok.getClosedCount(), 1);
+  });
+
+  // Pass 7 Finding 4: Sign-in timeouts and leaseSignal stay armed across response body parsing
+  it("keeps timeout and leaseSignal armed through response JSON parsing in ControlCentreAuthGate", async () => {
+    // Valid JSON parses normally
+    const okRes = new Response(JSON.stringify({ ok: true }), { status: 200 });
+    const okController = new AbortController();
+    assert.deepEqual(await readJsonWithAbortSignal(okRes, okController.signal), { ok: true });
+
+    // Non-JSON body returns {} when not aborted
+    const badRes = new Response("not-json", { status: 200 });
+    assert.deepEqual(await readJsonWithAbortSignal(badRes, okController.signal), {});
+
+    // Stalled body rejects with TimeoutError once timeout controller fires
+    const stalledStream = new ReadableStream<Uint8Array>({
+      start() {
+        // Intentionally never enqueue or close to simulate headers-received / body-stalled
+      },
+    });
+    const stalledRes = new Response(stalledStream, { status: 200 });
+    const timeoutController = new AbortController();
+    const leaseController = new AbortController();
+    const { signal: linkedTimeoutSignal, cleanup: cleanupTimeout } = linkAbortSignals([
+      timeoutController.signal,
+      leaseController.signal,
+    ]);
+    const timer = setTimeout(() => {
+      timeoutController.abort(
+        new DOMException("Sign-in request timed out. Please try again.", "TimeoutError")
+      );
+    }, 30);
+    try {
+      await assert.rejects(
+        () => readJsonWithAbortSignal(stalledRes, linkedTimeoutSignal),
+        (err: unknown) => err instanceof DOMException && err.name === "TimeoutError"
+      );
+    } finally {
+      cleanupTimeout();
+      clearTimeout(timer);
+    }
+
+    // Linked leaseSignal aborting mid-body rejects with AbortError
+    const stalledRes2 = new Response(
+      new ReadableStream<Uint8Array>({ start() {} }),
+      { status: 200 }
+    );
+    const timeoutController2 = new AbortController();
+    const leaseController2 = new AbortController();
+    const { signal: linkedLeaseSignal, cleanup: cleanupLease } = linkAbortSignals([
+      timeoutController2.signal,
+      leaseController2.signal,
+    ]);
+    const leaseAbortTimer = setTimeout(() => {
+      leaseController2.abort(new DOMException("Session auth lock lease lost.", "AbortError"));
+    }, 25);
+    try {
+      await assert.rejects(
+        () => readJsonWithAbortSignal(stalledRes2, linkedLeaseSignal),
+        (err: unknown) => err instanceof DOMException && err.name === "AbortError"
+      );
+    } finally {
+      cleanupLease();
+      clearTimeout(leaseAbortTimer);
+    }
+
+    // Verify ControlCentreAuthGate clears timeout ONLY in finally AFTER readJsonWithAbortSignal on both paths
+    const authGateSrc = readRepoFile("src/components/control-centre/ControlCentreAuthGate.tsx");
+    assert.ok(authGateSrc.includes("formatSignInError("));
+
+    const exchangeStart = authGateSrc.indexOf("async function exchangeTokenForSession(");
+    const loginStart = authGateSrc.indexOf("async function handleEmailSignIn(");
+    const googleStart = authGateSrc.indexOf("async function handleGoogleSignIn(");
+    assert.ok(exchangeStart >= 0 && loginStart > exchangeStart && googleStart > loginStart);
+
+    for (const [label, slice] of [
+      ["exchangeTokenForSession", authGateSrc.slice(exchangeStart, loginStart)],
+      ["handleEmailSignIn", authGateSrc.slice(loginStart, googleStart)],
+    ] as const) {
+      const fetchIdx = slice.indexOf("await fetch(");
+      const readJsonIdx = slice.indexOf("await readJsonWithAbortSignal(response, signal)");
+      const finallyIdx = slice.indexOf("} finally {");
+      const clearIdx = slice.indexOf("clearTimeout(timeoutId)");
+      const cleanupIdx = slice.indexOf("cleanup()", finallyIdx);
+      assert.ok(fetchIdx >= 0, `${label} must await fetch`);
+      assert.ok(readJsonIdx > fetchIdx, `${label} must parse JSON after fetch`);
+      assert.ok(finallyIdx > readJsonIdx, `${label} must keep finally after body parsing`);
+      assert.ok(clearIdx > finallyIdx, `${label} must clear timeout inside finally`);
+      assert.ok(cleanupIdx > finallyIdx, `${label} must cleanup linked signals inside finally`);
+      assert.ok(
+        slice.includes("linkAbortSignals([controller.signal, leaseSignal])"),
+        `${label} must link timeout and leaseSignal`
+      );
+    }
   });
 });

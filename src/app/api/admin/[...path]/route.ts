@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  buildClearSessionCookieHeader,
   extractSessionCookie,
   getBackendApiBaseUrl,
   isSameOriginMutationAllowed,
@@ -122,19 +121,10 @@ async function handleProxy(
       });
     }
 
-    const res = NextResponse.json(parsed.body, {
+    return NextResponse.json(parsed.body, {
       status: upstream.status,
       headers: responseHeaders,
     });
-
-    if (upstream.status === 401) {
-      const proto = req.headers.get("x-forwarded-proto") || req.nextUrl.protocol;
-      res.headers.set(
-        "Set-Cookie",
-        buildClearSessionCookieHeader(proto.includes("https"))
-      );
-    }
-    return res;
   } catch (err) {
     if (isUpstreamTimeoutError(err)) {
       const timeoutMsg =

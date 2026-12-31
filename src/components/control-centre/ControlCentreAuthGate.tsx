@@ -12,8 +12,24 @@ import {
 } from "@/lib/control-centre/firebase-client";
 import {
   SIGN_IN_REQUEST_TIMEOUT_MS,
+  linkAbortSignals,
+  readJsonWithAbortSignal,
   runSignInWithSessionBarrier,
 } from "@/lib/control-centre/session-barrier";
+
+function formatSignInError(err: unknown, fallback: string): string {
+  if (
+    err &&
+    typeof err === "object" &&
+    "name" in err &&
+    (err.name === "TimeoutError" || err.name === "AbortError")
+  ) {
+    return err.name === "TimeoutError"
+      ? "Sign-in request timed out. Please try again."
+      : "Sign-in request timed out or was interrupted. Please try again.";
+  }
+  return normalizeThrownError(err, fallback).message;
+}
 
 interface ControlCentreAuthGateProps {
   onAuthenticated: () => Promise<void> | void;
@@ -31,25 +47,34 @@ export function ControlCentreAuthGate({
   const firebaseStatus = getFirebaseWebConfigStatus();
 
   async function exchangeTokenForSession(idToken: string) {
-    const res = await runSignInWithSessionBarrier(async () => {
+    const { res, data } = await runSignInWithSessionBarrier(async (leaseSignal) => {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => {
         controller.abort(
-          new DOMException("Sign-in request timed out.", "TimeoutError")
+          new DOMException("Sign-in request timed out. Please try again.", "TimeoutError")
         );
       }, SIGN_IN_REQUEST_TIMEOUT_MS);
+      const { signal, cleanup } = linkAbortSignals([controller.signal, leaseSignal]);
       try {
-        return await fetch("/api/auth/session", {
+        if (signal.aborted) {
+          throw (
+            signal.reason ??
+            new DOMException("Sign-in request was interrupted. Please try again.", "AbortError")
+          );
+        }
+        const response = await fetch("/api/auth/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ idToken, expiresHours: 8 }),
-          signal: controller.signal,
+          signal,
         });
+        const payload = await readJsonWithAbortSignal(response, signal);
+        return { res: response, data: payload };
       } finally {
+        cleanup();
         clearTimeout(timeoutId);
       }
     });
-    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const normalized = normalizeAdminApiError(
         res.status,
@@ -66,15 +91,22 @@ export function ControlCentreAuthGate({
     setError(null);
     setSubmitting(true);
     try {
-      const res = await runSignInWithSessionBarrier(async () => {
+      const { res, data } = await runSignInWithSessionBarrier(async (leaseSignal) => {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => {
           controller.abort(
-            new DOMException("Sign-in request timed out.", "TimeoutError")
+            new DOMException("Sign-in request timed out. Please try again.", "TimeoutError")
           );
         }, SIGN_IN_REQUEST_TIMEOUT_MS);
+        const { signal, cleanup } = linkAbortSignals([controller.signal, leaseSignal]);
         try {
-          return await fetch("/api/auth/login", {
+          if (signal.aborted) {
+            throw (
+              signal.reason ??
+              new DOMException("Sign-in request was interrupted. Please try again.", "AbortError")
+            );
+          }
+          const response = await fetch("/api/auth/login", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -82,13 +114,15 @@ export function ControlCentreAuthGate({
               password,
               expiresHours: 8,
             }),
-            signal: controller.signal,
+            signal,
           });
+          const payload = await readJsonWithAbortSignal(response, signal);
+          return { res: response, data: payload };
         } finally {
+          cleanup();
           clearTimeout(timeoutId);
         }
       });
-      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const normalized = normalizeAdminApiError(
           res.status,
@@ -99,7 +133,7 @@ export function ControlCentreAuthGate({
       }
       await onAuthenticated();
     } catch (err) {
-      setError(normalizeThrownError(err, "Sign-in failed.").message);
+      setError(formatSignInError(err, "Sign-in failed."));
     } finally {
       setSubmitting(false);
     }
@@ -117,7 +151,7 @@ export function ControlCentreAuthGate({
           "Google Sign-In could not reach the Firebase auth service from your browser. Sign in with Email & Password above instead."
         );
       } else {
-        setError(normalizeThrownError(err, "Google Sign-In failed.").message);
+        setError(formatSignInError(err, "Google Sign-In failed."));
       }
     } finally {
       setSubmitting(false);

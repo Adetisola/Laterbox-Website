@@ -13,6 +13,7 @@
 
 export const SIGN_OUT_REQUEST_TIMEOUT_MS = 20_000;
 export const SIGN_IN_REQUEST_TIMEOUT_MS = 20_000;
+export const IDB_OPEN_TIMEOUT_MS = 3_000;
 export const SESSION_AUTH_LOCK_NAME = "laterbox_cc_session_auth";
 export const SESSION_AUTH_LOCK_DB_NAME = "laterbox_cc_session_auth_db";
 export const SESSION_AUTH_LOCK_DB_VERSION = 1;
@@ -68,8 +69,89 @@ class IndexedDbUnavailableError extends Error {
 
 const pendingSignOuts = new Set<Promise<void>>();
 let inTabLockQueue: Promise<void> = Promise.resolve();
-let cachedLeaseDbPromise: Promise<IDBDatabase> | null = null;
+let cachedLeaseDbPromise: Promise<IDBDatabase | null> | null = null;
 let defaultIndexedDbLeaseStore: SessionAuthLeaseStore | null = null;
+
+/**
+ * Links one or more `AbortSignal` instances into a single derived signal and
+ * returns a `cleanup` callback to detach listeners after settlement.
+ */
+export function linkAbortSignals(signals: AbortSignal[]): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const linked = new AbortController();
+  const cleanups: Array<() => void> = [];
+
+  for (const src of signals) {
+    if (src.aborted) {
+      linked.abort(src.reason ?? new DOMException("Aborted", "AbortError"));
+      return { signal: linked.signal, cleanup: () => {} };
+    }
+    const onAbort = () => {
+      linked.abort(src.reason ?? new DOMException("Aborted", "AbortError"));
+      for (const fn of cleanups) fn();
+      cleanups.length = 0;
+    };
+    src.addEventListener("abort", onAbort, { once: true });
+    cleanups.push(() => src.removeEventListener("abort", onAbort));
+  }
+
+  return {
+    signal: linked.signal,
+    cleanup: () => {
+      for (const fn of cleanups) fn();
+      cleanups.length = 0;
+    },
+  };
+}
+
+/**
+ * Parses a `Response` JSON body while remaining cancellable by `signal`.
+ * Re-throws abort/timeout errors instead of swallowing them into `{}`.
+ */
+export async function readJsonWithAbortSignal(
+  response: Response,
+  signal: AbortSignal
+): Promise<unknown> {
+  if (signal.aborted) {
+    throw (
+      signal.reason ??
+      new DOMException("Sign-in request timed out. Please try again.", "TimeoutError")
+    );
+  }
+  let onAbort: (() => void) | null = null;
+  const abortPromise = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      reject(
+        signal.reason ??
+          new DOMException("Sign-in request timed out. Please try again.", "TimeoutError")
+      );
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  abortPromise.catch(() => {});
+
+  const jsonPromise = response.json().catch((err) => {
+    if (signal.aborted) {
+      throw (
+        signal.reason ??
+        (err instanceof Error
+          ? err
+          : new DOMException("Sign-in request timed out. Please try again.", "TimeoutError"))
+      );
+    }
+    return {};
+  });
+
+  try {
+    return await Promise.race([jsonPromise, abortPromise]);
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
 
 function createLockOwnerId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -130,66 +212,116 @@ function parseLeaseRecord(raw: unknown): SessionAuthLeaseRecord | null {
   return null;
 }
 
-function openSessionAuthLeaseDb(): Promise<IDBDatabase> {
-  if (cachedLeaseDbPromise) {
+export function openSessionAuthLeaseDb(options?: {
+  factory?: IDBFactory | null;
+  timeoutMs?: number;
+}): Promise<IDBDatabase | null> {
+  const useCache = options?.factory === undefined && options?.timeoutMs === undefined;
+  if (useCache && cachedLeaseDbPromise) {
     return cachedLeaseDbPromise;
   }
 
-  const factory = getIndexedDbFactory();
+  const factory =
+    options?.factory !== undefined ? options.factory : getIndexedDbFactory();
   if (!factory) {
-    return Promise.reject(new IndexedDbUnavailableError("IndexedDB is unavailable."));
+    return Promise.resolve(null);
   }
 
-  const openPromise = new Promise<IDBDatabase>((resolve, reject) => {
+  const timeoutMs = options?.timeoutMs ?? IDB_OPEN_TIMEOUT_MS;
+
+  const openPromise = new Promise<IDBDatabase | null>((resolve) => {
+    let settled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const clearOpenTimer = () => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+
+    const settleNull = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearOpenTimer();
+      if (useCache && cachedLeaseDbPromise === openPromise) {
+        cachedLeaseDbPromise = null;
+      }
+      resolve(null);
+    };
+
+    timeoutId = setTimeout(() => {
+      settleNull();
+    }, timeoutMs);
+
     let request: IDBOpenDBRequest;
     try {
       request = factory.open(SESSION_AUTH_LOCK_DB_NAME, SESSION_AUTH_LOCK_DB_VERSION);
-    } catch (err) {
-      cachedLeaseDbPromise = null;
-      reject(
-        new IndexedDbUnavailableError(
-          err instanceof Error ? err.message : "Failed to open IndexedDB."
-        )
-      );
+    } catch {
+      settleNull();
       return;
     }
 
     request.onupgradeneeded = () => {
       const db = request.result;
+      if (settled) {
+        try {
+          request.transaction?.abort();
+        } catch {
+          // ignore abort errors after settling
+        }
+        try {
+          db.close();
+        } catch {
+          // ignore close errors on late upgrade connection
+        }
+        return;
+      }
       if (!db.objectStoreNames.contains(SESSION_AUTH_LOCK_STORE_NAME)) {
         db.createObjectStore(SESSION_AUTH_LOCK_STORE_NAME);
       }
+    };
+
+    request.onblocked = () => {
+      settleNull();
+    };
+
+    request.onerror = () => {
+      settleNull();
     };
 
     request.onsuccess = () => {
       const db = request.result;
       db.onversionchange = () => {
         db.close();
-        if (cachedLeaseDbPromise === openPromise) {
+        if (useCache && cachedLeaseDbPromise === openPromise) {
           cachedLeaseDbPromise = null;
         }
       };
       db.onclose = () => {
-        if (cachedLeaseDbPromise === openPromise) {
+        if (useCache && cachedLeaseDbPromise === openPromise) {
           cachedLeaseDbPromise = null;
         }
       };
-      resolve(db);
-    };
-
-    request.onerror = () => {
-      if (cachedLeaseDbPromise === openPromise) {
-        cachedLeaseDbPromise = null;
+      if (settled) {
+        try {
+          db.close();
+        } catch {
+          // ignore close errors on late connection
+        }
+        return;
       }
-      reject(
-        new IndexedDbUnavailableError(
-          request.error?.message || "Failed to open IndexedDB lock database."
-        )
-      );
+      settled = true;
+      clearOpenTimer();
+      resolve(db);
     };
   });
 
-  cachedLeaseDbPromise = openPromise;
+  if (useCache) {
+    cachedLeaseDbPromise = openPromise;
+  }
   return openPromise;
 }
 
@@ -197,9 +329,11 @@ function runIndexedDbReadWrite<T>(
   action: (store: IDBObjectStore, setResult: (value: T) => void) => void,
   initialResult: T
 ): Promise<T> {
-  return openSessionAuthLeaseDb().then(
-    (db) =>
-      new Promise<T>((resolve, reject) => {
+  return openSessionAuthLeaseDb().then((db) => {
+    if (!db) {
+      throw new IndexedDbUnavailableError("IndexedDB lock database is unavailable.");
+    }
+    return new Promise<T>((resolve, reject) => {
         let result = initialResult;
         let tx: IDBTransaction;
         try {
@@ -243,8 +377,8 @@ function runIndexedDbReadWrite<T>(
           }
           reject(err);
         }
-      })
-  );
+      });
+  });
 }
 
 function getDefaultIndexedDbLeaseStore(): SessionAuthLeaseStore {
@@ -333,7 +467,7 @@ async function acquireAtomicLease(
     maxWaitMs: number;
     now: () => number;
   }
-): Promise<string | null> {
+): Promise<{ owner: string; expiresAt: number } | null> {
   const owner = createLockOwnerId();
   const deadline = options.now() + options.maxWaitMs;
   let currentPollMs = Math.max(1, options.pollIntervalMs);
@@ -341,12 +475,13 @@ async function acquireAtomicLease(
 
   while (true) {
     const currentNow = options.now();
+    const expiresAt = currentNow + options.ttlMs;
     let acquired: boolean;
     try {
       acquired = await leaseStore.tryAcquire(
         SESSION_AUTH_LOCK_KEY,
         owner,
-        currentNow + options.ttlMs,
+        expiresAt,
         currentNow
       );
     } catch (err) {
@@ -357,7 +492,7 @@ async function acquireAtomicLease(
     }
 
     if (acquired) {
-      return owner;
+      return { owner, expiresAt };
     }
 
     if (options.now() >= deadline) {
@@ -382,7 +517,7 @@ async function acquireAtomicLease(
  * with periodic heartbeat renewal otherwise), serialized with an in-tab FIFO queue.
  */
 export async function withSessionAuthLock<T>(
-  fn: () => Promise<T> | T,
+  fn: (leaseSignal: AbortSignal) => Promise<T> | T,
   options?: SessionAuthLockOptions
 ): Promise<T> {
   return runInTabSerialized(async () => {
@@ -391,13 +526,13 @@ export async function withSessionAuthLock<T>(
       return await locks.request(
         SESSION_AUTH_LOCK_NAME,
         { mode: "exclusive" },
-        () => Promise.resolve(fn())
+        () => Promise.resolve(fn(new AbortController().signal))
       );
     }
 
     const leaseStore = resolveLeaseStore(options?.leaseStore);
     if (!leaseStore) {
-      return await fn();
+      return await fn(new AbortController().signal);
     }
 
     const ttlMs = options?.lockTtlMs ?? SESSION_AUTH_LOCK_DEFAULT_TTL_MS;
@@ -406,34 +541,84 @@ export async function withSessionAuthLock<T>(
       options?.maxWaitMs ?? Math.max(SESSION_AUTH_LOCK_MAX_WAIT_MS, ttlMs + 5_000);
     const now = options?.now ?? Date.now;
 
-    const owner = await acquireAtomicLease(leaseStore, {
+    const acquired = await acquireAtomicLease(leaseStore, {
       ttlMs,
       pollIntervalMs,
       maxWaitMs,
       now,
     });
-    if (!owner) {
-      return await fn();
+    if (!acquired) {
+      return await fn(new AbortController().signal);
     }
 
-    const renewIntervalMs = Math.max(100, Math.floor(ttlMs / 3));
+    const { owner } = acquired;
+    let leaseExpiresAt = acquired.expiresAt;
+    let leaseLost = false;
+    let leaseLostError: DOMException | null = null;
     let stopped = false;
     let activeRenew: Promise<void> | null = null;
+
+    const leaseAbortController = new AbortController();
+    let rejectLeaseLost!: (err: DOMException) => void;
+    const leaseLostPromise = new Promise<never>((_, reject) => {
+      rejectLeaseLost = reject;
+    });
+    leaseLostPromise.catch(() => {});
+
+    const markLeaseLost = (message = "Session auth lock lease lost."): DOMException => {
+      if (!leaseLost) {
+        leaseLost = true;
+        leaseLostError = new DOMException(message, "AbortError");
+        stopped = true;
+        if (!leaseAbortController.signal.aborted) {
+          leaseAbortController.abort(leaseLostError);
+        }
+        rejectLeaseLost(leaseLostError);
+      }
+      return leaseLostError!;
+    };
+
+    const checkLeaseExpiry = (): DOMException | null => {
+      if (leaseLost) {
+        return leaseLostError!;
+      }
+      if (now() >= leaseExpiresAt) {
+        return markLeaseLost();
+      }
+      return null;
+    };
+
+    const renewIntervalMs = Math.max(100, Math.floor(ttlMs / 3));
     const renewTimer = setInterval(() => {
       if (stopped || activeRenew !== null) {
         return;
       }
+      if (checkLeaseExpiry()) {
+        return;
+      }
       const nextExpiresAt = now() + ttlMs;
-      const pending = leaseStore
-        .renew(SESSION_AUTH_LOCK_KEY, owner, nextExpiresAt)
+      let renewCall: Promise<boolean>;
+      try {
+        renewCall = Promise.resolve(
+          leaseStore.renew(SESSION_AUTH_LOCK_KEY, owner, nextExpiresAt)
+        );
+      } catch {
+        markLeaseLost("Session auth lock lease renewal failed.");
+        return;
+      }
+      const pending = renewCall
         .then(
           (renewed) => {
-            if (!renewed) {
-              stopped = true;
+            if (!renewed || now() >= nextExpiresAt) {
+              markLeaseLost();
+              return;
+            }
+            if (nextExpiresAt > leaseExpiresAt) {
+              leaseExpiresAt = nextExpiresAt;
             }
           },
           () => {
-            // Retry on the next heartbeat tick before the lease expires.
+            markLeaseLost("Session auth lock lease renewal failed.");
           }
         )
         .finally(() => {
@@ -445,7 +630,18 @@ export async function withSessionAuthLock<T>(
     }, renewIntervalMs);
 
     try {
-      return await fn();
+      const preErr = checkLeaseExpiry();
+      if (preErr) {
+        throw preErr;
+      }
+      const callbackPromise = Promise.resolve(fn(leaseAbortController.signal));
+      callbackPromise.catch(() => {});
+      const result = await Promise.race([callbackPromise, leaseLostPromise]);
+      const postErr = checkLeaseExpiry();
+      if (postErr) {
+        throw postErr;
+      }
+      return result;
     } finally {
       stopped = true;
       clearInterval(renewTimer);
@@ -506,7 +702,7 @@ export function hasPendingSignOut(): boolean {
  * that were already tracked before this call.
  */
 export async function runSignInWithSessionBarrier<T>(
-  fn: () => Promise<T> | T,
+  fn: (leaseSignal: AbortSignal) => Promise<T> | T,
   options?: SessionAuthLockOptions
 ): Promise<T> {
   // Snapshot already-tracked sign-outs BEFORE entering `withSessionAuthLock` so
@@ -515,7 +711,7 @@ export async function runSignInWithSessionBarrier<T>(
   if (priorSignOuts.length > 0) {
     await Promise.all(priorSignOuts);
   }
-  return withSessionAuthLock(() => fn(), options);
+  return withSessionAuthLock((leaseSignal) => fn(leaseSignal), options);
 }
 
 /**
@@ -548,14 +744,22 @@ export function performSignOutRequest(
     options?.maxWaitMs ?? Math.max(SESSION_AUTH_LOCK_MAX_WAIT_MS, lockTtlMs + 5_000);
 
   const rawPromise = withSessionAuthLock(
-    async () => {
-      if (controller.signal.aborted) {
-        throw controller.signal.reason ?? new DOMException("Sign-out request aborted.", "AbortError");
+    async (leaseSignal) => {
+      const { signal, cleanup } = linkAbortSignals([controller.signal, leaseSignal]);
+      try {
+        if (signal.aborted) {
+          throw (
+            signal.reason ??
+            new DOMException("Sign-out request aborted.", "AbortError")
+          );
+        }
+        return await fetchImpl(url, {
+          method: "DELETE",
+          signal,
+        });
+      } finally {
+        cleanup();
       }
-      return await fetchImpl(url, {
-        method: "DELETE",
-        signal: controller.signal,
-      });
     },
     {
       locks: options?.locks,
