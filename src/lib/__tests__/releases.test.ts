@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildReleaseDetailMetadata,
   canDownloadReleaseApks,
   compareSemverDesc,
   DEFAULT_PUBLIC_SITE_URL,
@@ -642,4 +643,57 @@ test("fetchLatestRelease validates checksums.sha256 redirects manually and bound
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test("buildReleaseDetailMetadata reserves noindex strictly for confirmed not_found releases", () => {
+  const latest = normalizeGitHubRelease(makeMockRawRelease("v1.5.0"));
+  const archived = normalizeGitHubRelease(makeMockRawRelease("v1.4.0"));
+  assert.ok(latest && archived);
+
+  const latestMeta = buildReleaseDetailMetadata("v1.5.0", {
+    ok: true,
+    repo: "Adetisola/Laterbox",
+    release: latest,
+    latest,
+  });
+  assert.equal(latestMeta.robots, undefined);
+  assert.match(String(latestMeta.title), /APK Download & Checksums/);
+
+  const archivedMeta = buildReleaseDetailMetadata("v1.4.0", {
+    ok: true,
+    repo: "Adetisola/Laterbox",
+    release: archived,
+    latest,
+  });
+  assert.equal(archivedMeta.robots, undefined);
+  assert.match(String(archivedMeta.title), /Release Notes & Checksums/);
+
+  const notFoundMeta = buildReleaseDetailMetadata("v9.9.9", {
+    ok: false,
+    repo: "Adetisola/Laterbox",
+    kind: "not_found",
+    message: "Release v9.9.9 was not found.",
+  });
+  assert.deepEqual(notFoundMeta.robots, { index: false, follow: false });
+  assert.equal(notFoundMeta.title, "Release Not Found");
+
+  for (const kind of ["network", "rate_limited", "invalid"] as const) {
+    const transientMeta = buildReleaseDetailMetadata(" v1.5.0 ", {
+      ok: false,
+      repo: "Adetisola/Laterbox",
+      kind,
+      message: "Temporary upstream failure.",
+    });
+    assert.equal(transientMeta.robots, undefined, `expected no robots noindex for ${kind}`);
+    assert.equal(transientMeta.title, "Release v1.5.0");
+  }
+
+  const blankTagMeta = buildReleaseDetailMetadata("   ", {
+    ok: false,
+    repo: "Adetisola/Laterbox",
+    kind: "network",
+    message: "Temporary upstream failure.",
+  });
+  assert.equal(blankTagMeta.robots, undefined);
+  assert.equal(blankTagMeta.title, "Release Unavailable");
 });

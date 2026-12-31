@@ -213,9 +213,14 @@ const MOBILE_PILLAR_CHIPS: HeroChipData[] = [
 interface ScreenshotGalleryProps {
   selectedId?: HeroTabId;
   onSelect?: (id: HeroTabId) => void;
+  playbackControl?: React.ReactNode;
 }
 
-export function ScreenshotGallery({ selectedId: controlledId, onSelect }: ScreenshotGalleryProps) {
+export function ScreenshotGallery({
+  selectedId: controlledId,
+  onSelect,
+  playbackControl,
+}: ScreenshotGalleryProps) {
   const [uncontrolledId, setUncontrolledId] = useState<HeroTabId>("inbox");
   const selectedId = controlledId ?? uncontrolledId;
 
@@ -288,41 +293,44 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
   return (
     <div className="flex flex-col items-center">
       {/* Gliding Soft-Paper Segmented Switcher (Kept as pill exception) */}
-      <div
-        ref={tablistRef}
-        role="tablist"
-        aria-label="Laterbox Android app views"
-        onKeyDown={handleTabKeyDown}
-        className="seg-track max-w-full grid-cols-3"
-      >
+      <div className="flex max-w-full flex-wrap items-center justify-center gap-2.5">
         <div
-          ref={thumbRef}
-          aria-hidden="true"
-          className="seg-thumb"
-          style={{ opacity: 0 }}
-        />
-        {HERO_VISUAL_STATES.map((shot) => {
-          const active = shot.id === selected.id;
-          return (
-            <button
-              key={shot.id}
-              ref={(el) => {
-                buttonRefs.current[shot.id] = el;
-              }}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => handleSelect(shot.id)}
-              className={`relative z-10 min-h-[36px] cursor-pointer whitespace-nowrap px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 sm:px-5 sm:text-sm ${
-                active
-                  ? "text-[var(--text-primary)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {shot.shortTitle}
-            </button>
-          );
-        })}
+          ref={tablistRef}
+          role="tablist"
+          aria-label="Laterbox Android app views"
+          onKeyDown={handleTabKeyDown}
+          className="seg-track max-w-full grid-cols-3"
+        >
+          <div
+            ref={thumbRef}
+            aria-hidden="true"
+            className="seg-thumb"
+            style={{ opacity: 0 }}
+          />
+          {HERO_VISUAL_STATES.map((shot) => {
+            const active = shot.id === selected.id;
+            return (
+              <button
+                key={shot.id}
+                ref={(el) => {
+                  buttonRefs.current[shot.id] = el;
+                }}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => handleSelect(shot.id)}
+                className={`relative z-10 min-h-[36px] cursor-pointer whitespace-nowrap px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 sm:px-5 sm:text-sm ${
+                  active
+                    ? "text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {shot.shortTitle}
+              </button>
+            );
+          })}
+        </div>
+        {playbackControl}
       </div>
 
       {/* Staged Android Device + Content-Hugging Micro-Chips */}

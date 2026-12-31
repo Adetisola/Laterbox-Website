@@ -93,8 +93,9 @@ export function InstallGuideRail({
       <div
         id="install-step-detail"
         role="tabpanel"
+        tabIndex={0}
         aria-labelledby={`install-step-tab-${current.step}`}
-        className="surface-recessed flex flex-col justify-between rounded-2xl p-5 sm:p-6 lg:col-span-7"
+        className="surface-recessed flex flex-col justify-between rounded-2xl p-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] sm:p-6 lg:col-span-7"
       >
         <div>
           <span className="font-mono-meta inline-flex items-center rounded-full bg-[var(--accent-container)] px-3 py-0.5 text-xs font-medium text-[var(--accent-primary)]">

@@ -8,6 +8,7 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import {
   ANDROID_MIN_VERSION_LABEL,
+  buildReleaseDetailMetadata,
   canDownloadReleaseApks,
   fetchReleaseByTag,
   SIGNING_CERT_SHA256,
@@ -15,7 +16,7 @@ import {
 
 export const revalidate = 300;
 
-const getCachedReleaseByTag = cache(async (tag: string) => fetchReleaseByTag(tag));
+const getReleaseLookup = cache(async (tag: string) => fetchReleaseByTag(tag));
 
 export async function generateMetadata({
   params,
@@ -23,22 +24,9 @@ export async function generateMetadata({
   params: Promise<{ tag: string }>;
 }): Promise<Metadata> {
   const { tag } = await params;
-  const result = await getCachedReleaseByTag(tag);
-  if (!result.ok) {
-    return {
-      title: "Release Unavailable",
-      robots: { index: false, follow: false },
-    };
-  }
-  const allowDownload = canDownloadReleaseApks(result.release.tagName, result.latest?.tagName);
-  return {
-    title: allowDownload
-      ? `${result.release.title} — APK Download & Checksums`
-      : `${result.release.title} — Release Notes & Checksums`,
-    description: allowDownload
-      ? `Download ${result.release.title} for Android (${ANDROID_MIN_VERSION_LABEL}), read release notes, and verify SHA-256 checksums.`
-      : `View release notes, build metadata, and SHA-256 checksums for archived ${result.release.title} (${ANDROID_MIN_VERSION_LABEL}).`,
-  };
+  const trimmedTag = tag.trim();
+  const result = await getReleaseLookup(trimmedTag);
+  return buildReleaseDetailMetadata(trimmedTag, result);
 }
 
 export default async function ReleaseDetailPage({
@@ -47,13 +35,18 @@ export default async function ReleaseDetailPage({
   params: Promise<{ tag: string }>;
 }) {
   const { tag } = await params;
-  const result = await getCachedReleaseByTag(tag);
+  const trimmedTag = tag.trim();
+  const result = await getReleaseLookup(trimmedTag);
 
-  if (!result.ok && result.kind === "not_found") {
-    notFound();
+  if (!result.ok) {
+    if (result.kind === "not_found") {
+      notFound();
+    }
+    throw new Error(result.message);
   }
 
-  const latest = result.ok ? result.latest : null;
+  const { release, latest } = result;
+  const isLatest = canDownloadReleaseApks(release.tagName, latest?.tagName);
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -71,20 +64,7 @@ export default async function ReleaseDetailPage({
             </Link>
           </div>
 
-          {!result.ok ? (
-            <div className="surface-folio rounded-[24px] p-6 text-sm text-[var(--text-secondary)]">
-              <p className="font-medium text-[var(--text-primary)]">
-                Could not load release {tag}
-              </p>
-              <p className="mt-1">{result.message}</p>
-            </div>
-          ) : (
-            (() => {
-              const { release } = result;
-              const isLatest = canDownloadReleaseApks(release.tagName, latest?.tagName);
-
-              return (
-                <div className="space-y-8">
+          <div className="space-y-8">
                   <header className="border-b border-[var(--border-subtle)] pb-8">
                     <div className="flex flex-wrap items-center gap-2.5">
                       {isLatest ? (
@@ -253,9 +233,6 @@ export default async function ReleaseDetailPage({
                     </div>
                   </section>
                 </div>
-              );
-            })()
-          )}
         </div>
       </main>
 
