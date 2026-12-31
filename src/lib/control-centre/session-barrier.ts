@@ -13,7 +13,7 @@
  */
 
 export const SIGN_OUT_REQUEST_TIMEOUT_MS = 20_000;
-export const SIGN_IN_REQUEST_TIMEOUT_MS = 20_000;
+export const SIGN_IN_REQUEST_TIMEOUT_MS = 35_000;
 export const IDB_OPEN_TIMEOUT_MS = 3_000;
 export const IDB_TX_TIMEOUT_MS = 3_000;
 export const SESSION_AUTH_LOCK_NAME = "laterbox_cc_session_auth";
@@ -39,7 +39,7 @@ const CLEANUP_TIMEOUT_CAP_MS = 2_000;
 export interface SessionAuthLockManager {
   request<T>(
     name: string,
-    options: { mode: "exclusive" },
+    options: { mode: "exclusive"; signal?: AbortSignal },
     callback: () => Promise<T> | T
   ): Promise<T>;
 }
@@ -77,6 +77,7 @@ export interface SessionAuthLockOptions {
   maxWaitMs?: number;
   txTimeoutMs?: number;
   now?: () => number;
+  signal?: AbortSignal;
 }
 
 export interface CrossTabSessionEvent {
@@ -1077,17 +1078,65 @@ function resolveLeaseStore(
   return getDefaultIndexedDbLeaseStore();
 }
 
-async function runInTabSerialized<T>(fn: () => Promise<T>): Promise<T> {
+async function runInTabSerialized<T>(
+  fn: () => Promise<T>,
+  signal?: AbortSignal
+): Promise<T> {
+  if (signal?.aborted) {
+    throw (
+      signal.reason ??
+      new DOMException("Session auth lock request aborted.", "AbortError")
+    );
+  }
   const prev = inTabLockQueue;
   let release!: () => void;
   inTabLockQueue = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await prev;
+  let released = false;
+  const releaseOnce = () => {
+    if (!released) {
+      released = true;
+      release();
+    }
+  };
+  if (!signal) {
+    await prev;
+  } else {
+    let onAbort: (() => void) | null = null;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        if (signal.aborted) {
+          reject(
+            signal.reason ??
+              new DOMException("Session auth lock request aborted.", "AbortError")
+          );
+          return;
+        }
+        onAbort = () => {
+          reject(
+            signal.reason ??
+              new DOMException("Session auth lock request aborted.", "AbortError")
+          );
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        prev.then(resolve, resolve);
+      });
+    } catch (err) {
+      // Release this slot only after prior active work finishes so FIFO ordering holds.
+      prev.then(releaseOnce, releaseOnce);
+      throw err;
+    } finally {
+      if (onAbort) {
+        signal.removeEventListener("abort", onAbort);
+        onAbort = null;
+      }
+    }
+  }
   try {
     return await fn();
   } finally {
-    release();
+    releaseOnce();
   }
 }
 
@@ -1099,6 +1148,7 @@ async function acquireAtomicLease(
     maxWaitMs: number;
     txTimeoutMs: number;
     now: () => number;
+    signal?: AbortSignal;
   }
 ): Promise<{ owner: string; expiresAt: number; authFence: number }> {
   const owner = createLockOwnerId();
@@ -1107,6 +1157,12 @@ async function acquireAtomicLease(
   const maxPollMs = Math.max(currentPollMs, 100);
 
   while (true) {
+    if (options.signal?.aborted) {
+      throw (
+        options.signal.reason ??
+        new DOMException("Session auth lock request aborted.", "AbortError")
+      );
+    }
     const currentNow = options.now();
     const expiresAt = currentNow + options.ttlMs;
     const attemptBudgetMs = Math.min(
@@ -1148,6 +1204,12 @@ async function acquireAtomicLease(
       return { owner, expiresAt, authFence };
     }
 
+    if (options.signal?.aborted) {
+      throw (
+        options.signal.reason ??
+        new DOMException("Session auth lock request aborted.", "AbortError")
+      );
+    }
     if (options.now() >= deadline) {
       throw new DOMException(
         "Timed out waiting for the session authentication lock.",
@@ -1158,8 +1220,32 @@ async function acquireAtomicLease(
     const remainingMs = Math.max(0, deadline - options.now());
     const waitMs = Math.min(currentPollMs, remainingMs);
     currentPollMs = Math.min(Math.ceil(currentPollMs * 1.5), maxPollMs);
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, waitMs);
+    await new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const onAbort = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        reject(
+          options.signal?.reason ??
+            new DOMException("Session auth lock request aborted.", "AbortError")
+        );
+      };
+      if (options.signal) {
+        if (options.signal.aborted) {
+          onAbort();
+          return;
+        }
+        options.signal.addEventListener("abort", onAbort, { once: true });
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        if (options.signal) {
+          options.signal.removeEventListener("abort", onAbort);
+        }
+        resolve();
+      }, waitMs);
     });
   }
 }
@@ -1176,38 +1262,119 @@ export async function withSessionAuthLock<T>(
   fn: (leaseSignal: AbortSignal, authFence: number) => Promise<T> | T,
   options?: SessionAuthLockOptions
 ): Promise<T> {
-  return runInTabSerialized(async () => {
-    const now = options?.now ?? Date.now;
-    const locks = resolveLockManager(options?.locks);
-    if (locks) {
-      return await locks.request(
-        SESSION_AUTH_LOCK_NAME,
-        { mode: "exclusive" },
-        () => {
-          const authFence = allocateLocalFence(now());
-          return Promise.resolve(fn(new AbortController().signal, authFence));
+  const now = options?.now ?? Date.now;
+  const ttlMs = options?.lockTtlMs ?? SESSION_AUTH_LOCK_DEFAULT_TTL_MS;
+  const pollIntervalMs = options?.pollIntervalMs ?? SESSION_AUTH_LOCK_POLL_MS;
+  const maxWaitMs =
+    options?.maxWaitMs ?? Math.max(SESSION_AUTH_LOCK_MAX_WAIT_MS, ttlMs + 5_000);
+  const txTimeoutMs = options?.txTimeoutMs ?? IDB_TX_TIMEOUT_MS;
+
+  const acquireTimeoutController = new AbortController();
+  let acquireTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    acquireTimeoutController.abort(
+      new DOMException(
+        "Timed out waiting for the session authentication lock.",
+        "TimeoutError"
+      )
+    );
+  }, Math.max(1, Math.floor(maxWaitMs)));
+  const linkedAcquire = linkAbortSignals([
+    acquireTimeoutController.signal,
+    ...(options?.signal ? [options.signal] : []),
+  ]);
+  const acquireSignal = linkedAcquire.signal;
+  const clearAcquireWait = () => {
+    if (acquireTimer !== null) {
+      clearTimeout(acquireTimer);
+      acquireTimer = null;
+    }
+    linkedAcquire.cleanup();
+  };
+
+  try {
+    return await runInTabSerialized(async () => {
+      const locks = resolveLockManager(options?.locks);
+      if (locks) {
+        if (acquireSignal.aborted) {
+          throw (
+            options?.signal?.reason ??
+            acquireSignal.reason ??
+            new DOMException("Session auth lock request aborted.", "AbortError")
+          );
         }
-      );
-    }
+        let lockGranted = false;
+        let acquireAborted = false;
+        let disarmAcquireAbort = () => {};
+        const acquireAbortPromise = new Promise<never>((_, reject) => {
+          const onAcquireAbort = () => {
+            if (lockGranted) {
+              return;
+            }
+            acquireAborted = true;
+            reject(
+              options?.signal?.reason ??
+                acquireSignal.reason ??
+                new DOMException("Session auth lock request aborted.", "AbortError")
+            );
+          };
+          if (acquireSignal.aborted) {
+            onAcquireAbort();
+            return;
+          }
+          acquireSignal.addEventListener("abort", onAcquireAbort, { once: true });
+          disarmAcquireAbort = () => {
+            acquireSignal.removeEventListener("abort", onAcquireAbort);
+          };
+        });
+        acquireAbortPromise.catch(() => {});
 
-    const leaseStore = resolveLeaseStore(options?.leaseStore);
-    if (!leaseStore) {
-      throw new SessionAuthCoordinationUnavailableError();
-    }
+        try {
+          const lockPromise = Promise.resolve().then(() =>
+            locks.request(
+              SESSION_AUTH_LOCK_NAME,
+              { mode: "exclusive", signal: acquireSignal },
+              () => {
+                if (acquireAborted || acquireSignal.aborted) {
+                  throw (
+                    options?.signal?.reason ??
+                    acquireSignal.reason ??
+                    new DOMException("Session auth lock request aborted.", "AbortError")
+                  );
+                }
+                lockGranted = true;
+                disarmAcquireAbort();
+                clearAcquireWait();
+                const authFence = allocateLocalFence(now());
+                return Promise.resolve(fn(new AbortController().signal, authFence));
+              }
+            )
+          );
+          lockPromise.catch(() => {});
+          return await Promise.race([lockPromise, acquireAbortPromise]);
+        } finally {
+          disarmAcquireAbort();
+          clearAcquireWait();
+        }
+      }
 
-    const ttlMs = options?.lockTtlMs ?? SESSION_AUTH_LOCK_DEFAULT_TTL_MS;
-    const pollIntervalMs = options?.pollIntervalMs ?? SESSION_AUTH_LOCK_POLL_MS;
-    const maxWaitMs =
-      options?.maxWaitMs ?? Math.max(SESSION_AUTH_LOCK_MAX_WAIT_MS, ttlMs + 5_000);
-    const txTimeoutMs = options?.txTimeoutMs ?? IDB_TX_TIMEOUT_MS;
+      const leaseStore = resolveLeaseStore(options?.leaseStore);
+      if (!leaseStore) {
+        throw new SessionAuthCoordinationUnavailableError();
+      }
 
-    const acquired = await acquireAtomicLease(leaseStore, {
-      ttlMs,
-      pollIntervalMs,
-      maxWaitMs,
-      txTimeoutMs,
-      now,
-    });
+      let acquired: { owner: string; expiresAt: number; authFence: number };
+      try {
+        acquired = await acquireAtomicLease(leaseStore, {
+          ttlMs,
+          pollIntervalMs,
+          maxWaitMs,
+          txTimeoutMs,
+          now,
+          signal: acquireSignal,
+        });
+      } finally {
+        clearAcquireWait();
+      }
 
     const { owner, authFence } = acquired;
     let leaseExpiresAt = acquired.expiresAt;
@@ -1332,7 +1499,10 @@ export async function withSessionAuthLock<T>(
         // ignore lease cleanup errors/timeouts
       }
     }
-  });
+    }, acquireSignal);
+  } finally {
+    clearAcquireWait();
+  }
 }
 
 /**
@@ -1470,6 +1640,7 @@ export function performSignOutRequest(
       maxWaitMs,
       txTimeoutMs: options?.txTimeoutMs,
       now: options?.now,
+      signal: controller.signal,
     }
   ).finally(() => {
     if (timeoutId !== null) {
@@ -1588,6 +1759,7 @@ export async function performSignInRequest(
       maxWaitMs,
       txTimeoutMs: options?.txTimeoutMs,
       now: options?.now,
+      signal: options?.signal,
     }
   );
 }

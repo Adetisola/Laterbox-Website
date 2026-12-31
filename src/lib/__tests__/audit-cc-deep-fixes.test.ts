@@ -2316,7 +2316,8 @@ describe("Control Centre deep audit regressions", () => {
     );
 
     // Verify ControlCentreAuthGate bounds both sign-in POST fetches with SIGN_IN_REQUEST_TIMEOUT_MS
-    assert.equal(SIGN_IN_REQUEST_TIMEOUT_MS, 20_000);
+    // (35s gives headroom above POST /api/auth/login's two sequential 15s upstream timeouts).
+    assert.equal(SIGN_IN_REQUEST_TIMEOUT_MS, 35_000);
     const authGateSrc = readRepoFile("src/components/control-centre/ControlCentreAuthGate.tsx");
     assert.ok(authGateSrc.includes("SIGN_IN_REQUEST_TIMEOUT_MS"));
 
@@ -4457,5 +4458,154 @@ describe("Control Centre deep audit regressions", () => {
   }`
       )
     );
+  });
+
+  it("Pass 18: bounds Web Lock acquisition, aborts pending sign-out lock waits without blocking sign-in, and aligns SIGN_IN_REQUEST_TIMEOUT_MS with login upstream budget", async () => {
+    // 1. SIGN_IN_REQUEST_TIMEOUT_MS exceeds POST /api/auth/login's combined sequential upstream budget (15s + 15s)
+    const loginRouteSrc = readRepoFile("src/app/api/auth/login/route.ts");
+    const timeoutMatches = Array.from(
+      loginRouteSrc.matchAll(/AbortSignal\.timeout\((\d[\d_]*)\)/g),
+      (m) => Number(m[1].replaceAll("_", ""))
+    );
+    assert.equal(timeoutMatches.length, 2, "Expected two sequential upstream timeouts in login route");
+    const combinedUpstreamBudgetMs = timeoutMatches.reduce((sum, n) => sum + n, 0);
+    assert.equal(combinedUpstreamBudgetMs, 30_000);
+    assert.ok(
+      SIGN_IN_REQUEST_TIMEOUT_MS > combinedUpstreamBudgetMs,
+      `SIGN_IN_REQUEST_TIMEOUT_MS (${SIGN_IN_REQUEST_TIMEOUT_MS}) must exceed ${combinedUpstreamBudgetMs}ms`
+    );
+
+    // 2a. Spec-compliant Web Locks mock: signal is passed and aborts with TimeoutError after maxWaitMs
+    let seenMode = "";
+    let seenSignalAborted = false;
+    const specCompliantLocks: SessionAuthLockManager = {
+      request(_name, options) {
+        seenMode = options.mode;
+        return new Promise((_resolve, reject) => {
+          options.signal?.addEventListener(
+            "abort",
+            () => {
+              seenSignalAborted = true;
+              reject(options.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+            },
+            { once: true }
+          );
+        });
+      },
+    };
+    await assert.rejects(
+      withSessionAuthLock(async () => "never", {
+        locks: specCompliantLocks,
+        maxWaitMs: 30,
+      }),
+      (err: unknown) => err instanceof DOMException && err.name === "TimeoutError"
+    );
+    assert.equal(seenMode, "exclusive");
+    assert.equal(seenSignalAborted, true);
+
+    // 2b. Non-compliant Web Locks mock that ignores signal: still times out promptly and never runs callback
+    let stubbornCallbackRan = false;
+    let releaseStubbornLock: (() => void) | undefined;
+    const stubbornLocks: SessionAuthLockManager = {
+      request(_name, _options, cb) {
+        return new Promise((resolve, reject) => {
+          releaseStubbornLock = () => {
+            Promise.resolve()
+              .then(() => cb())
+              .then(resolve, reject);
+          };
+        });
+      },
+    };
+    await assert.rejects(
+      withSessionAuthLock(
+        async () => {
+          stubbornCallbackRan = true;
+          return "never";
+        },
+        { locks: stubbornLocks, maxWaitMs: 30 }
+      ),
+      (err: unknown) => err instanceof DOMException && err.name === "TimeoutError"
+    );
+    (releaseStubbornLock as (() => void) | undefined)?.();
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    assert.equal(stubbornCallbackRan, false, "Timed-out lock request must never invoke its callback");
+
+    // 2c. Acquisition timer is cleared once the lock is granted so longer callbacks complete normally
+    const acquiredLocks: SessionAuthLockManager = {
+      request(_name, _options, cb) {
+        return Promise.resolve(cb());
+      },
+    };
+    const longResult = await withSessionAuthLock(
+      async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 80));
+        return "ok";
+      },
+      { locks: acquiredLocks, maxWaitMs: 25 }
+    );
+    assert.equal(longResult, "ok");
+
+    // 3. performSignOutRequest aborts pending Web Lock wait on manual abort and timeout without blocking subsequent sign-in
+    let blockNextLock = true;
+    const gatingLocks: SessionAuthLockManager = {
+      request(_name, options, cb) {
+        if (!blockNextLock) {
+          return Promise.resolve(cb());
+        }
+        return new Promise((_resolve, reject) => {
+          options.signal?.addEventListener(
+            "abort",
+            () => reject(options.signal?.reason ?? new DOMException("Aborted", "AbortError")),
+            { once: true }
+          );
+        });
+      },
+    };
+    const manualSignOut = performSignOutRequest("/api/auth/session", {
+      locks: gatingLocks,
+      timeoutMs: 5_000,
+      maxWaitMs: 5_000,
+      fetchImpl: async () => {
+        throw new Error("fetch must not run before lock is acquired");
+      },
+    });
+    manualSignOut.abort();
+    await assert.rejects(
+      manualSignOut.promise,
+      (err: unknown) => err instanceof DOMException && err.name === "AbortError"
+    );
+    assert.equal(hasPendingSignOut(), false);
+
+    const timedSignOut = performSignOutRequest("/api/auth/session", {
+      locks: gatingLocks,
+      timeoutMs: 30,
+      maxWaitMs: 5_000,
+      fetchImpl: async () => {
+        throw new Error("fetch must not run before lock is acquired");
+      },
+    });
+    await assert.rejects(
+      timedSignOut.promise,
+      (err: unknown) => err instanceof DOMException && err.name === "TimeoutError"
+    );
+    assert.equal(hasPendingSignOut(), false);
+
+    blockNextLock = false;
+    const signInRes = await performSignInRequest(
+      "/api/auth/login",
+      { email: "admin@laterbox.test", password: "secret" },
+      {
+        locks: gatingLocks,
+        timeoutMs: 1_000,
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ ok: true, sessionVersion: 99 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      }
+    );
+    assert.equal(signInRes.response.status, 200);
+    assert.equal(signInRes.bodyReadInterrupted, false);
   });
 });
