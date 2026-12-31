@@ -79,7 +79,9 @@ import {
   parseAdminClientJsonResponse,
 } from "@/lib/control-centre/bff-helpers";
 import {
+  applyRebaseChoiceAtPath,
   areConfigsEqual,
+  formatConflictValuePreview,
   getDirtySections,
   rebaseConfigDraft,
   resolveDiscardBackDelta,
@@ -368,6 +370,8 @@ export function ControlCentreShell({
 
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState<DraftValidationResult | null>(null);
+  const [unresolvedRebaseConflicts, setUnresolvedRebaseConflicts] = useState<string[]>([]);
+  const [rebaseLiveSnapshot, setRebaseLiveSnapshot] = useState<ConfigPayload | null>(null);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [rollingBackRev, setRollingBackRev] = useState<number | null>(null);
@@ -445,6 +449,7 @@ export function ControlCentreShell({
   const draftConfigRef = useRef<ConfigPayload | null>(null);
   const draftBaseRevisionRef = useRef<number | null>(null);
   const draftBaseConfigRef = useRef<ConfigPayload | null>(null);
+  const sessionGenerationRef = useRef<number>(0);
   const validationReqSeqRef = useRef<number>(0);
 
   useEffect(() => {
@@ -497,6 +502,7 @@ export function ControlCentreShell({
   }, []);
 
   const clearSessionAndWorkspace = useCallback((message: string | null = null) => {
+    sessionGenerationRef.current += 1;
     workspaceReqSeqRef.current += 1;
     workspaceAbortRef.current?.abort();
     workspaceAbortRef.current = null;
@@ -525,6 +531,7 @@ export function ControlCentreShell({
     eiAbortRef.current = null;
     validationReqSeqRef.current += 1;
     openPublishInFlightRef.current = false;
+    statusAutoRefreshInFlightRef.current = false;
     pendingBackBypassRef.current = null;
     backGuardActiveRef.current = false;
     publishedRef.current = null;
@@ -562,6 +569,8 @@ export function ControlCentreShell({
     setEiCatalogStatus(null);
     setValidationResult(null);
     setValidationErrors([]);
+    setUnresolvedRebaseConflicts([]);
+    setRebaseLiveSnapshot(null);
     setBannerMessage(null);
     setPublishModalOpen(false);
     setCommandPaletteOpen(false);
@@ -588,6 +597,13 @@ export function ControlCentreShell({
     setEiLoading(false);
     setLoadingWorkspace(false);
     setReleasesLoading(false);
+    setValidating(false);
+    setPublishing(false);
+    setRollingBackRev(null);
+    setStatusRefreshing(false);
+    setSendingTestAlert(false);
+    setCatalogSyncing(false);
+    setSigningOut(false);
     setCheckingAuth(false);
     setUsingStaleWorkspace(false);
     setWorkspaceReadyUid(null);
@@ -1209,6 +1225,8 @@ export function ControlCentreShell({
             setDraftBaseRevision(pubValue.revision);
             draftBaseRevisionRef.current = pubValue.revision;
             draftBaseConfigRef.current = structuredClone(pubValue.config);
+            setRebaseLiveSnapshot(null);
+            setUnresolvedRebaseConflicts([]);
           } else if (
             draftBaseRevisionRef.current === null &&
             prevPublished
@@ -1660,19 +1678,53 @@ export function ControlCentreShell({
     setDraftBaseRevision(livePub.revision);
     draftBaseRevisionRef.current = livePub.revision;
     draftBaseConfigRef.current = structuredClone(livePub.config);
+    setRebaseLiveSnapshot(conflicts.length > 0 ? structuredClone(livePub.config) : null);
+    setUnresolvedRebaseConflicts(conflicts);
     setValidationErrors([]);
     setValidationResult(null);
     if (conflicts.length > 0) {
       setBannerMessage({
         kind: "warning",
-        title: "Draft rebased with overlapping edits to review",
-        text: `Unrelated live changes were preserved. Your local values were kept for: ${conflicts.join(", ")}. Review them before publishing.`,
+        title: "Rebase conflicts must be resolved before publishing",
+        text: "Publishing is paused until you choose Keep Mine or Use Live for each conflict below, or discard your local draft and reload the latest live settings.",
       });
     } else {
       setBannerMessage({
         kind: "info",
         title: "Draft rebased onto latest live settings",
         text: "Unrelated live changes were preserved alongside your local edits. Review and publish when ready.",
+      });
+    }
+  }
+
+  function handleResolveRebaseConflict(path: string, choice: "mine" | "live") {
+    const currentDraft = draftConfigRef.current;
+    const liveSnapshot = rebaseLiveSnapshot ?? publishedRef.current?.config ?? null;
+    if (choice === "live" && currentDraft && liveSnapshot) {
+      const updated = applyRebaseChoiceAtPath(currentDraft, liveSnapshot, path);
+      pendingBackBypassRef.current = null;
+      draftVersionRef.current += 1;
+      setDraftConfig(updated);
+      draftConfigRef.current = updated;
+      setValidationErrors([]);
+      setValidationResult(null);
+    }
+    const nextConflicts = unresolvedRebaseConflicts.filter((entry) => {
+      if (entry === path) return false;
+      if (choice === "live") {
+        if (entry.startsWith(`${path}.`) || entry.startsWith(`${path}[`)) {
+          return false;
+        }
+      }
+      return true;
+    });
+    setUnresolvedRebaseConflicts(nextConflicts);
+    if (nextConflicts.length === 0) {
+      setRebaseLiveSnapshot(null);
+      setBannerMessage({
+        kind: "info",
+        title: "All rebase conflicts resolved",
+        text: "Review your merged settings and publish when ready.",
       });
     }
   }
@@ -1688,6 +1740,8 @@ export function ControlCentreShell({
       draftBaseRevisionRef.current = published.revision;
       draftBaseConfigRef.current = structuredClone(published.config);
     }
+    setRebaseLiveSnapshot(null);
+    setUnresolvedRebaseConflicts([]);
     setValidationErrors([]);
     setValidationResult(null);
     setBannerMessage((prev) => (prev?.showReload ? null : prev));
@@ -1770,6 +1824,7 @@ export function ControlCentreShell({
         ...(dirty &&
         draftConfig &&
         !usingStaleWorkspace &&
+        unresolvedRebaseConflicts.length === 0 &&
         validationErrors.length === 0 &&
         !publishing &&
         !validating &&
@@ -1861,6 +1916,7 @@ export function ControlCentreShell({
   async function handleValidateDraft(silentSuccess = false): Promise<DraftValidationResult | null> {
     if (!draftConfig) return null;
     const valSeq = ++validationReqSeqRef.current;
+    const startSessionGeneration = sessionGenerationRef.current;
     const startDraftVersion = draftVersionRef.current;
     const startWorkspaceSeq = workspaceReqSeqRef.current;
     setValidating(true);
@@ -1906,6 +1962,8 @@ export function ControlCentreShell({
     } catch (err) {
       const normalized = normalizeThrownError(err, "Could not validate changes before publishing.");
       const outcome = shouldApplyValidationCatchOutcome({
+        startSessionGeneration,
+        currentSessionGeneration: sessionGenerationRef.current,
         startWorkspaceSeq,
         currentWorkspaceSeq: workspaceReqSeqRef.current,
         startDraftVersion,
@@ -1934,7 +1992,13 @@ export function ControlCentreShell({
 
   async function handleOpenPublishModal() {
     if (openPublishInFlightRef.current) return;
-    if (!draftConfig || !dirty || usingStaleWorkspace || validating) {
+    if (
+      !draftConfig ||
+      !dirty ||
+      usingStaleWorkspace ||
+      validating ||
+      unresolvedRebaseConflicts.length > 0
+    ) {
       setPendingSectionAfterPublish(null);
       return;
     }
@@ -1992,7 +2056,7 @@ export function ControlCentreShell({
   }
 
   async function handleConfirmPublish(summary: string) {
-    if (!published || !draftConfig || publishing) return;
+    if (!published || !draftConfig || publishing || unresolvedRebaseConflicts.length > 0) return;
     const expectedBaseRevision = resolvePublishExpectedBaseRevision({
       draftBaseRevision: draftBaseRevisionRef.current,
       publishedRevision: published.revision,
@@ -2049,6 +2113,8 @@ export function ControlCentreShell({
       setDraftBaseRevision(nextPub.revision);
       draftBaseRevisionRef.current = nextPub.revision;
       draftBaseConfigRef.current = structuredClone(nextPub.config);
+      setRebaseLiveSnapshot(null);
+      setUnresolvedRebaseConflicts([]);
       const [ov, revRes, audRes] = await Promise.all([
         adminFetch<AdminOverview>("overview").catch(() => null),
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
@@ -2325,6 +2391,7 @@ export function ControlCentreShell({
       <ControlCentreAuthGate
         externalError={authError}
         onAuthenticated={async () => {
+          sessionGenerationRef.current += 1;
           setCheckingAuth(true);
           await loadWorkspace(false);
         }}
@@ -2571,6 +2638,7 @@ export function ControlCentreShell({
                       !draftConfig ||
                       !dirty ||
                       usingStaleWorkspace ||
+                      unresolvedRebaseConflicts.length > 0 ||
                       validating ||
                       publishing ||
                       loadingWorkspace ||
@@ -2623,6 +2691,80 @@ export function ControlCentreShell({
                 ) : undefined
               }
             />
+          )}
+
+          {unresolvedRebaseConflicts.length > 0 && (
+            <div
+              role="region"
+              aria-label="Unresolved rebase conflicts"
+              className="rounded-xl border border-[var(--status-warning)]/40 bg-[var(--status-warning-bg)] p-4 text-xs text-[var(--text-primary)] space-y-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-[var(--status-warning)]">
+                    Resolve rebase conflicts to publish ({unresolvedRebaseConflicts.length}{" "}
+                    remaining)
+                  </p>
+                  <p className="text-[var(--text-secondary)]">
+                    Choose whether to keep your local value or use the live value for each conflict, or discard your draft and reload latest.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadWorkspace(true, { discardLocalDraft: true })}
+                  className="min-h-[36px] shrink-0 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1.5 text-[11px] font-medium hover:bg-[var(--surface-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
+                >
+                  Discard &amp; Reload Latest
+                </button>
+              </div>
+              <ul className="space-y-2">
+                {unresolvedRebaseConflicts.map((conflictPath) => (
+                  <li
+                    key={conflictPath}
+                    className="rounded-lg border border-[var(--status-warning)]/30 bg-[var(--surface-primary)] p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <p className="font-mono-meta text-[11px] font-semibold break-all text-[var(--text-primary)]">
+                        {conflictPath}
+                      </p>
+                      <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-[var(--text-secondary)]">
+                        <span>
+                          Mine:{" "}
+                          <span className="font-mono-meta text-[var(--text-primary)]">
+                            {formatConflictValuePreview(draftConfig, conflictPath)}
+                          </span>
+                        </span>
+                        <span>
+                          Live:{" "}
+                          <span className="font-mono-meta text-[var(--text-primary)]">
+                            {formatConflictValuePreview(
+                              rebaseLiveSnapshot ?? published?.config ?? null,
+                              conflictPath
+                            )}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleResolveRebaseConflict(conflictPath, "mine")}
+                        className="min-h-[36px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1.5 text-[11px] font-medium hover:bg-[var(--surface-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
+                      >
+                        Keep Mine
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleResolveRebaseConflict(conflictPath, "live")}
+                        className="min-h-[36px] rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-3 py-1.5 text-[11px] font-medium text-[var(--accent-on)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer"
+                      >
+                        Use Live
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           <ValidationSummaryBanner

@@ -10,6 +10,8 @@ import {
   readStreamBytesWithLimit,
 } from "../control-centre/bff-helpers.ts";
 import {
+  applyRebaseChoiceAtPath,
+  formatConflictValuePreview,
   rebaseConfigDraft,
   resolveDiscardBackDelta,
   resolvePublishExpectedBaseRevision,
@@ -337,10 +339,12 @@ describe("Control Centre deep audit regressions", () => {
     assert.deepEqual(tooLargeErr, { ok: false, reason: "too_large" });
   });
 
-  // Finding 9
-  it("shouldApplyValidationCatchOutcome suppresses stale non-auth errors while preserving auth handling", () => {
+  // Finding 9 + Pass 2 Finding 3
+  it("shouldApplyValidationCatchOutcome suppresses stale non-auth errors while preserving active-session auth handling during reload", () => {
     assert.equal(
       shouldApplyValidationCatchOutcome({
+        startSessionGeneration: 1,
+        currentSessionGeneration: 1,
         startWorkspaceSeq: 1,
         currentWorkspaceSeq: 1,
         startDraftVersion: 2,
@@ -351,6 +355,8 @@ describe("Control Centre deep audit regressions", () => {
     );
     assert.equal(
       shouldApplyValidationCatchOutcome({
+        startSessionGeneration: 1,
+        currentSessionGeneration: 1,
         startWorkspaceSeq: 1,
         currentWorkspaceSeq: 1,
         startDraftVersion: 2,
@@ -359,8 +365,37 @@ describe("Control Centre deep audit regressions", () => {
       }),
       "auth_clear"
     );
+    // Active session + concurrent workspace reload: auth failure must still clear session
     assert.equal(
       shouldApplyValidationCatchOutcome({
+        startSessionGeneration: 1,
+        currentSessionGeneration: 1,
+        startWorkspaceSeq: 1,
+        currentWorkspaceSeq: 2,
+        startDraftVersion: 2,
+        currentDraftVersion: 2,
+        isAuthError: true,
+      }),
+      "auth_clear"
+    );
+    // Active session + concurrent workspace reload: non-auth error stays ignored
+    assert.equal(
+      shouldApplyValidationCatchOutcome({
+        startSessionGeneration: 1,
+        currentSessionGeneration: 1,
+        startWorkspaceSeq: 1,
+        currentWorkspaceSeq: 2,
+        startDraftVersion: 2,
+        currentDraftVersion: 2,
+        isAuthError: false,
+      }),
+      "ignore"
+    );
+    // Different session generation: even auth failures from prior session are ignored
+    assert.equal(
+      shouldApplyValidationCatchOutcome({
+        startSessionGeneration: 1,
+        currentSessionGeneration: 2,
         startWorkspaceSeq: 1,
         currentWorkspaceSeq: 2,
         startDraftVersion: 2,
@@ -371,6 +406,8 @@ describe("Control Centre deep audit regressions", () => {
     );
     assert.equal(
       shouldApplyValidationCatchOutcome({
+        startSessionGeneration: 1,
+        currentSessionGeneration: 1,
         startWorkspaceSeq: 1,
         currentWorkspaceSeq: 1,
         startDraftVersion: 2,
@@ -381,6 +418,345 @@ describe("Control Centre deep audit regressions", () => {
     );
   });
 
+  // Pass 2 Finding 1: Element-wise array 3-way merge & explicit conflict resolution
+  it("rebaseConfigDraft merges uniquely keyed arrays element-by-element without losing unrelated live edits", () => {
+    const heroBase = {
+      id: "movies_hero_carousel",
+      type: "hero_carousel" as const,
+      surface: "movies" as const,
+      visible: true,
+      order: 10,
+      minVersionCode: 62,
+      maxVersionCode: 0,
+      railId: null,
+      title: "",
+      subtitle: "",
+      severity: "info" as const,
+      dismissible: false,
+      maxItems: 8,
+      autoAdvanceMs: 6000,
+      actionLabel: "",
+      actionDestination: "",
+      slides: [
+        {
+          id: "slide_1",
+          imageUrl: "/config/v1/assets/hero_1111111111111111",
+          heading: "Initial Slide",
+          subtitle: "Initial Subtitle",
+          actionLabel: "Open",
+          actionDestination: "movies",
+          enabled: true,
+          order: 10,
+        },
+      ],
+    };
+    const featuredBase = {
+      id: "home_featured_card",
+      type: "featured_callout_card" as const,
+      surface: "movies" as const,
+      visible: true,
+      order: 20,
+      minVersionCode: 0,
+      maxVersionCode: 0,
+      railId: null,
+      title: "Base Featured",
+      subtitle: "Sub",
+      severity: "info" as const,
+      dismissible: false,
+      maxItems: 1,
+      autoAdvanceMs: 6000,
+      actionLabel: "Browse",
+      actionDestination: "collections",
+    };
+
+    const base = makeConfig({ ui: { components: [heroBase, featuredBase] } });
+
+    // Draft edits hero slide heading and adds slide_2
+    const draft = makeConfig({
+      ui: {
+        components: [
+          {
+            ...heroBase,
+            slides: [
+              { ...heroBase.slides[0], heading: "Draft Slide 1" },
+              {
+                id: "slide_2",
+                imageUrl: "",
+                heading: "Draft Slide 2",
+                subtitle: "",
+                actionLabel: "Watch",
+                actionDestination: "movies",
+                enabled: true,
+                order: 20,
+              },
+            ],
+          },
+          featuredBase,
+        ],
+      },
+    });
+
+    // Live edits hero slide subtitle and featured card title
+    const live = makeConfig({
+      ui: {
+        components: [
+          {
+            ...heroBase,
+            slides: [{ ...heroBase.slides[0], subtitle: "Live Subtitle 1" }],
+          },
+          { ...featuredBase, title: "Live Featured" },
+        ],
+      },
+    });
+
+    const { rebased, conflicts } = rebaseConfigDraft(base, draft, live);
+    assert.deepEqual(conflicts, []);
+    const mergedHero = rebased.ui.components.find((c) => c.id === "movies_hero_carousel");
+    const mergedFeatured = rebased.ui.components.find((c) => c.id === "home_featured_card");
+    assert.equal(mergedFeatured?.title, "Live Featured");
+    assert.equal(mergedHero?.slides?.length, 2);
+    assert.equal(mergedHero?.slides?.[0].heading, "Draft Slide 1");
+    assert.equal(mergedHero?.slides?.[0].subtitle, "Live Subtitle 1");
+    assert.equal(mergedHero?.slides?.[1].id, "slide_2");
+  });
+
+  it("rebaseConfigDraft flags conflicting item edits, delete-vs-modify, incompatible reorders, and non-keyed arrays", () => {
+    const heroBase = {
+      id: "movies_hero_carousel",
+      type: "hero_carousel" as const,
+      surface: "movies" as const,
+      visible: true,
+      order: 10,
+      minVersionCode: 62,
+      maxVersionCode: 0,
+      railId: null,
+      title: "",
+      subtitle: "",
+      severity: "info" as const,
+      dismissible: false,
+      maxItems: 8,
+      autoAdvanceMs: 6000,
+      actionLabel: "",
+      actionDestination: "",
+      slides: [
+        {
+          id: "s1",
+          imageUrl: "",
+          heading: "One",
+          subtitle: "",
+          actionLabel: "",
+          actionDestination: "movies",
+          enabled: true,
+          order: 10,
+        },
+        {
+          id: "s2",
+          imageUrl: "",
+          heading: "Two",
+          subtitle: "",
+          actionLabel: "",
+          actionDestination: "movies",
+          enabled: true,
+          order: 20,
+        },
+      ],
+    };
+    const ann1 = {
+      id: "ann_1",
+      title: "Notice 1",
+      message: "Original",
+      severity: "info" as const,
+      surface: "movies" as const,
+      dismissible: true,
+      actionLabel: "",
+      actionDestination: "",
+      minVersionCode: 0,
+      maxVersionCode: 0,
+      enabled: true,
+    };
+
+    const base = makeConfig({
+      ui: { components: [heroBase] },
+      announcements: [ann1],
+      intelligence: {
+        globalPaused: false,
+        pausedReason: "",
+        disabledModels: ["model-a"],
+        dailyTokenBudget: 1000,
+        monthlyCostBudgetUsd: 10,
+        maxRetriesPerModel: 2,
+        circuitFailureThreshold: 5,
+        circuitCooldownSec: 60,
+        projectQuotaCooldownSec: 60,
+        taskRoutes: {},
+        decision1FitConfidenceMin: 0.7,
+        decision1ClassificationConfidenceMin: 0.7,
+      },
+    });
+    const draft = makeConfig({
+      ui: {
+        components: [
+          {
+            ...heroBase,
+            slides: [
+              { ...heroBase.slides[1], heading: "Two Draft" },
+              heroBase.slides[0],
+            ],
+          },
+        ],
+      },
+      announcements: [],
+      intelligence: {
+        ...base.intelligence!,
+        disabledModels: ["model-a", "model-b"],
+      },
+    });
+    const live = makeConfig({
+      ui: {
+        components: [
+          {
+            ...heroBase,
+            slides: [
+              { ...heroBase.slides[0], heading: "One Live" },
+              { ...heroBase.slides[1], heading: "Two Live" },
+            ],
+          },
+        ],
+      },
+      announcements: [{ ...ann1, message: "Live Modified" }],
+      intelligence: {
+        ...base.intelligence!,
+        disabledModels: ["model-a", "model-c"],
+      },
+    });
+
+    const { rebased, conflicts } = rebaseConfigDraft(base, draft, live);
+    assert.ok(conflicts.includes("announcements[id=ann_1]"));
+    assert.ok(conflicts.includes("ui.components[id=movies_hero_carousel].slides[id=s2].heading"));
+    assert.ok(conflicts.includes("intelligence.disabledModels"));
+
+    // Resolve each conflict using live values
+    const restoredAnn = applyRebaseChoiceAtPath(rebased, live, "announcements[id=ann_1]");
+    assert.equal(restoredAnn.announcements.length, 1);
+    assert.equal(restoredAnn.announcements[0].message, "Live Modified");
+
+    const usedLiveSlide = applyRebaseChoiceAtPath(
+      restoredAnn,
+      live,
+      "ui.components[id=movies_hero_carousel].slides[id=s2].heading"
+    );
+    const s2 = usedLiveSlide.ui.components[0].slides?.find((s) => s.id === "s2");
+    assert.equal(s2?.heading, "Two Live");
+    // Unrelated live edit to s1.heading stayed preserved from merge
+    const s1 = usedLiveSlide.ui.components[0].slides?.find((s) => s.id === "s1");
+    assert.equal(s1?.heading, "One Live");
+
+    const usedLiveModels = applyRebaseChoiceAtPath(
+      usedLiveSlide,
+      live,
+      "intelligence.disabledModels"
+    );
+    assert.deepEqual(usedLiveModels.intelligence?.disabledModels, ["model-a", "model-c"]);
+    assert.equal(
+      formatConflictValuePreview(live, "announcements[id=ann_1]").includes("Live Modified"),
+      true
+    );
+
+    // Incompatible reorder conflict
+    const baseThree = makeConfig({
+      ui: {
+        components: [
+          {
+            ...heroBase,
+            slides: [
+              heroBase.slides[0],
+              heroBase.slides[1],
+              { ...heroBase.slides[0], id: "s3", heading: "Three", order: 30 },
+            ],
+          },
+        ],
+      },
+    });
+    const draftOrder = makeConfig({
+      ui: {
+        components: [
+          {
+            ...heroBase,
+            slides: [
+              baseThree.ui.components[0].slides![1],
+              baseThree.ui.components[0].slides![0],
+              baseThree.ui.components[0].slides![2],
+            ],
+          },
+        ],
+      },
+    });
+    const liveOrder = makeConfig({
+      ui: {
+        components: [
+          {
+            ...heroBase,
+            slides: [
+              baseThree.ui.components[0].slides![2],
+              baseThree.ui.components[0].slides![1],
+              baseThree.ui.components[0].slides![0],
+            ],
+          },
+        ],
+      },
+    });
+    const reorderResult = rebaseConfigDraft(baseThree, draftOrder, liveOrder);
+    assert.ok(reorderResult.conflicts.includes("ui.components[id=movies_hero_carousel].slides"));
+
+    // Duplicate IDs fall back to whole-array conflict
+    const dupLive = makeConfig({
+      ui: {
+        components: [
+          {
+            ...heroBase,
+            slides: [{ ...heroBase.slides[0], heading: "One Live" }, heroBase.slides[1]],
+          },
+        ],
+      },
+    });
+    const dupDraft = makeConfig({
+      ui: {
+        components: [
+          {
+            ...heroBase,
+            slides: [
+              { ...heroBase.slides[0], id: "dup", heading: "A" },
+              { ...heroBase.slides[0], id: "dup", heading: "B" },
+            ],
+          },
+        ],
+      },
+    });
+    const dupResult = rebaseConfigDraft(base, dupDraft, dupLive);
+    assert.ok(dupResult.conflicts.includes("ui.components[id=movies_hero_carousel].slides"));
+  });
+
+  // Pass 2 Finding 2: Session clearing resets in-flight flags including validating
+  it("clearSessionAndWorkspace resets validating and other in-flight flags", () => {
+    const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+    const start = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback");
+    assert.ok(start >= 0);
+    const end = shellSrc.indexOf("}, []);", start);
+    assert.ok(end > start);
+    const clearBlock = shellSrc.slice(start, end);
+
+    assert.ok(clearBlock.includes("sessionGenerationRef.current += 1;"));
+    assert.ok(clearBlock.includes("statusAutoRefreshInFlightRef.current = false;"));
+    assert.ok(clearBlock.includes("setValidating(false);"));
+    assert.ok(clearBlock.includes("setPublishing(false);"));
+    assert.ok(clearBlock.includes("setRollingBackRev(null);"));
+    assert.ok(clearBlock.includes("setStatusRefreshing(false);"));
+    assert.ok(clearBlock.includes("setSendingTestAlert(false);"));
+    assert.ok(clearBlock.includes("setCatalogSyncing(false);"));
+    assert.ok(clearBlock.includes("setSigningOut(false);"));
+    assert.ok(clearBlock.includes("setUnresolvedRebaseConflicts([]);"));
+  });
+
   // Findings 10 & 11 (component wiring regressions)
   it("wires accessible focus targets, error descriptions, and tooltip click isolation", () => {
     const uiSrc = readRepoFile("src/components/control-centre/sections/UiConfigurationSection.tsx");
@@ -389,6 +765,18 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(uiSrc.includes("ariaDescribedBy"));
     assert.ok(uiSrc.includes("aria-describedby"));
     assert.ok(uiSrc.includes("aria-invalid"));
+    // Pass 2 Finding 4: slide imageUrl focus target + heading/featured/sibling error associations
+    assert.ok(uiSrc.includes("id={slidePrefix ? `field-${slidePrefix}.imageUrl` : undefined}"));
+    assert.ok(uiSrc.includes("fileInputRefs.current[slide.id]?.click()"));
+    assert.ok(uiSrc.includes("errorId={slidePrefix ? `field-${slidePrefix}.heading-error` : undefined}"));
+    assert.ok(uiSrc.includes("`field-${slidePrefix}.heading-error`"));
+    assert.ok(uiSrc.includes("errorId={slidePrefix ? `field-${slidePrefix}.actionLabel-error` : undefined}"));
+    assert.ok(uiSrc.includes("errorId={slidePrefix ? `field-${slidePrefix}.subtitle-error` : undefined}"));
+    assert.ok(uiSrc.includes("errorId={featuredPrefix ? `field-${featuredPrefix}.title-error` : undefined}"));
+    assert.ok(uiSrc.includes("`field-${featuredPrefix}.title-error`"));
+    assert.ok(uiSrc.includes("errorId={featuredPrefix ? `field-${featuredPrefix}.actionLabel-error` : undefined}"));
+    assert.ok(uiSrc.includes("errorId={featuredPrefix ? `field-${featuredPrefix}.subtitle-error` : undefined}"));
+    assert.ok(uiSrc.includes('role="alert"'));
 
     const vpSrc = readRepoFile("src/components/control-centre/sections/VersionPolicySection.tsx");
     assert.equal(vpSrc.includes("tabIndex={-1}"), false);
@@ -436,8 +824,36 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(shellSrc.includes("shouldReplaceDraftOnWorkspaceLoad"));
     assert.ok(shellSrc.includes("resolvePublishExpectedBaseRevision"));
     assert.ok(shellSrc.includes("rebaseConfigDraft"));
+    assert.ok(shellSrc.includes("applyRebaseChoiceAtPath"));
+    assert.ok(shellSrc.includes("unresolvedRebaseConflicts"));
+    assert.ok(shellSrc.includes("Keep Mine"));
+    assert.ok(shellSrc.includes("Use Live"));
+    assert.ok(shellSrc.includes("sessionGenerationRef"));
     assert.ok(shellSrc.includes("parseAdminClientJsonResponse"));
     assert.ok(shellSrc.includes("resolveDiscardBackDelta"));
     assert.ok(shellSrc.includes("shouldApplyValidationCatchOutcome"));
+    // Confirm loadWorkspace never bumps sessionGenerationRef
+    const lwStart = shellSrc.indexOf("const loadWorkspace = useCallback(");
+    const lwEnd = shellSrc.indexOf("[clearSessionAndWorkspace]", lwStart);
+    assert.ok(lwStart >= 0 && lwEnd > lwStart);
+    assert.equal(shellSrc.slice(lwStart, lwEnd).includes("sessionGenerationRef"), false);
+    // Confirm auth gate sign-in bumps sessionGenerationRef
+    const onAuthIdx = shellSrc.indexOf("onAuthenticated={async () => {");
+    assert.ok(onAuthIdx >= 0);
+    assert.ok(
+      shellSrc
+        .slice(onAuthIdx, onAuthIdx + 200)
+        .includes("sessionGenerationRef.current += 1;")
+    );
+    // Confirm conflicting rebase banner does not falsely claim unrelated live changes were preserved
+    const rebaseFnStart = shellSrc.indexOf("function handleRebaseDraftOntoLive()");
+    const rebaseFnEnd = shellSrc.indexOf("function handleResolveRebaseConflict", rebaseFnStart);
+    assert.ok(rebaseFnStart >= 0 && rebaseFnEnd > rebaseFnStart);
+    const rebaseFnSlice = shellSrc.slice(rebaseFnStart, rebaseFnEnd);
+    const conflictBranch = rebaseFnSlice.slice(
+      rebaseFnSlice.indexOf("if (conflicts.length > 0)"),
+      rebaseFnSlice.indexOf("} else {")
+    );
+    assert.equal(conflictBranch.includes("Unrelated live changes were preserved"), false);
   });
 });
