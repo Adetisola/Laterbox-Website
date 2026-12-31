@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { SIGNING_CERT_SHA256, SUPPORT_EMAIL } from "@/lib/releases";
+import { SIGNING_CERT_SHA256, SUPPORT_EMAIL } from "@/lib/release-constants";
 
 interface FaqItem {
   id: string;

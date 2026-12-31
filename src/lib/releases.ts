@@ -1,11 +1,7 @@
 import type { Metadata } from "next";
+import { ANDROID_MIN_VERSION_LABEL } from "./release-constants.ts";
 
-export const SIGNING_CERT_SHA256 =
-  "67388d12f96d7b15179ef02354842faabfaff944a49c466ad3f539d2a2063e32";
-
-export const SUPPORT_EMAIL = "laterboxapk@gmail.com";
-
-export const ANDROID_MIN_VERSION_LABEL = "Android 8.0+ (API 26)";
+export { ANDROID_MIN_VERSION_LABEL, SIGNING_CERT_SHA256, SUPPORT_EMAIL } from "./release-constants.ts";
 
 export const CHANGELOG_PAGE_SIZE = 15;
 
@@ -813,6 +809,7 @@ async function readStaleGitHubJson<T>(
 
 interface FetchGitHubJsonOptions<T> {
   validate?: (data: T) => boolean;
+  onNotFound?: (authScope: string) => void;
 }
 
 async function fetchGitHubJson<T>(
@@ -881,6 +878,7 @@ async function fetchGitHubJson<T>(
   if (resp.status === 404) {
     await resp.body?.cancel().catch(() => {});
     gitHubApiCache.delete(cacheKey);
+    options?.onNotFound?.(authScope);
     throw new ReleaseFetchFailure(repo, "not_found", notFoundMessage, true);
   }
 
@@ -1219,8 +1217,9 @@ function escapeRegExp(value: string): string {
 
 function parseReleaseTagPageHtml(
   html: string,
-  repo: string
-): ParsedReleaseTagPage {
+  repo: string,
+  tagName: string
+): ParsedReleaseTagPage | null {
   const mainMatch = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i);
   const scopeHtml = mainMatch ? mainMatch[1] : html;
 
@@ -1268,19 +1267,13 @@ function parseReleaseTagPageHtml(
       .trim();
     if (cleaned) title = cleaned;
   }
-  if (!title) {
-    const ogMatch = html.match(
-      /<meta\b[^>]*\bproperty=["']og:title["'][^>]*\bcontent=["']([^"']+)["']/i
-    );
-    if (ogMatch) {
-      const repoSuffixRe = new RegExp(`\\s*·\\s*${escapeRegExp(repo)}\\s*$`, "i");
-      const cleaned = decodeEntities(ogMatch[1])
-        .replace(/^Release\s+/i, "")
-        .replace(repoSuffixRe, "")
-        .trim();
-      if (cleaned) title = cleaned;
-    }
-  }
+  const ogMatch = html.match(
+    /<meta\b[^>]*\bproperty=["']og:title["'][^>]*\bcontent=["']([^"']+)["']/i
+  );
+  const ogTitle = ogMatch ? decodeEntities(ogMatch[1]).trim() : "";
+  const releaseTitle = ogTitle.match(
+    new RegExp(`^Release\\s+(.+?)\\s*·\\s*${escapeRegExp(repo)}$`, "i")
+  )?.[1];
 
   let publishedAt: string | null = null;
   const timeMatch = headerHtml.match(
@@ -1293,10 +1286,18 @@ function parseReleaseTagPageHtml(
     }
   }
 
+  const tagHeading = title && new RegExp(
+    `(?:^|\\W)${escapeRegExp(tagName)}(?:$|\\W)`, "i"
+  ).test(title);
+  if (!isPrerelease && !isDraft &&
+      !(mainMatch && (tagHeading || releaseTitle || publishedAt || bodyMarkdown))) {
+    return null;
+  }
+
   return {
     isPrerelease,
     isDraft,
-    title,
+    title: title || releaseTitle || null,
     publishedAt,
     bodyMarkdown,
   };
@@ -1498,10 +1499,8 @@ async function fetchReleaseTagPageViaWeb(
   try {
     const html = await readResponseTextCapped(resp, MAX_RELEASE_PAGE_BYTES);
     if (!html) return { status: "error" };
-    return {
-      status: "ok",
-      ...parseReleaseTagPageHtml(html, repo),
-    };
+    const parsed = parseReleaseTagPageHtml(html, repo, tagName);
+    return parsed ? { status: "ok", ...parsed } : { status: "error" };
   } catch {
     return { status: "error" };
   }
@@ -1746,6 +1745,10 @@ async function pickLatestFromReleaseList(
   return enrichReleaseIfMissingHashes(winner.raw, winner.release);
 }
 
+function getLatestReleaseListUrl(repo: string): string {
+  return `https://api.github.com/repos/${repo}/releases?per_page=10&page=1`;
+}
+
 async function fetchLatestReleasePrimaryUncached(
   repo: string
 ): Promise<Extract<LatestReleaseResult, { ok: true }>> {
@@ -1755,7 +1758,13 @@ async function fetchLatestReleasePrimaryUncached(
       `https://api.github.com/repos/${repo}/releases/latest`,
       repo,
       "No published stable release was found.",
-      { validate: isGitHubReleaseObject }
+      {
+        validate: isGitHubReleaseObject,
+        onNotFound: (authScope) => {
+          webFallbackCache.delete(`latest:${repo.toLowerCase()}`);
+          gitHubApiCache.delete(getApiCacheKey(repo, getLatestReleaseListUrl(repo), authScope));
+        },
+      }
     );
     latestRaw = res.data;
   } catch (err) {
@@ -1776,7 +1785,7 @@ async function fetchLatestReleasePrimaryUncached(
 
   // Fallback when /releases/latest points to a release without valid APK assets
   const listRes = await fetchGitHubJson<GitHubReleaseRaw[]>(
-    `https://api.github.com/repos/${repo}/releases?per_page=10&page=1`,
+    getLatestReleaseListUrl(repo),
     repo,
     "The release repository could not be found.",
     { validate: isGitHubReleaseList }
@@ -1821,7 +1830,7 @@ export async function fetchLatestRelease(): Promise<LatestReleaseResult> {
     }
 
     const listLkg = await readStaleGitHubJson<GitHubReleaseRaw[]>(
-      `https://api.github.com/repos/${repo}/releases?per_page=10&page=1`,
+      getLatestReleaseListUrl(repo),
       repo
     );
     if (listLkg && isGitHubReleaseList(listLkg.data)) {
@@ -1857,7 +1866,10 @@ async function fetchSingleReleasePrimaryUncached(
     `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`,
     repo,
     `Release ${tag} was not found.`,
-    { validate: isGitHubReleaseObject }
+    {
+      validate: isGitHubReleaseObject,
+      onNotFound: () => webFallbackCache.delete(`release:${repo.toLowerCase()}:${tag}`),
+    }
   );
 
   const normalized = normalizeGitHubRelease(res.data);

@@ -1206,6 +1206,123 @@ test("expanded_assets HTTP 200 unrecognized HTML preserves rate_limited error (n
   }
 });
 
+test("release tag page HTTP 200 login HTML preserves the upstream rate limit", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = async (input) => {
+      const url = input.toString();
+      if (url.startsWith("https://api.github.com/")) {
+        return new Response("rate limited", { status: 429 });
+      }
+      if (url.endsWith("/releases/expanded_assets/v1.1.0")) {
+        return new Response(SAMPLE_EXPANDED_ASSETS_HTML);
+      }
+      if (url.endsWith("/releases/tag/v1.1.0")) {
+        return new Response(
+          '<html><head><meta property="og:title" content="Sign in to GitHub"></head>' +
+            '<body><main><h1 data-view-component="true">Sign in to GitHub</h1></main></body></html>',
+          { status: 200, headers: { "Content-Type": "text/html" } }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const result = await fetchReleaseByTag("v1.1.0");
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.kind, "rate_limited");
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("HTTP 404 evicts tag and latest web fallback releases before the next 429", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+
+  try {
+    let apiStatus = 429;
+    let webReleaseExists = true;
+    globalThis.fetch = async (input) => {
+      const url = input.toString();
+      if (url.startsWith("https://api.github.com/")) {
+        return new Response(null, { status: apiStatus });
+      }
+      if (!webReleaseExists) return new Response(null, { status: 503 });
+      if (url.endsWith("/releases/latest")) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://github.com/Adetisola/Laterbox/releases/tag/v1.1.0" },
+        });
+      }
+      if (url.endsWith("/releases/expanded_assets/v1.1.0")) {
+        return new Response(SAMPLE_EXPANDED_ASSETS_HTML);
+      }
+      if (url.endsWith("/releases/tag/v1.1.0")) {
+        return new Response(SAMPLE_RELEASE_TAG_PAGE_HTML);
+      }
+      return new Response(null, { status: 404 });
+    };
+
+    const seeded = await fetchReleaseByTag("v1.1.0");
+    assert.equal(seeded.ok && seeded.release.tagName, "v1.1.0");
+    assert.equal(seeded.ok && seeded.latest?.tagName, "v1.1.0");
+
+    apiStatus = 404;
+    webReleaseExists = false;
+    const removed = await fetchReleaseByTag("v1.1.0");
+    assert.equal(!removed.ok && removed.kind, "not_found");
+    const noLatest = await fetchLatestRelease();
+    assert.equal(noLatest.ok && noLatest.latest, null);
+
+    apiStatus = 429;
+    const tagAfterDelete = await fetchReleaseByTag("v1.1.0");
+    assert.equal(!tagAfterDelete.ok && tagAfterDelete.kind, "rate_limited");
+    const latestAfterDelete = await fetchLatestRelease();
+    assert.equal(!latestAfterDelete.ok && latestAfterDelete.kind, "rate_limited");
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("latest HTTP 404 evicts the API release list used by rate-limit fallback", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+
+  try {
+    let latestStatus = 200;
+    globalThis.fetch = async (input) => {
+      const url = input.toString();
+      if (url.startsWith("https://api.github.com/") && url.endsWith("/releases/latest")) {
+        return latestStatus === 200
+          ? Response.json(makeMockRawRelease("v1.2.0", false))
+          : new Response(null, { status: latestStatus });
+      }
+      if (url.endsWith("/releases?per_page=10&page=1")) {
+        return Response.json([makeMockRawRelease("v1.1.0")]);
+      }
+      return new Response(null, { status: 404 });
+    };
+
+    const seeded = await fetchLatestRelease();
+    assert.equal(seeded.ok && seeded.latest?.tagName, "v1.1.0");
+
+    latestStatus = 404;
+    const removed = await fetchLatestRelease();
+    assert.equal(removed.ok && removed.latest, null);
+
+    latestStatus = 429;
+    const afterDelete = await fetchLatestRelease();
+    assert.equal(!afterDelete.ok && afterDelete.kind, "rate_limited");
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
 test("HTTP 404 evicts LKG cache (200 -> 404 -> 429) and stale LKG expires after 1 hour", async () => {
   __resetReleaseFallbackCachesForTest();
   const originalFetch = globalThis.fetch;
