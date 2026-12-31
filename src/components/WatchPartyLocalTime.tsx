@@ -60,6 +60,7 @@ function formatCompactStatus(
 
 export function WatchPartyLocalTime({
   scheduledStartAtMs,
+  serverTimeMs,
   state,
 }: WatchPartyLocalTimeProps) {
   const mounted = useSyncExternalStore(
@@ -71,8 +72,21 @@ export function WatchPartyLocalTime({
 
   useEffect(() => {
     if (state !== "SCHEDULED") return;
+
+    const hasValidServerTime =
+      typeof serverTimeMs === "number" &&
+      Number.isFinite(serverTimeMs) &&
+      serverTimeMs > 0;
+    const mountPerfNow = hasValidServerTime ? performance.now() : null;
+
     const updateClock = () => {
-      setLiveReferenceMs(Date.now());
+      if (hasValidServerTime && mountPerfNow !== null) {
+        setLiveReferenceMs(
+          serverTimeMs + Math.max(0, performance.now() - mountPerfNow)
+        );
+      } else {
+        setLiveReferenceMs(Date.now());
+      }
     };
     const initialTimer = window.setTimeout(updateClock, 0);
     const interval = window.setInterval(updateClock, 30_000);
@@ -80,7 +94,7 @@ export function WatchPartyLocalTime({
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };
-  }, [state]);
+  }, [serverTimeMs, state]);
 
   const date = new Date(scheduledStartAtMs);
   if (!Number.isFinite(scheduledStartAtMs) || Number.isNaN(date.getTime())) {

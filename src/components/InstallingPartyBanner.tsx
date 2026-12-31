@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 const SAFE_PARTY_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
@@ -25,7 +25,7 @@ function PartyInviteBanner({ validToken }: { validToken: string }) {
   const copyAttemptRef = useRef(0);
   const copyButtonRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -43,6 +43,10 @@ function PartyInviteBanner({ validToken }: { validToken: string }) {
   async function handleCopy() {
     const attemptId = ++copyAttemptRef.current;
     const urlToCopy = shareUrl;
+    const isAttemptActive = () =>
+      mountedRef.current &&
+      copyAttemptRef.current === attemptId &&
+      Boolean(copyButtonRef.current?.isConnected);
     let ok = false;
     try {
       if (navigator.clipboard?.writeText) {
@@ -53,7 +57,7 @@ function PartyInviteBanner({ validToken }: { validToken: string }) {
       ok = false;
     }
 
-    if (!mountedRef.current || copyAttemptRef.current !== attemptId) {
+    if (!isAttemptActive()) {
       return;
     }
 
@@ -90,7 +94,7 @@ function PartyInviteBanner({ validToken }: { validToken: string }) {
       }
     }
 
-    if (!mountedRef.current || copyAttemptRef.current !== attemptId) {
+    if (!isAttemptActive()) {
       return;
     }
 
@@ -102,7 +106,7 @@ function PartyInviteBanner({ validToken }: { validToken: string }) {
     setCopied(ok);
     if (ok) {
       resetTimerRef.current = window.setTimeout(() => {
-        if (!mountedRef.current || copyAttemptRef.current !== attemptId) {
+        if (!isAttemptActive()) {
           return;
         }
         resetTimerRef.current = null;

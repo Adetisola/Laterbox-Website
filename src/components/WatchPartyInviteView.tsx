@@ -22,6 +22,7 @@ interface WatchPartyInviteViewProps {
   token: string | null;
   siteBaseUrl: string;
   latestRelease: LaterboxRelease | null;
+  serverTimeMs?: number | null;
 }
 
 const STATE_BADGE_CLASSES: Record<WatchPartyState, string> = {
@@ -51,6 +52,7 @@ export function WatchPartyInviteView({
   token,
   siteBaseUrl,
   latestRelease,
+  serverTimeMs,
 }: WatchPartyInviteViewProps) {
   const primaryDownloadUrl = latestRelease?.primaryApk?.downloadUrl ?? null;
   const downloadHref = primaryDownloadUrl ?? "/#download";
@@ -224,7 +226,7 @@ export function WatchPartyInviteView({
                 <div className="mt-3">
                   <WatchPartyLocalTime
                     scheduledStartAtMs={preview.scheduled_start_at_ms}
-                    serverTimeMs={preview.server_time_ms}
+                    serverTimeMs={serverTimeMs ?? preview.server_time_ms}
                     state={preview.state}
                   />
                 </div>

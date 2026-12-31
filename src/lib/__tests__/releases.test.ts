@@ -99,7 +99,8 @@ test("compareSemverDesc and formatBytes work accurately", () => {
 
 test("canDownloadReleaseApks permits only latest stable release and blocks archived versions", () => {
   assert.equal(canDownloadReleaseApks("v1.0.65", "v1.0.65"), true);
-  assert.equal(canDownloadReleaseApks("V1.0.65", "v1.0.65"), true);
+  assert.equal(canDownloadReleaseApks("V1.0.65", "v1.0.65"), false);
+  assert.equal(canDownloadReleaseApks("V1.2.3", "v1.2.3"), false);
   assert.equal(canDownloadReleaseApks("v1.0.64", "v1.0.65"), false);
   assert.equal(canDownloadReleaseApks("v1.0.0", "v1.0.65"), false);
   assert.equal(canDownloadReleaseApks("v1.0.65", null), false);
@@ -375,6 +376,42 @@ test("fetchReleaseByTag tries exact uppercase tag before falling back to lowerca
     }
     assert.equal(
       errorUrls.some((u) => u.endsWith("/releases/tags/v1.2.4")),
+      false
+    );
+
+    // 4. Uppercase tag returns HTTP 200 without usable APK -> does NOT fall back to lowercase
+    const noApkUrls: string[] = [];
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = typeof input === "string" ? input : input.toString();
+      noApkUrls.push(url);
+      if (url.endsWith("/releases/tags/V1.2.5")) {
+        return new Response(JSON.stringify(makeMockRawRelease("V1.2.5", false)), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/releases/tags/v1.2.5")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.2.5", true)), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/releases/latest")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.4.2")), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const noApkRes = await fetchReleaseByTag("V1.2.5");
+    assert.equal(noApkRes.ok, false);
+    if (!noApkRes.ok) {
+      assert.equal(noApkRes.kind, "not_found");
+    }
+    assert.equal(
+      noApkUrls.some((u) => u.endsWith("/releases/tags/v1.2.5")),
       false
     );
   } finally {

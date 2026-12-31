@@ -10,6 +10,7 @@ import {
   fetchWatchPartyPreview,
   fetchWatchPartyPreviewResult,
   parseWatchPartyPreview,
+  resolveCurrentServerTimeMs,
   validateWatchPartyToken,
   type WatchPartyPreview,
 } from "../watch-party.ts";
@@ -301,6 +302,7 @@ test("fetchWatchPartyPreviewResult handles prod-first, 404 staging fallback, 410
     if (prodRes.status === "ok") {
       assert.equal(prodRes.sourceEnv, "production");
       assert.equal("passcode" in prodRes.preview, false);
+      assert.ok(Number.isFinite(prodRes.fetchedAtMs) && prodRes.fetchedAtMs > 0);
     }
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, `https://api.example.com/share/v1/watch-party/${VALID_TOKEN}`);
@@ -400,4 +402,27 @@ test("fetchWatchPartyPreviewResult handles prod-first, 404 staging fallback, 410
     else process.env.LATERBOX_MOVIEBOX_API_KEY = prevLegacyKey;
     (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
   }
+});
+
+test("resolveCurrentServerTimeMs advances server time by SSR delay without drifting backward", () => {
+  const apiTime = 1_766_696_400_000;
+  const fetchedAt = 1_766_696_405_000; // simulate 5s API-vs-web clock skew
+
+  // 4s slow sibling fetch -> advances API clock by 4s while preserving 5s delta
+  assert.equal(
+    resolveCurrentServerTimeMs(apiTime, fetchedAt, fetchedAt + 4_000),
+    apiTime + 4_000
+  );
+
+  // Backward wall-clock jump is clamped to 0 elapsed
+  assert.equal(
+    resolveCurrentServerTimeMs(apiTime, fetchedAt, fetchedAt - 1_500),
+    apiTime
+  );
+
+  // Non-finite inputs return original server timestamp
+  assert.equal(
+    resolveCurrentServerTimeMs(apiTime, Number.NaN, fetchedAt + 1_000),
+    apiTime
+  );
 });
