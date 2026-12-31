@@ -275,7 +275,12 @@ export function FaqSection() {
                     +
                   </span>
                 </button>
-                <div id={panelId} className="faq-body-wrap">
+                <div
+                  id={panelId}
+                  className="faq-body-wrap"
+                  inert={!isOpen}
+                  aria-hidden={!isOpen}
+                >
                   <div className="faq-body-inner">
                     <div className="pt-3 text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
                       {item.answer}

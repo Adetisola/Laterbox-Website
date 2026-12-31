@@ -5,11 +5,17 @@ import { useSyncExternalStore } from "react";
 type ThemeMode = "light" | "dark";
 
 function subscribeToTheme(callback: () => void) {
+  function handleStorage(e: StorageEvent) {
+    if (e.key !== null && e.key !== "laterbox-theme") return;
+    const next: ThemeMode = e.newValue === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    callback();
+  }
   window.addEventListener("laterbox-theme-change", callback);
-  window.addEventListener("storage", callback);
+  window.addEventListener("storage", handleStorage);
   return () => {
     window.removeEventListener("laterbox-theme-change", callback);
-    window.removeEventListener("storage", callback);
+    window.removeEventListener("storage", handleStorage);
   };
 }
 

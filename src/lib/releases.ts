@@ -849,7 +849,11 @@ export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseRe
     };
   }
 
-  const normalizedTag = trimmed.startsWith("v") || trimmed.startsWith("V") ? trimmed : `v${trimmed}`;
+  const normalizedTag = trimmed.startsWith("V")
+    ? `v${trimmed.slice(1)}`
+    : trimmed.startsWith("v")
+      ? trimmed
+      : `v${trimmed}`;
 
   try {
     const [release, latestResult] = await Promise.all([

@@ -2,13 +2,22 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const SAFE_PARTY_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 export function InstallingPartyBanner() {
   const searchParams = useSearchParams();
   const [copied, setCopied] = useState(false);
+  const resetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
 
   const rawToken = searchParams.get("party")?.trim() ?? "";
   if (!rawToken || !SAFE_PARTY_TOKEN_RE.test(rawToken)) {
@@ -19,12 +28,43 @@ export function InstallingPartyBanner() {
   const shareUrl = `https://laterbox.xyz${partyHref}`;
 
   async function handleCopy() {
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        ok = true;
+      }
     } catch {
-      setCopied(false);
+      ok = false;
+    }
+
+    if (!ok) {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = shareUrl;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.top = "-9999px";
+        document.body.appendChild(textarea);
+        textarea.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(textarea);
+      } catch {
+        ok = false;
+      }
+    }
+
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+
+    setCopied(ok);
+    if (ok) {
+      resetTimerRef.current = window.setTimeout(() => {
+        resetTimerRef.current = null;
+        setCopied(false);
+      }, 2000);
     }
   }
 

@@ -216,7 +216,8 @@ function executePinnedHop(
   pinned: ResolvedAddress,
   cleanHost: string,
   headers: Record<string, string>,
-  timeoutMs: number
+  connectTimeoutMs: number,
+  deadlineMs: number
 ): Promise<http.IncomingMessage> {
   const isHttps = url.protocol === "https:";
   const lib = isHttps ? https : http;
@@ -234,7 +235,7 @@ function executePinnedHop(
     path: `${url.pathname}${url.search}`,
     method: "GET",
     headers: requestHeaders,
-    timeout: timeoutMs,
+    timeout: connectTimeoutMs,
     lookup: (_hostname, opts, cb) => {
       const callback = typeof opts === "function" ? opts : cb;
       const wantsAll =
@@ -259,26 +260,37 @@ function executePinnedHop(
   }
 
   return new Promise<http.IncomingMessage>((resolve, reject) => {
+    let activeTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearActiveTimer = () => {
+      if (activeTimer !== null) {
+        clearTimeout(activeTimer);
+        activeTimer = null;
+      }
+    };
+
     const req = lib.request(options, (res) => {
+      clearActiveTimer();
+      const remainingBodyMs = Math.max(1, deadlineMs - Date.now());
+      req.setTimeout(remainingBodyMs);
+      activeTimer = setTimeout(() => {
+        req.destroy(createTimeoutError());
+      }, remainingBodyMs);
+      res.on("end", clearActiveTimer);
+      res.on("close", clearActiveTimer);
+      res.on("error", clearActiveTimer);
       resolve(res);
     });
 
-    const timer = setTimeout(() => {
+    activeTimer = setTimeout(() => {
       req.destroy(createTimeoutError());
-    }, timeoutMs);
+    }, connectTimeoutMs);
 
-    const clearTimer = () => clearTimeout(timer);
-    req.on("response", (res) => {
-      res.on("end", clearTimer);
-      res.on("close", clearTimer);
-      res.on("error", clearTimer);
-    });
     req.on("error", (err) => {
-      clearTimer();
+      clearActiveTimer();
       reject(err);
     });
     req.on("timeout", () => {
-      clearTimer();
+      clearActiveTimer();
       req.destroy(createTimeoutError());
     });
 
@@ -343,7 +355,8 @@ export async function fetchPinnedPublicUrl(
           pinned,
           cleanHost,
           currentHeaders,
-          attemptTimeoutMs
+          attemptTimeoutMs,
+          deadlineMs
         );
         break;
       } catch (err) {

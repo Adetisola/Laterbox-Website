@@ -125,7 +125,9 @@ export function validateSharedTitleParams(
 function buildPublicRelativePath(params: SharedTitleParams): string {
   const encodedId = encodeURIComponent(params.id);
   if (params.provider === "moviebox" || params.provider === "catalogue") {
-    return `${params.kind}/${encodedId}`;
+    return ALLOWED_PROVIDERS.has(params.id.toLowerCase())
+      ? `${params.kind}/catalogue/${encodedId}`
+      : `${params.kind}/${encodedId}`;
   }
   return `${params.kind}/${encodeURIComponent(params.provider)}/${encodedId}`;
 }

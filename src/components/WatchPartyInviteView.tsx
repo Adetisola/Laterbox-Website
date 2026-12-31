@@ -52,7 +52,8 @@ export function WatchPartyInviteView({
   siteBaseUrl,
   latestRelease,
 }: WatchPartyInviteViewProps) {
-  const downloadHref = latestRelease?.primaryApk?.downloadUrl ?? "/#download";
+  const primaryDownloadUrl = latestRelease?.primaryApk?.downloadUrl ?? null;
+  const downloadHref = primaryDownloadUrl ?? "/#download";
   const versionLabel = latestRelease ? `v${latestRelease.version}` : "Android App";
   const installGuideHref = token
     ? `/installing?party=${encodeURIComponent(token)}`
@@ -69,7 +70,7 @@ export function WatchPartyInviteView({
 
     return (
       <div className="flex min-h-screen flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]">
-        <SiteHeader primaryDownloadUrl={downloadHref} />
+        <SiteHeader primaryDownloadUrl={primaryDownloadUrl} />
 
         <main className="hero-ambient-wash mx-auto flex w-full max-w-3xl flex-1 items-center px-4 pb-12 pt-24 sm:px-6 sm:pb-16 sm:pt-28">
           <div className="surface-folio w-full rounded-[24px] p-6 sm:p-8">
@@ -131,7 +132,7 @@ export function WatchPartyInviteView({
           </div>
         </main>
 
-        <SiteFooter primaryDownloadUrl={downloadHref} />
+        <SiteFooter primaryDownloadUrl={primaryDownloadUrl} />
       </div>
     );
   }
@@ -148,7 +149,7 @@ export function WatchPartyInviteView({
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]">
-      <SiteHeader primaryDownloadUrl={downloadHref} />
+      <SiteHeader primaryDownloadUrl={primaryDownloadUrl} />
 
       <main className="hero-ambient-wash mx-auto flex w-full max-w-4xl flex-1 items-center px-4 pb-12 pt-24 sm:px-6 sm:pb-16 sm:pt-28">
         <div className="surface-folio w-full overflow-hidden rounded-[24px] p-6 sm:p-8">
@@ -292,7 +293,7 @@ export function WatchPartyInviteView({
         </div>
       </main>
 
-      <SiteFooter primaryDownloadUrl={downloadHref} />
+      <SiteFooter primaryDownloadUrl={primaryDownloadUrl} />
     </div>
   );
 }

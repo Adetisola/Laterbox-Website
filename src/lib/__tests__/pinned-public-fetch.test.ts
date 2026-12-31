@@ -381,3 +381,38 @@ test("fetchPinnedPublicUrl destroys streams on decompression error and returns n
     await new Promise<void>((resolve) => stalledServer.close(() => resolve()));
   }
 });
+
+test("fetchPinnedPublicUrl switches to full remaining deadline after response headers arrive on multi-IP hosts", async () => {
+  const slowBodyServer = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "image/jpeg" });
+    res.write(Buffer.from("part1-"));
+    // Exceeds per-attempt connect slice (~75ms for 8 IPs with 600ms total) but stays well within total deadline
+    setTimeout(() => {
+      res.end(Buffer.from("part2-complete"));
+    }, 180);
+  });
+  await new Promise<void>((resolve) => slowBodyServer.listen(0, "127.0.0.1", resolve));
+  const port = (slowBodyServer.address() as AddressInfo).port;
+
+  try {
+    const eightRecords = Array.from({ length: 8 }, () => ({
+      address: "127.0.0.1",
+      family: 4,
+    }));
+    const res = await fetchPinnedPublicUrl(`http://cdn-multi-ip.example:${port}/poster.jpg`, {
+      validateUrl: (raw) => new URL(raw),
+      maxRedirects: 0,
+      timeoutMs: 600,
+      maxBytes: 1024,
+      truncateAtMaxBytes: false,
+      lookupAll: async () => eightRecords,
+      isBlockedIp: () => false,
+    });
+    assert.ok(res);
+    assert.equal(res.status, 200);
+    assert.equal(Buffer.from(res.body).toString("utf8"), "part1-part2-complete");
+  } finally {
+    slowBodyServer.closeAllConnections();
+    await new Promise<void>((resolve) => slowBodyServer.close(() => resolve()));
+  }
+});
