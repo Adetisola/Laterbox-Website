@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 interface WatchPartyLocalTimeProps {
   scheduledStartAtMs: number;
@@ -35,11 +35,11 @@ function formatDateTime(ms: number, useUtc: boolean): string {
 
 function formatCompactStatus(
   scheduledStartAtMs: number,
-  referenceMs: number,
+  referenceMs: number | null,
   state?: WatchPartyLocalTimeProps["state"]
 ): string | null {
   if (state === "LIVE") return "In progress";
-  if (state !== "SCHEDULED") return null;
+  if (state !== "SCHEDULED" || referenceMs == null) return null;
 
   const diffMs = scheduledStartAtMs - referenceMs;
   if (diffMs <= 0) return "Starting soon";
@@ -68,6 +68,33 @@ export function WatchPartyLocalTime({
     getClientSnapshot,
     getServerSnapshot
   );
+  const [liveReferenceMs, setLiveReferenceMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (state !== "SCHEDULED") return;
+
+    const hasValidServerTime =
+      typeof serverTimeMs === "number" &&
+      Number.isFinite(serverTimeMs) &&
+      serverTimeMs > 0;
+    const mountPerfNow = hasValidServerTime ? performance.now() : null;
+
+    const updateClock = () => {
+      if (hasValidServerTime && mountPerfNow !== null) {
+        setLiveReferenceMs(
+          serverTimeMs + Math.max(0, performance.now() - mountPerfNow)
+        );
+      } else {
+        setLiveReferenceMs(Date.now());
+      }
+    };
+    const initialTimer = window.setTimeout(updateClock, 0);
+    const interval = window.setInterval(updateClock, 30_000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+    };
+  }, [serverTimeMs, state]);
 
   const date = new Date(scheduledStartAtMs);
   if (!Number.isFinite(scheduledStartAtMs) || Number.isNaN(date.getTime())) {
@@ -76,7 +103,7 @@ export function WatchPartyLocalTime({
   const iso = date.toISOString();
   const display = formatDateTime(scheduledStartAtMs, !mounted);
   const statusHint = mounted
-    ? formatCompactStatus(scheduledStartAtMs, serverTimeMs ?? scheduledStartAtMs, state)
+    ? formatCompactStatus(scheduledStartAtMs, liveReferenceMs, state)
     : null;
 
   return (

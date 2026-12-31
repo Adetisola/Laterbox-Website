@@ -97,6 +97,17 @@ test("neutral canonical URL, intent URL, and proxy URL never expose moviebox", (
     buildCanonicalTitleUrl(SITE_ORIGIN, iaParams),
     `${SITE_ORIGIN}/movie/ia/charade-1963`
   );
+
+  // Reserved-provider ID collision on primary catalogue preserves /catalogue/{id}
+  const reservedIdParams = { kind: "movie" as const, provider: "moviebox", id: "tmdb" };
+  assert.equal(
+    buildCanonicalTitleUrl(SITE_ORIGIN, reservedIdParams),
+    `${SITE_ORIGIN}/movie/catalogue/tmdb`
+  );
+  assert.equal(
+    buildAndroidIntentUrl(reservedIdParams).startsWith("intent://laterbox.xyz/movie/catalogue/tmdb#Intent;"),
+    true
+  );
   assert.equal(
     stripHtmlTags("<p>Hello <b>Laterbox</b> world</p>"),
     "Hello Laterbox world"

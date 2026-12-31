@@ -216,7 +216,8 @@ function executePinnedHop(
   pinned: ResolvedAddress,
   cleanHost: string,
   headers: Record<string, string>,
-  timeoutMs: number
+  connectTimeoutMs: number,
+  deadlineMs: number
 ): Promise<http.IncomingMessage> {
   const isHttps = url.protocol === "https:";
   const lib = isHttps ? https : http;
@@ -234,7 +235,8 @@ function executePinnedHop(
     path: `${url.pathname}${url.search}`,
     method: "GET",
     headers: requestHeaders,
-    timeout: timeoutMs,
+    agent: false,
+    timeout: connectTimeoutMs,
     lookup: (_hostname, opts, cb) => {
       const callback = typeof opts === "function" ? opts : cb;
       const wantsAll =
@@ -259,27 +261,74 @@ function executePinnedHop(
   }
 
   return new Promise<http.IncomingMessage>((resolve, reject) => {
-    const req = lib.request(options, (res) => {
+    let settled = false;
+    let responseReceived = false;
+    let activeTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearActiveTimer = () => {
+      if (activeTimer !== null) {
+        clearTimeout(activeTimer);
+        activeTimer = null;
+      }
+    };
+    const settleResolve = (res: http.IncomingMessage) => {
+      if (settled) return;
+      settled = true;
       resolve(res);
-    });
-
-    const timer = setTimeout(() => {
-      req.destroy(createTimeoutError());
-    }, timeoutMs);
-
-    const clearTimer = () => clearTimeout(timer);
-    req.on("response", (res) => {
-      res.on("end", clearTimer);
-      res.on("close", clearTimer);
-      res.on("error", clearTimer);
-    });
-    req.on("error", (err) => {
-      clearTimer();
+    };
+    const settleReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearActiveTimer();
       reject(err);
+    };
+
+    const req = lib.request(options, (res) => {
+      responseReceived = true;
+      clearActiveTimer();
+      const remainingBodyMs = deadlineMs - Date.now();
+      if (remainingBodyMs <= 0) {
+        const timeoutErr = createTimeoutError();
+        res.on("error", () => {});
+        res.destroy();
+        req.destroy(timeoutErr);
+        settleReject(timeoutErr);
+        return;
+      }
+      req.setTimeout(remainingBodyMs);
+      activeTimer = setTimeout(() => {
+        req.destroy(createTimeoutError());
+      }, remainingBodyMs);
+      res.on("end", clearActiveTimer);
+      res.on("close", clearActiveTimer);
+      res.on("error", clearActiveTimer);
+      settleResolve(res);
+    });
+
+    activeTimer = setTimeout(() => {
+      req.destroy(createTimeoutError());
+    }, connectTimeoutMs);
+
+    req.on("upgrade", (_res, socket) => {
+      socket.on("error", () => {});
+      socket.destroy();
+      const err = new Error("Upstream protocol upgrade is not supported") as NodeJS.ErrnoException;
+      err.code = "ECONNRESET";
+      settleReject(err);
+    });
+
+    req.on("error", (err) => {
+      settleReject(err);
     });
     req.on("timeout", () => {
-      clearTimer();
+      clearActiveTimer();
       req.destroy(createTimeoutError());
+    });
+    req.on("close", () => {
+      if (!responseReceived) {
+        const err = new Error("Connection closed before response headers were received") as NodeJS.ErrnoException;
+        err.code = "ECONNRESET";
+        settleReject(err);
+      }
     });
 
     req.end();
@@ -335,15 +384,19 @@ export async function fetchPinnedPublicUrl(
       const remainingRecords = orderedRecords.length - i;
       const attemptTimeoutMs =
         remainingRecords > 1
-          ? Math.max(50, Math.floor(attemptRemainingMs / remainingRecords))
-          : Math.max(50, attemptRemainingMs);
+          ? Math.min(
+              attemptRemainingMs,
+              Math.max(50, Math.floor(attemptRemainingMs / remainingRecords))
+            )
+          : attemptRemainingMs;
       try {
         res = await executePinnedHop(
           validated,
           pinned,
           cleanHost,
           currentHeaders,
-          attemptTimeoutMs
+          attemptTimeoutMs,
+          deadlineMs
         );
         break;
       } catch (err) {

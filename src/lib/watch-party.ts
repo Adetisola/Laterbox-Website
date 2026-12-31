@@ -204,10 +204,36 @@ export function parseWatchPartyPreview(
 }
 
 export type WatchPartyPreviewFetchResult =
-  | { status: "ok"; preview: WatchPartyPreview; sourceEnv: "production" | "staging" }
+  | {
+      status: "ok";
+      preview: WatchPartyPreview;
+      sourceEnv: "production" | "staging";
+      fetchedAtMs: number;
+    }
   | { status: "not_found" }
   | { status: "expired" }
   | { status: "error" };
+
+/**
+ * Advances an API-supplied server timestamp by the elapsed wall-clock time
+ * since the preview payload was received so slow sibling SSR fetches do not
+ * make countdown anchors stale while preserving any API-to-web clock offset.
+ */
+export function resolveCurrentServerTimeMs(
+  previewServerTimeMs: number,
+  fetchedAtMs: number,
+  currentMs = Date.now()
+): number {
+  if (
+    !Number.isFinite(previewServerTimeMs) ||
+    !Number.isFinite(fetchedAtMs) ||
+    !Number.isFinite(currentMs)
+  ) {
+    return previewServerTimeMs;
+  }
+  const elapsedMs = Math.max(0, currentMs - fetchedAtMs);
+  return Math.round(previewServerTimeMs + elapsedMs);
+}
 
 export function buildWatchPartyPosterProxyUrl(
   siteBaseUrl: string,
@@ -254,10 +280,11 @@ async function fetchWatchPartyFromOrigin(
     if (!res.ok) return { status: "error" };
 
     const raw = (await res.json()) as unknown;
+    const fetchedAtMs = Date.now();
     const parsed = parseWatchPartyPreview(raw, validToken);
     if (!parsed) return { status: "error" };
     if (parsed.state === "EXPIRED") return { status: "expired" };
-    return { status: "ok", preview: parsed, sourceEnv };
+    return { status: "ok", preview: parsed, sourceEnv, fetchedAtMs };
   } catch {
     return { status: "error" };
   }

@@ -5,6 +5,7 @@ import { fetchLatestRelease, getSiteBaseUrl } from "@/lib/releases";
 import {
   buildWatchPartyNextMetadata,
   fetchWatchPartyPreviewResult,
+  resolveCurrentServerTimeMs,
   validateWatchPartyToken,
   type WatchPartyPreviewFetchResult,
 } from "@/lib/watch-party";
@@ -53,6 +54,13 @@ export default async function WatchPartyPage({ params }: WatchPartyPageProps) {
   ]);
 
   const latestRelease = releaseResult.ok ? releaseResult.latest : null;
+  const serverTimeMs =
+    result.status === "ok"
+      ? resolveCurrentServerTimeMs(
+          result.preview.server_time_ms,
+          result.fetchedAtMs
+        )
+      : null;
 
   return (
     <WatchPartyInviteView
@@ -61,6 +69,7 @@ export default async function WatchPartyPage({ params }: WatchPartyPageProps) {
       token={validToken}
       siteBaseUrl={siteBaseUrl}
       latestRelease={latestRelease}
+      serverTimeMs={serverTimeMs}
     />
   );
 }

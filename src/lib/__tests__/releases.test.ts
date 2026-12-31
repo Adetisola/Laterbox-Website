@@ -99,7 +99,8 @@ test("compareSemverDesc and formatBytes work accurately", () => {
 
 test("canDownloadReleaseApks permits only latest stable release and blocks archived versions", () => {
   assert.equal(canDownloadReleaseApks("v1.0.65", "v1.0.65"), true);
-  assert.equal(canDownloadReleaseApks("V1.0.65", "v1.0.65"), true);
+  assert.equal(canDownloadReleaseApks("V1.0.65", "v1.0.65"), false);
+  assert.equal(canDownloadReleaseApks("V1.2.3", "v1.2.3"), false);
   assert.equal(canDownloadReleaseApks("v1.0.64", "v1.0.65"), false);
   assert.equal(canDownloadReleaseApks("v1.0.0", "v1.0.65"), false);
   assert.equal(canDownloadReleaseApks("v1.0.65", null), false);
@@ -281,6 +282,138 @@ test("fetchReleaseByTag fetches single tag endpoint and rejects unsafe tags", as
     if (!missing.ok) {
       assert.equal(missing.kind, "not_found");
     }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("fetchReleaseByTag tries exact uppercase tag before falling back to lowercase only on 404", async () => {
+  const originalFetch = globalThis.fetch;
+
+  try {
+    // 1. Uppercase tag exists -> returns exact tag without requesting lowercase
+    const exactUrls: string[] = [];
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = typeof input === "string" ? input : input.toString();
+      exactUrls.push(url);
+      if (url.endsWith("/releases/tags/V1.2.3")) {
+        return new Response(JSON.stringify(makeMockRawRelease("V1.2.3")), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/releases/latest")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.4.2")), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const exact = await fetchReleaseByTag("V1.2.3");
+    assert.equal(exact.ok, true);
+    if (exact.ok) {
+      assert.equal(exact.release.tagName, "V1.2.3");
+    }
+    assert.ok(exactUrls.some((u) => u.endsWith("/releases/tags/V1.2.3")));
+    assert.equal(
+      exactUrls.some((u) => u.endsWith("/releases/tags/v1.2.3")),
+      false
+    );
+
+    // 2. Uppercase tag returns 404 -> falls back to lowercase v1.2.3
+    const fallbackUrls: string[] = [];
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = typeof input === "string" ? input : input.toString();
+      fallbackUrls.push(url);
+      if (url.endsWith("/releases/tags/v1.2.3")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.2.3")), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/releases/latest")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.4.2")), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const fallback = await fetchReleaseByTag("V1.2.3");
+    assert.equal(fallback.ok, true);
+    if (fallback.ok) {
+      assert.equal(fallback.release.tagName, "v1.2.3");
+    }
+    assert.deepEqual(
+      fallbackUrls.filter((u) => u.includes("/releases/tags/")).map((u) => u.split("/").pop()),
+      ["V1.2.3", "v1.2.3"]
+    );
+
+    // 3. Uppercase tag returns non-404 (e.g. 500) -> does NOT fall back to lowercase
+    const errorUrls: string[] = [];
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = typeof input === "string" ? input : input.toString();
+      errorUrls.push(url);
+      if (url.endsWith("/releases/tags/V1.2.4")) {
+        return new Response("Server Error", { status: 500 });
+      }
+      if (url.endsWith("/releases/latest")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.4.2")), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const errRes = await fetchReleaseByTag("V1.2.4");
+    assert.equal(errRes.ok, false);
+    if (!errRes.ok) {
+      assert.equal(errRes.kind, "network");
+    }
+    assert.equal(
+      errorUrls.some((u) => u.endsWith("/releases/tags/v1.2.4")),
+      false
+    );
+
+    // 4. Uppercase tag returns HTTP 200 without usable APK -> does NOT fall back to lowercase
+    const noApkUrls: string[] = [];
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = typeof input === "string" ? input : input.toString();
+      noApkUrls.push(url);
+      if (url.endsWith("/releases/tags/V1.2.5")) {
+        return new Response(JSON.stringify(makeMockRawRelease("V1.2.5", false)), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/releases/tags/v1.2.5")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.2.5", true)), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/releases/latest")) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.4.2")), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const noApkRes = await fetchReleaseByTag("V1.2.5");
+    assert.equal(noApkRes.ok, false);
+    if (!noApkRes.ok) {
+      assert.equal(noApkRes.kind, "not_found");
+    }
+    assert.equal(
+      noApkUrls.some((u) => u.endsWith("/releases/tags/v1.2.5")),
+      false
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }

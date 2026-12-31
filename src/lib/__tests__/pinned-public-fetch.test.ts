@@ -381,3 +381,258 @@ test("fetchPinnedPublicUrl destroys streams on decompression error and returns n
     await new Promise<void>((resolve) => stalledServer.close(() => resolve()));
   }
 });
+
+test("fetchPinnedPublicUrl switches to full remaining deadline after response headers arrive on multi-IP hosts", async () => {
+  const slowBodyServer = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "image/jpeg" });
+    res.write(Buffer.from("part1-"));
+    // Exceeds per-attempt connect slice (~75ms for 8 IPs with 600ms total) but stays well within total deadline
+    setTimeout(() => {
+      res.end(Buffer.from("part2-complete"));
+    }, 180);
+  });
+  await new Promise<void>((resolve) => slowBodyServer.listen(0, "127.0.0.1", resolve));
+  const port = (slowBodyServer.address() as AddressInfo).port;
+
+  try {
+    const eightRecords = Array.from({ length: 8 }, () => ({
+      address: "127.0.0.1",
+      family: 4,
+    }));
+    const res = await fetchPinnedPublicUrl(`http://cdn-multi-ip.example:${port}/poster.jpg`, {
+      validateUrl: (raw) => new URL(raw),
+      maxRedirects: 0,
+      timeoutMs: 600,
+      maxBytes: 1024,
+      truncateAtMaxBytes: false,
+      lookupAll: async () => eightRecords,
+      isBlockedIp: () => false,
+    });
+    assert.ok(res);
+    assert.equal(res.status, 200);
+    assert.equal(Buffer.from(res.body).toString("utf8"), "part1-part2-complete");
+  } finally {
+    slowBodyServer.closeAllConnections();
+    await new Promise<void>((resolve) => slowBodyServer.close(() => resolve()));
+  }
+});
+
+test("fetchPinnedPublicUrl does not reuse keep-alive sockets when DNS answer rotates", async () => {
+  let serverACount = 0;
+  let serverBCount = 0;
+
+  const serverA = http.createServer((_req, res) => {
+    serverACount += 1;
+    res.writeHead(200, { "Content-Type": "text/plain", Connection: "keep-alive" });
+    res.end("server-a");
+  });
+  const serverB = http.createServer((_req, res) => {
+    serverBCount += 1;
+    res.writeHead(200, { "Content-Type": "text/plain", Connection: "keep-alive" });
+    res.end("server-b");
+  });
+
+  await new Promise<void>((resolve) => serverA.listen(0, "127.0.0.1", resolve));
+  const port = (serverA.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => serverB.listen(port, "127.0.0.2", resolve));
+
+  let activeIp = "127.0.0.1";
+  let lookupCalls = 0;
+
+  try {
+    const first = await fetchPinnedPublicUrl(`http://rotating-cdn.example:${port}/poster.jpg`, {
+      validateUrl: (raw) => new URL(raw),
+      maxRedirects: 0,
+      timeoutMs: 2000,
+      maxBytes: 1024,
+      truncateAtMaxBytes: false,
+      lookupAll: async () => {
+        lookupCalls += 1;
+        return [{ address: activeIp, family: 4 }];
+      },
+      isBlockedIp: () => false,
+    });
+    assert.ok(first);
+    assert.equal(Buffer.from(first.body).toString("utf8"), "server-a");
+
+    activeIp = "127.0.0.2";
+    const second = await fetchPinnedPublicUrl(`http://rotating-cdn.example:${port}/poster.jpg`, {
+      validateUrl: (raw) => new URL(raw),
+      maxRedirects: 0,
+      timeoutMs: 2000,
+      maxBytes: 1024,
+      truncateAtMaxBytes: false,
+      lookupAll: async () => {
+        lookupCalls += 1;
+        return [{ address: activeIp, family: 4 }];
+      },
+      isBlockedIp: () => false,
+    });
+    assert.ok(second);
+    assert.equal(Buffer.from(second.body).toString("utf8"), "server-b");
+    assert.equal(lookupCalls, 2);
+    assert.equal(serverACount, 1);
+    assert.equal(serverBCount, 1);
+  } finally {
+    serverA.closeAllConnections();
+    serverB.closeAllConnections();
+    await Promise.all([
+      new Promise<void>((resolve) => serverA.close(() => resolve())),
+      new Promise<void>((resolve) => serverB.close(() => resolve())),
+    ]);
+  }
+});
+
+test("fetchPinnedPublicUrl rejects promptly on protocol upgrade or close before headers", async () => {
+  const upgradedSockets = new Set<import("node:net").Socket>();
+  const upgradeServer = http.createServer((_req, res) => {
+    res.writeHead(200);
+    res.end();
+  });
+  upgradeServer.on("upgrade", (_req, socket) => {
+    upgradedSockets.add(socket as import("node:net").Socket);
+    socket.write(
+      "HTTP/1.1 101 Switching Protocols\r\n" +
+        "Upgrade: websocket\r\n" +
+        "Connection: Upgrade\r\n\r\n"
+    );
+    const closeTimer = setTimeout(() => socket.destroy(), 500);
+    socket.on("close", () => {
+      clearTimeout(closeTimer);
+      upgradedSockets.delete(socket as import("node:net").Socket);
+    });
+  });
+  await new Promise<void>((resolve) => upgradeServer.listen(0, "127.0.0.1", resolve));
+  const port = (upgradeServer.address() as AddressInfo).port;
+
+  try {
+    const start = Date.now();
+    await assert.rejects(() =>
+      fetchPinnedPublicUrl(`http://upgrade.example:${port}/poster.jpg`, {
+        validateUrl: (raw) => new URL(raw),
+        headers: { Connection: "Upgrade", Upgrade: "websocket" },
+        maxRedirects: 0,
+        timeoutMs: 3000,
+        maxBytes: 1024,
+        truncateAtMaxBytes: false,
+        lookupAll: async () => [{ address: "127.0.0.1", family: 4 }],
+        isBlockedIp: () => false,
+      })
+    );
+    assert.ok(Date.now() - start < 1000, "Upgrade rejection should settle well before timeoutMs");
+  } finally {
+    for (const sock of upgradedSockets) sock.destroy();
+    upgradeServer.closeAllConnections();
+    await new Promise<void>((resolve) => upgradeServer.close(() => resolve()));
+  }
+
+  // Raw TCP FIN before any HTTP response headers arrive must also reject cleanly
+  const net = await import("node:net");
+  const finServer = net.createServer((socket) => {
+    socket.once("data", () => {
+      socket.end();
+    });
+  });
+  await new Promise<void>((resolve) => finServer.listen(0, "127.0.0.1", resolve));
+  const finPort = (finServer.address() as AddressInfo).port;
+
+  try {
+    const start = Date.now();
+    await assert.rejects(() =>
+      fetchPinnedPublicUrl(`http://early-close.example:${finPort}/poster.jpg`, {
+        validateUrl: (raw) => new URL(raw),
+        maxRedirects: 0,
+        timeoutMs: 3000,
+        maxBytes: 1024,
+        truncateAtMaxBytes: false,
+        lookupAll: async () => [{ address: "127.0.0.1", family: 4 }],
+        isBlockedIp: () => false,
+      })
+    );
+    assert.ok(Date.now() - start < 1000, "Early close rejection should settle well before timeoutMs");
+  } finally {
+    await new Promise<void>((resolve) => finServer.close(() => resolve()));
+  }
+});
+
+test("fetchPinnedPublicUrl clamps attempt timeouts to remaining budget and aborts if headers arrive past deadline", async () => {
+  // 1. Remaining budget < 50ms must never schedule a 50ms timer slice
+  const recordedDelays: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  const openSockets = new Set<import("node:net").Socket>();
+  const stalledServer = http.createServer((req) => {
+    openSockets.add(req.socket);
+  });
+  await new Promise<void>((resolve) => stalledServer.listen(0, "127.0.0.1", resolve));
+  const stalledPort = (stalledServer.address() as AddressInfo).port;
+
+  try {
+    globalThis.setTimeout = ((fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      if (typeof delay === "number") recordedDelays.push(delay);
+      return realSetTimeout(fn, delay, ...args);
+    }) as typeof setTimeout;
+
+    const res = await fetchPinnedPublicUrl(`http://tiny-budget.example:${stalledPort}/poster.jpg`, {
+      validateUrl: (raw) => new URL(raw),
+      maxRedirects: 0,
+      timeoutMs: 12,
+      maxBytes: 1024,
+      truncateAtMaxBytes: false,
+      lookupAll: async () => [
+        { address: "127.0.0.1", family: 4 },
+        { address: "127.0.0.1", family: 4 },
+      ],
+      isBlockedIp: () => false,
+    });
+    assert.equal(res, null);
+    assert.ok(recordedDelays.length > 0);
+    for (const delay of recordedDelays) {
+      assert.ok(delay <= 12, `Expected timer delay <= 12ms, got ${delay}ms`);
+    }
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    for (const sock of openSockets) sock.destroy();
+    await new Promise<void>((resolve) => stalledServer.close(() => resolve()));
+  }
+
+  // 2. Headers arriving when deadlineMs - Date.now() <= 0 must abort immediately without granting 1ms
+  const realDateNow = Date.now;
+  let fakeNow = realDateNow();
+  const timeoutMs = 100;
+  const deadlineMs = fakeNow + timeoutMs;
+  const lateTimerDelays: number[] = [];
+
+  const lateHeaderServer = http.createServer((_req, res) => {
+    fakeNow = deadlineMs;
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.end("late-body");
+  });
+  await new Promise<void>((resolve) => lateHeaderServer.listen(0, "127.0.0.1", resolve));
+  const latePort = (lateHeaderServer.address() as AddressInfo).port;
+
+  try {
+    Date.now = () => fakeNow;
+    globalThis.setTimeout = ((fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      if (fakeNow >= deadlineMs && typeof delay === "number") lateTimerDelays.push(delay);
+      return realSetTimeout(fn, delay, ...args);
+    }) as typeof setTimeout;
+
+    const res = await fetchPinnedPublicUrl(`http://past-deadline.example:${latePort}/poster.jpg`, {
+      validateUrl: (raw) => new URL(raw),
+      maxRedirects: 0,
+      timeoutMs,
+      maxBytes: 1024,
+      truncateAtMaxBytes: false,
+      lookupAll: async () => [{ address: "127.0.0.1", family: 4 }],
+      isBlockedIp: () => false,
+    });
+    assert.equal(fakeNow, deadlineMs, "The server should send the response at the deadline");
+    assert.deepEqual(lateTimerDelays, [], "No body timer should be scheduled at the deadline");
+    assert.equal(res, null);
+  } finally {
+    Date.now = realDateNow;
+    globalThis.setTimeout = realSetTimeout;
+    lateHeaderServer.closeAllConnections();
+    await new Promise<void>((resolve) => lateHeaderServer.close(() => resolve()));
+  }
+});

@@ -64,11 +64,27 @@ export function SiteHeader({ primaryDownloadUrl }: SiteHeaderProps) {
       }
     }
 
+    const desktopQuery = window.matchMedia("(min-width: 48rem)");
+    const handleViewportChange = (e: MediaQueryListEvent) => {
+      if (e.matches) {
+        setMenuOpen(false);
+      }
+    };
+    if (desktopQuery.matches) {
+      const closeTimer = window.setTimeout(() => setMenuOpen(false), 0);
+      return () => {
+        window.clearTimeout(closeTimer);
+        document.body.style.overflow = previousOverflow;
+      };
+    }
+
     const triggerEl = triggerRef.current;
     document.addEventListener("keydown", handleKeyDown);
+    desktopQuery.addEventListener("change", handleViewportChange);
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleKeyDown);
+      desktopQuery.removeEventListener("change", handleViewportChange);
       triggerEl?.focus();
     };
   }, [menuOpen]);

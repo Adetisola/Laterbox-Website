@@ -2,29 +2,116 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 const SAFE_PARTY_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 export function InstallingPartyBanner() {
   const searchParams = useSearchParams();
-  const [copied, setCopied] = useState(false);
-
   const rawToken = searchParams.get("party")?.trim() ?? "";
-  if (!rawToken || !SAFE_PARTY_TOKEN_RE.test(rawToken)) {
+  const validToken = SAFE_PARTY_TOKEN_RE.test(rawToken) ? rawToken : null;
+
+  if (!validToken) {
     return null;
   }
 
-  const partyHref = `/party/${encodeURIComponent(rawToken)}`;
+  return <PartyInviteBanner key={validToken} validToken={validToken} />;
+}
+
+function PartyInviteBanner({ validToken }: { validToken: string }) {
+  const [copied, setCopied] = useState(false);
+  const resetTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const copyAttemptRef = useRef(0);
+  const copyButtonRef = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      copyAttemptRef.current += 1;
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+        resetTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const partyHref = `/party/${encodeURIComponent(validToken)}`;
   const shareUrl = `https://laterbox.xyz${partyHref}`;
 
   async function handleCopy() {
+    const attemptId = ++copyAttemptRef.current;
+    const urlToCopy = shareUrl;
+    const isAttemptActive = () =>
+      mountedRef.current &&
+      copyAttemptRef.current === attemptId &&
+      Boolean(copyButtonRef.current?.isConnected);
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(urlToCopy);
+        ok = true;
+      }
     } catch {
-      setCopied(false);
+      ok = false;
+    }
+
+    if (!isAttemptActive()) {
+      return;
+    }
+
+    if (!ok) {
+      const previouslyFocused =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      let textarea: HTMLTextAreaElement | null = null;
+      try {
+        textarea = document.createElement("textarea");
+        textarea.value = urlToCopy;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.top = "-9999px";
+        document.body.appendChild(textarea);
+        textarea.select();
+        ok = document.execCommand("copy");
+      } catch {
+        ok = false;
+      } finally {
+        if (textarea?.parentNode) {
+          textarea.parentNode.removeChild(textarea);
+        }
+        const restoreTarget =
+          previouslyFocused &&
+          previouslyFocused !== document.body &&
+          previouslyFocused.isConnected
+            ? previouslyFocused
+            : copyButtonRef.current?.isConnected
+              ? copyButtonRef.current
+              : null;
+        if (restoreTarget && document.activeElement !== restoreTarget) {
+          restoreTarget.focus();
+        }
+      }
+    }
+
+    if (!isAttemptActive()) {
+      return;
+    }
+
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+
+    setCopied(ok);
+    if (ok) {
+      resetTimerRef.current = window.setTimeout(() => {
+        if (!isAttemptActive()) {
+          return;
+        }
+        resetTimerRef.current = null;
+        setCopied(false);
+      }, 2000);
     }
   }
 
@@ -44,6 +131,7 @@ export function InstallingPartyBanner() {
           Back to Watch Party
         </Link>
         <button
+          ref={copyButtonRef}
           type="button"
           onClick={() => void handleCopy()}
           className="btn-paper-secondary inline-flex min-h-[40px] items-center justify-center px-4 py-2 text-sm font-medium"

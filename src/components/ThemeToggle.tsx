@@ -4,12 +4,34 @@ import { useSyncExternalStore } from "react";
 
 type ThemeMode = "light" | "dark";
 
+const THEME_KEY = "laterbox-theme";
+
 function subscribeToTheme(callback: () => void) {
+  function handleStorage(e: StorageEvent) {
+    let storage: Storage;
+    try {
+      storage = window.localStorage;
+    } catch {
+      return;
+    }
+    if (e.storageArea && e.storageArea !== storage) return;
+    if (e.key !== null && e.key !== THEME_KEY) return;
+
+    let stored: string | null;
+    try {
+      stored = storage.getItem(THEME_KEY);
+    } catch {
+      return;
+    }
+    const next: ThemeMode = stored === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    callback();
+  }
   window.addEventListener("laterbox-theme-change", callback);
-  window.addEventListener("storage", callback);
+  window.addEventListener("storage", handleStorage);
   return () => {
     window.removeEventListener("laterbox-theme-change", callback);
-    window.removeEventListener("storage", callback);
+    window.removeEventListener("storage", handleStorage);
   };
 }
 
@@ -33,7 +55,7 @@ export function ThemeToggle() {
     const next: ThemeMode = theme === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
     try {
-      window.localStorage.setItem("laterbox-theme", next);
+      window.localStorage.setItem(THEME_KEY, next);
     } catch {
       // Ignore storage failures
     }

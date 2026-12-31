@@ -605,12 +605,19 @@ async function fetchChecksumsFallback(assets: GitHubAssetRaw[]): Promise<Record<
 class ReleaseFetchFailure extends Error {
   readonly repo: string;
   readonly kind: ReleaseFetchErrorKind;
+  readonly httpNotFound: boolean;
 
-  constructor(repo: string, kind: ReleaseFetchErrorKind, message: string) {
+  constructor(
+    repo: string,
+    kind: ReleaseFetchErrorKind,
+    message: string,
+    httpNotFound = false
+  ) {
     super(message);
     this.name = "ReleaseFetchFailure";
     this.repo = repo;
     this.kind = kind;
+    this.httpNotFound = httpNotFound;
   }
 }
 
@@ -643,7 +650,7 @@ async function fetchGitHubJson<T>(
   }
 
   if (resp.status === 404) {
-    throw new ReleaseFetchFailure(repo, "not_found", notFoundMessage);
+    throw new ReleaseFetchFailure(repo, "not_found", notFoundMessage, true);
   }
 
   if (!resp.ok) {
@@ -824,7 +831,12 @@ async function fetchSingleReleaseUncached(
 
   const normalized = normalizeGitHubRelease(raw);
   if (!normalized) {
-    throw new ReleaseFetchFailure(repo, "not_found", `Release ${tag} was not found.`);
+    throw new ReleaseFetchFailure(
+      repo,
+      "not_found",
+      `Release ${tag} was not found.`,
+      false
+    );
   }
 
   return enrichReleaseIfMissingHashes(raw, normalized);
@@ -836,6 +848,26 @@ const getCachedSingleRelease = createCachedLoader(
   300,
   ["laterbox-releases"]
 );
+
+async function loadReleaseWithFallback(
+  repo: string,
+  exactTag: string,
+  fallbackTag: string | null
+): Promise<LaterboxRelease> {
+  try {
+    return await getCachedSingleRelease(repo, exactTag);
+  } catch (err) {
+    if (
+      fallbackTag &&
+      err instanceof ReleaseFetchFailure &&
+      err.kind === "not_found" &&
+      err.httpNotFound
+    ) {
+      return getCachedSingleRelease(repo, fallbackTag);
+    }
+    throw err;
+  }
+}
 
 export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseResult> {
   const repo = getDistributionRepo();
@@ -849,11 +881,17 @@ export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseRe
     };
   }
 
-  const normalizedTag = trimmed.startsWith("v") || trimmed.startsWith("V") ? trimmed : `v${trimmed}`;
+  const normalizedTag = trimmed.startsWith("V")
+    ? `v${trimmed.slice(1)}`
+    : trimmed.startsWith("v")
+      ? trimmed
+      : `v${trimmed}`;
+  const exactTag = trimmed.startsWith("V") ? trimmed : normalizedTag;
+  const fallbackTag = exactTag !== normalizedTag ? normalizedTag : null;
 
   try {
     const [release, latestResult] = await Promise.all([
-      getCachedSingleRelease(repo, normalizedTag),
+      loadReleaseWithFallback(repo, exactTag, fallbackTag),
       fetchLatestRelease(),
     ]);
     return {
@@ -982,5 +1020,5 @@ export function canDownloadReleaseApks(
   latestTag: string | null | undefined
 ): boolean {
   if (!releaseTag || !latestTag) return false;
-  return releaseTag.trim().toLowerCase() === latestTag.trim().toLowerCase();
+  return releaseTag.trim() === latestTag.trim();
 }
