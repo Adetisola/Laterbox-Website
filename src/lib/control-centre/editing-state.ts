@@ -232,6 +232,19 @@ function collectAnchoredGapItems(
   return { buckets, anchorOf };
 }
 
+function partitionGapBySharedIds(gap: string[], sharedIds: string[]): string[][] {
+  const subGaps: string[][] = Array.from({ length: sharedIds.length + 1 }, () => []);
+  let subIdx = 0;
+  for (const id of gap) {
+    if (subIdx < sharedIds.length && id === sharedIds[subIdx]) {
+      subIdx += 1;
+    } else {
+      subGaps[subIdx].push(id);
+    }
+  }
+  return subGaps;
+}
+
 function mergeKeyedArrays(
   base: unknown[],
   draft: unknown[],
@@ -346,20 +359,35 @@ function mergeKeyedArrays(
     }
     const draftGap = draftGaps.buckets.get(anchor) ?? [];
     const liveGap = liveGaps.buckets.get(anchor) ?? [];
-    const draftOnlyNew = draftGap.filter((id) => !baseIdx.map.has(id) && !liveIdx.map.has(id));
-    const liveOnlyNew = liveGap.filter((id) => !baseIdx.map.has(id) && !draftIdx.map.has(id));
-    if (draftOnlyNew.length > 0 && liveOnlyNew.length > 0) {
-      hasOrderConflict = true;
-    }
     const draftGapSet = new Set(draftGap);
     const liveGapSet = new Set(liveGap);
     const draftSharedInGap = draftGap.filter((id) => liveGapSet.has(id));
     const liveSharedInGap = liveGap.filter((id) => draftGapSet.has(id));
-    if (draftSharedInGap.length > 1 && !valuesEqual(draftSharedInGap, liveSharedInGap)) {
+    const sharedOrderCompatible =
+      draftSharedInGap.length <= 1 || valuesEqual(draftSharedInGap, liveSharedInGap);
+
+    if (sharedOrderCompatible) {
+      // Partition both gaps around the shared new IDs so compatible insertions
+      // before/between/after shared items preserve their exact relative order.
+      const dSubs = partitionGapBySharedIds(draftGap, draftSharedInGap);
+      const lSubs = partitionGapBySharedIds(liveGap, draftSharedInGap);
+      for (let j = 0; j <= draftSharedInGap.length; j += 1) {
+        const dSub = dSubs[j];
+        const lSub = lSubs[j];
+        if (dSub.length > 0 && lSub.length > 0) {
+          hasOrderConflict = true;
+        }
+        for (const id of dSub) pushUnique(id);
+        for (const id of lSub) pushUnique(id);
+        if (j < draftSharedInGap.length) {
+          pushUnique(draftSharedInGap[j]);
+        }
+      }
+    } else {
       hasOrderConflict = true;
+      for (const id of draftGap) pushUnique(id);
+      for (const id of liveGap) pushUnique(id);
     }
-    for (const id of draftGap) pushUnique(id);
-    for (const id of liveGap) pushUnique(id);
   }
 
   if (hasOrderConflict) {

@@ -480,18 +480,7 @@ export function ControlCentreShell({
   const rebaseBaseSnapshotRef = useRef<ConfigPayload | null>(null);
   const sessionGenerationRef = useRef<number>(0);
   const sessionAbortRef = useRef<AbortController | null>(null);
-  const signOutAbortsRef = useRef<Set<() => void>>(new Set());
   const validationReqSeqRef = useRef<number>(0);
-
-  useEffect(() => {
-    const aborts = signOutAbortsRef.current;
-    return () => {
-      for (const abort of aborts) {
-        abort();
-      }
-      aborts.clear();
-    };
-  }, []);
 
   const getSessionAbortSignal = useCallback((): AbortSignal => {
     if (!sessionAbortRef.current || sessionAbortRef.current.signal.aborted) {
@@ -2604,11 +2593,12 @@ export function ControlCentreShell({
   async function handleSignOut(revokeTokens: boolean) {
     const reqSessionGen = sessionGenerationRef.current;
     setSigningOut(true);
-    const { promise, abort } = performSignOutRequest(
+    // Do NOT abort on shell unmount: performSignOutRequest enforces a bounded timeout
+    // while holding the cross-tab session-auth lock so Set-Cookie settles cleanly.
+    const { promise } = performSignOutRequest(
       `/api/auth/session${revokeTokens ? "?revoke=1" : ""}`,
       { timeoutMs: SIGN_OUT_REQUEST_TIMEOUT_MS }
     );
-    signOutAbortsRef.current.add(abort);
     try {
       const resp = await promise;
       if (sessionGenerationRef.current !== reqSessionGen) return;
@@ -2652,7 +2642,6 @@ export function ControlCentreShell({
         text: normalized.message,
       });
     } finally {
-      signOutAbortsRef.current.delete(abort);
       if (sessionGenerationRef.current === reqSessionGen) {
         setSigningOut(false);
       }

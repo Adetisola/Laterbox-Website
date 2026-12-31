@@ -10,7 +10,7 @@ import {
   getFirebaseWebConfigStatus,
   signInWithGoogleForToken,
 } from "@/lib/control-centre/firebase-client";
-import { waitForPendingSignOut } from "@/lib/control-centre/session-barrier";
+import { runSignInWithSessionBarrier } from "@/lib/control-centre/session-barrier";
 
 interface ControlCentreAuthGateProps {
   onAuthenticated: () => Promise<void> | void;
@@ -28,12 +28,13 @@ export function ControlCentreAuthGate({
   const firebaseStatus = getFirebaseWebConfigStatus();
 
   async function exchangeTokenForSession(idToken: string) {
-    await waitForPendingSignOut();
-    const res = await fetch("/api/auth/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ idToken, expiresHours: 8 }),
-    });
+    const res = await runSignInWithSessionBarrier(() =>
+      fetch("/api/auth/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken, expiresHours: 8 }),
+      })
+    );
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const normalized = normalizeAdminApiError(
@@ -51,16 +52,17 @@ export function ControlCentreAuthGate({
     setError(null);
     setSubmitting(true);
     try {
-      await waitForPendingSignOut();
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: email.trim(),
-          password,
-          expiresHours: 8,
-        }),
-      });
+      const res = await runSignInWithSessionBarrier(() =>
+        fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: email.trim(),
+            password,
+            expiresHours: 8,
+          }),
+        })
+      );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const normalized = normalizeAdminApiError(

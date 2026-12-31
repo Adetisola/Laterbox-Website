@@ -21,10 +21,15 @@ import {
   stripOrderConflictSuffix,
 } from "../control-centre/editing-state.ts";
 import {
+  SESSION_AUTH_LOCK_NAME,
+  SESSION_AUTH_LOCK_STORAGE_KEY,
   hasPendingSignOut,
   performSignOutRequest,
+  runSignInWithSessionBarrier,
   trackPendingSignOut,
   waitForPendingSignOut,
+  type SessionAuthLockManager,
+  type SessionAuthStorageLike,
 } from "../control-centre/session-barrier.ts";
 import { resolveActiveTimelineSegment } from "../control-centre/system-status.ts";
 import { resolveEffectiveFocusedServiceId } from "../control-centre/traffic.ts";
@@ -1423,8 +1428,12 @@ describe("Control Centre deep audit regressions", () => {
     await waitForPendingSignOut();
     assert.equal(hasPendingSignOut(), false);
 
-    // Explicit abort (cleanup) cancels a pending sign-out DELETE and releases the barrier
+    // Explicit abort (cleanup) cancels a pending in-flight sign-out DELETE and releases the barrier
     let abortedSignal: AbortSignal | undefined;
+    let markFetchStarted!: () => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      markFetchStarted = resolve;
+    });
     const manualAbort = performSignOutRequest("/api/auth/session", {
       timeoutMs: 10_000,
       fetchImpl: (_input, init) =>
@@ -1433,12 +1442,45 @@ describe("Control Centre deep audit regressions", () => {
           abortedSignal?.addEventListener("abort", () => {
             reject(abortedSignal?.reason ?? new DOMException("Aborted", "AbortError"));
           });
+          markFetchStarted();
         }),
     });
     assert.equal(hasPendingSignOut(), true);
+    await fetchStarted;
     manualAbort.abort();
     await assert.rejects(() => manualAbort.promise);
     assert.equal(abortedSignal?.aborted, true);
+    await waitForPendingSignOut();
+    assert.equal(hasPendingSignOut(), false);
+
+    // Verify aborting before the lock is acquired skips issuing the DELETE request
+    let skippedFetchCalled = false;
+    let releaseBlocker!: () => void;
+    let markBlockerStarted!: () => void;
+    const blockerStarted = new Promise<void>((resolve) => {
+      markBlockerStarted = resolve;
+    });
+    const blockerSignOut = performSignOutRequest("/api/auth/session?revoke=1", {
+      timeoutMs: 10_000,
+      fetchImpl: () =>
+        new Promise<Response>((resolve) => {
+          releaseBlocker = () => resolve(new Response("{}", { status: 200 }));
+          markBlockerStarted();
+        }),
+    });
+    await blockerStarted;
+    const queuedSignOut = performSignOutRequest("/api/auth/session", {
+      timeoutMs: 10_000,
+      fetchImpl: async () => {
+        skippedFetchCalled = true;
+        return new Response("{}", { status: 200 });
+      },
+    });
+    queuedSignOut.abort();
+    releaseBlocker();
+    await blockerSignOut.promise;
+    await assert.rejects(() => queuedSignOut.promise);
+    assert.equal(skippedFetchCalled, false);
     await waitForPendingSignOut();
     assert.equal(hasPendingSignOut(), false);
 
@@ -1450,29 +1492,296 @@ describe("Control Centre deep audit regressions", () => {
     const soSlice = shellSrc.slice(soStart, soEnd);
     assert.ok(soSlice.includes("performSignOutRequest("));
     assert.ok(soSlice.includes("SIGN_OUT_REQUEST_TIMEOUT_MS"));
-    assert.ok(soSlice.includes("signOutAbortsRef.current.add(abort);"));
-    assert.ok(soSlice.includes("signOutAbortsRef.current.delete(abort);"));
+    assert.equal(shellSrc.includes("signOutAbortsRef"), false);
+    assert.equal(soSlice.includes("abort("), false);
 
     const clearStart = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback");
     const clearEnd = shellSrc.indexOf("}, []);", clearStart);
     assert.ok(clearStart >= 0 && clearEnd > clearStart);
     const clearBlock = shellSrc.slice(clearStart, clearEnd);
-    assert.equal(clearBlock.includes("signOutAbortsRef.current.forEach"), false);
-    assert.equal(clearBlock.includes("signOutAbortsRef.current.clear"), false);
+    assert.equal(clearBlock.includes("signOutAbortsRef"), false);
 
     const authGateSrc = readRepoFile("src/components/control-centre/ControlCentreAuthGate.tsx");
-    assert.ok(authGateSrc.includes("waitForPendingSignOut"));
+    assert.ok(authGateSrc.includes("runSignInWithSessionBarrier"));
     const exchangeStart = authGateSrc.indexOf("async function exchangeTokenForSession(");
     const sessionPostIdx = authGateSrc.indexOf('fetch("/api/auth/session"', exchangeStart);
     assert.ok(exchangeStart >= 0 && sessionPostIdx > exchangeStart);
     assert.ok(
-      authGateSrc.slice(exchangeStart, sessionPostIdx).includes("await waitForPendingSignOut();")
+      authGateSrc
+        .slice(exchangeStart, sessionPostIdx)
+        .includes("runSignInWithSessionBarrier(")
     );
     const loginStart = authGateSrc.indexOf("async function handleEmailSignIn(");
     const loginPostIdx = authGateSrc.indexOf('fetch("/api/auth/login"', loginStart);
     assert.ok(loginStart >= 0 && loginPostIdx > loginStart);
     assert.ok(
-      authGateSrc.slice(loginStart, loginPostIdx).includes("await waitForPendingSignOut();")
+      authGateSrc
+        .slice(loginStart, loginPostIdx)
+        .includes("runSignInWithSessionBarrier(")
     );
+  });
+
+  // Pass 5 Finding 1: Sub-gap partitioning preserves compatible insertion order around shared new IDs
+  it("preserves exact insertion order for compatible sub-gaps and flags conflicts in shared sub-gaps", () => {
+    const ann = (id: string, title = id) => ({
+      id,
+      title,
+      message: `${title} msg`,
+      severity: "info" as const,
+      surface: "movies" as const,
+      dismissible: true,
+      actionLabel: "",
+      actionDestination: "",
+      minVersionCode: 0,
+      maxVersionCode: 0,
+      enabled: true,
+    });
+
+    const baseAB = makeConfig({ announcements: [ann("A"), ann("B")] });
+
+    // Base [A, B], draft [A, X, B], live [A, Z, X, B] -> [A, Z, X, B], 0 conflicts
+    const singleBefore = rebaseConfigDraft(
+      baseAB,
+      makeConfig({ announcements: [ann("A"), ann("X"), ann("B")] }),
+      makeConfig({ announcements: [ann("A"), ann("Z"), ann("X"), ann("B")] })
+    );
+    assert.deepEqual(singleBefore.conflicts, []);
+    assert.deepEqual(
+      singleBefore.rebased.announcements.map((a) => a.id),
+      ["A", "Z", "X", "B"]
+    );
+
+    // Base [A, B], draft [A, X, W, Y, B], live [A, Z, X, Y, Q, B] -> [A, Z, X, W, Y, Q, B], 0 conflicts
+    const interleaved = rebaseConfigDraft(
+      baseAB,
+      makeConfig({ announcements: [ann("A"), ann("X"), ann("W"), ann("Y"), ann("B")] }),
+      makeConfig({
+        announcements: [ann("A"), ann("Z"), ann("X"), ann("Y"), ann("Q"), ann("B")],
+      })
+    );
+    assert.deepEqual(interleaved.conflicts, []);
+    assert.deepEqual(
+      interleaved.rebased.announcements.map((a) => a.id),
+      ["A", "Z", "X", "W", "Y", "Q", "B"]
+    );
+
+    // Base [A, B], draft [A, D, X, B], live [A, L, X, B] -> flags .__order__ conflict, keeps all items cleanly
+    const sameSubGap = rebaseConfigDraft(
+      baseAB,
+      makeConfig({ announcements: [ann("A"), ann("D"), ann("X"), ann("B")] }),
+      makeConfig({ announcements: [ann("A"), ann("L"), ann("X"), ann("B")] })
+    );
+    assert.deepEqual(sameSubGap.conflicts, ["announcements.__order__"]);
+    assert.deepEqual(
+      sameSubGap.rebased.announcements.map((a) => a.id),
+      ["A", "D", "L", "X", "B"]
+    );
+    // Resolving with live keeps both items cleanly while ordering live's items first
+    const resolvedSameSubGap = applyRebaseChoiceAtPath(
+      sameSubGap.rebased,
+      makeConfig({ announcements: [ann("A"), ann("L"), ann("X"), ann("B")] }),
+      "announcements.__order__",
+      baseAB
+    );
+    assert.deepEqual(
+      resolvedSameSubGap.announcements.map((a) => a.id),
+      ["A", "L", "X", "D", "B"]
+    );
+  });
+
+  // Pass 5 Finding 2: Cross-tab session-auth barrier via Web Locks and localStorage lease fallback
+  it("coordinates sign-out and sign-in across tabs using navigator.locks and localStorage fallback", async () => {
+    // 1. Mock Web Locks API shared across two tabs
+    let lockQueue: Promise<void> = Promise.resolve();
+    const lockRequests: Array<{ name: string; mode: string }> = [];
+    const sharedLocks: SessionAuthLockManager = {
+      async request<T>(
+        name: string,
+        options: { mode: "exclusive" },
+        callback: () => Promise<T> | T
+      ): Promise<T> {
+        lockRequests.push({ name, mode: options.mode });
+        const prev = lockQueue;
+        let release!: () => void;
+        lockQueue = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await prev;
+        try {
+          return await callback();
+        } finally {
+          release();
+        }
+      },
+    };
+
+    const webLockEvents: string[] = [];
+    let releaseTabASignOut!: () => void;
+    let markTabASignOutStarted!: () => void;
+    const tabASignOutStarted = new Promise<void>((resolve) => {
+      markTabASignOutStarted = resolve;
+    });
+
+    const tabASignOut = performSignOutRequest("/api/auth/session?revoke=1", {
+      locks: sharedLocks,
+      timeoutMs: 5_000,
+      fetchImpl: () =>
+        new Promise<Response>((resolve) => {
+          webLockEvents.push("tab-a-delete-started");
+          markTabASignOutStarted();
+          releaseTabASignOut = () => {
+            webLockEvents.push("tab-a-delete-settled");
+            resolve(new Response("{}", { status: 200 }));
+          };
+        }),
+    });
+    await tabASignOutStarted;
+
+    // Tab B starts sign-in while Tab A's delayed sign-out DELETE still holds the Web Lock
+    const tabBSignIn = runSignInWithSessionBarrier(
+      async () => {
+        webLockEvents.push("tab-b-signin-post-sent");
+        return new Response("{}", { status: 200 });
+      },
+      { locks: sharedLocks }
+    );
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    assert.deepEqual(webLockEvents, ["tab-a-delete-started"]);
+
+    releaseTabASignOut();
+    await Promise.all([tabASignOut.promise, tabBSignIn]);
+    assert.deepEqual(webLockEvents, [
+      "tab-a-delete-started",
+      "tab-a-delete-settled",
+      "tab-b-signin-post-sent",
+    ]);
+    assert.deepEqual(lockRequests, [
+      { name: SESSION_AUTH_LOCK_NAME, mode: "exclusive" },
+      { name: SESSION_AUTH_LOCK_NAME, mode: "exclusive" },
+    ]);
+
+    // Also verify when an EXTERNAL tab already holds the Web Lock before Tab B invokes sign-in
+    let releaseExternalLock!: () => void;
+    const externalEvents: string[] = [];
+    const externalHold = sharedLocks.request(
+      SESSION_AUTH_LOCK_NAME,
+      { mode: "exclusive" },
+      () =>
+        new Promise<void>((resolve) => {
+          externalEvents.push("external-tab-a-holding-lock");
+          releaseExternalLock = () => {
+            externalEvents.push("external-tab-a-released");
+            resolve();
+          };
+        })
+    );
+    const tabBExternalSignIn = runSignInWithSessionBarrier(
+      async () => {
+        externalEvents.push("tab-b-signin-after-external");
+      },
+      { locks: sharedLocks }
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    assert.deepEqual(externalEvents, ["external-tab-a-holding-lock"]);
+    releaseExternalLock();
+    await Promise.all([externalHold, tabBExternalSignIn]);
+    assert.deepEqual(externalEvents, [
+      "external-tab-a-holding-lock",
+      "external-tab-a-released",
+      "tab-b-signin-after-external",
+    ]);
+
+    // 2. localStorage fallback lease when navigator.locks is unavailable
+    const backingStore = new Map<string, string>();
+    const fakeStorage: SessionAuthStorageLike = {
+      getItem: (key) => backingStore.get(key) ?? null,
+      setItem: (key, value) => {
+        backingStore.set(key, value);
+      },
+      removeItem: (key) => {
+        backingStore.delete(key);
+      },
+    };
+
+    // Simulate Tab A already holding a valid unexpired localStorage lease
+    const fakeNow = 1_000;
+    fakeStorage.setItem(
+      SESSION_AUTH_LOCK_STORAGE_KEY,
+      JSON.stringify({ owner: "tab-a-owner", expiresAt: fakeNow + 10_000 })
+    );
+
+    const storageEvents: string[] = [];
+    const tabBStorageSignIn = runSignInWithSessionBarrier(
+      async () => {
+        storageEvents.push("tab-b-storage-signin-sent");
+        // Verify Tab B acquired the lease while executing
+        const held = JSON.parse(fakeStorage.getItem(SESSION_AUTH_LOCK_STORAGE_KEY) || "null") as {
+          owner?: string;
+        } | null;
+        assert.ok(held && held.owner && held.owner !== "tab-a-owner");
+      },
+      {
+        locks: null,
+        storage: fakeStorage,
+        pollIntervalMs: 10,
+        lockTtlMs: 25_000,
+        maxWaitMs: 5_000,
+        now: () => fakeNow,
+      }
+    );
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 35));
+    assert.deepEqual(storageEvents, []);
+
+    // Tab A finishes and releases its lease -> Tab B proceeds and cleans up in finally
+    fakeStorage.removeItem(SESSION_AUTH_LOCK_STORAGE_KEY);
+    await tabBStorageSignIn;
+    assert.deepEqual(storageEvents, ["tab-b-storage-signin-sent"]);
+    assert.equal(fakeStorage.getItem(SESSION_AUTH_LOCK_STORAGE_KEY), null);
+
+    // Expired lease from a crashed tab is taken over cleanly and cleaned up on failure
+    fakeStorage.setItem(
+      SESSION_AUTH_LOCK_STORAGE_KEY,
+      JSON.stringify({ owner: "crashed-tab", expiresAt: fakeNow - 1 })
+    );
+    await assert.rejects(() =>
+      runSignInWithSessionBarrier(
+        async () => {
+          throw new Error("sign-in HTTP 500");
+        },
+        {
+          locks: null,
+          storage: fakeStorage,
+          pollIntervalMs: 10,
+          lockTtlMs: 25_000,
+          maxWaitMs: 5_000,
+          now: () => fakeNow,
+        }
+      )
+    );
+    assert.equal(fakeStorage.getItem(SESSION_AUTH_LOCK_STORAGE_KEY), null);
+
+    // Verify performSignOutRequest acquires & releases localStorage lease across async DELETE
+    let leaseSeenDuringDelete: { owner?: string; expiresAt?: number } | null = null;
+    const storageSignOut = performSignOutRequest("/api/auth/session", {
+      locks: null,
+      storage: fakeStorage,
+      timeoutMs: 200,
+      pollIntervalMs: 10,
+      now: () => fakeNow,
+      fetchImpl: async () => {
+        leaseSeenDuringDelete = JSON.parse(
+          fakeStorage.getItem(SESSION_AUTH_LOCK_STORAGE_KEY) || "null"
+        );
+        return new Response("{}", { status: 200 });
+      },
+    });
+    await storageSignOut.promise;
+    assert.ok(leaseSeenDuringDelete !== null);
+    assert.ok(
+      ((leaseSeenDuringDelete as { expiresAt: number }).expiresAt ?? 0) >= fakeNow + 200
+    );
+    assert.equal(fakeStorage.getItem(SESSION_AUTH_LOCK_STORAGE_KEY), null);
   });
 });
