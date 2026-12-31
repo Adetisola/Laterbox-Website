@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  __resetReleaseFallbackCachesForTest,
   buildReleaseDetailMetadata,
   canDownloadReleaseApks,
   compareSemverDesc,
@@ -8,6 +9,7 @@ import {
   fetchChangelogPage,
   fetchLatestRelease,
   fetchReleaseByTag,
+  fetchSitemapReleaseEntries,
   formatBytes,
   getSiteBaseUrl,
   isAllowedGitHubAssetUrl,
@@ -696,4 +698,411 @@ test("buildReleaseDetailMetadata reserves noindex strictly for confirmed not_fou
   });
   assert.equal(blankTagMeta.robots, undefined);
   assert.equal(blankTagMeta.title, "Release Unavailable");
+});
+
+const SAMPLE_EXPANDED_ASSETS_HTML = `
+<div class="Box Box--condensed">
+  <ul>
+    <li class="Box-row">
+      <a href="/Adetisola/Laterbox/releases/download/v1.1.0/Laterbox-ARM64.apk" rel="nofollow">
+        <span class="text-bold">Laterbox-ARM64.apk</span>
+      </a>
+      <span class="color-fg-muted">58.2 MB</span>
+    </li>
+    <li class="Box-row">
+      <a href="/Adetisola/Laterbox/releases/download/v1.1.0/Laterbox-Universal.apk" rel="nofollow">
+        <span class="text-bold">Laterbox-Universal.apk</span>
+      </a>
+      <span class="Truncate-text">sha256:${"1".repeat(64)}</span>
+      <span class="color-fg-muted">101.0 MB</span>
+    </li>
+    <li class="Box-row">
+      <a href="/Adetisola/Laterbox/releases/download/v1.1.0/Laterbox-ARM32.apk" rel="nofollow">
+        <span class="text-bold">Laterbox-ARM32.apk</span>
+      </a>
+      <span class="Truncate-text">sha256:${"2".repeat(64)}</span>
+      <span class="color-fg-muted">53.1 MB</span>
+    </li>
+    <li class="Box-row">
+      <a href="/Adetisola/Laterbox/releases/download/v1.1.0/Laterbox-ARM32-1.0.9-to-1.1.0.patch" rel="nofollow">
+        <span class="text-bold">Laterbox-ARM32-1.0.9-to-1.1.0.patch</span>
+      </a>
+      <span class="Truncate-text">sha256:${"3".repeat(64)}</span>
+      <span class="color-fg-muted">7.54 MB</span>
+    </li>
+    <li class="Box-row">
+      <a href="https://evil.example.com/Adetisola/Laterbox/releases/download/v1.1.0/Laterbox-Evil.apk">
+        <span class="text-bold">Laterbox-Evil.apk</span>
+      </a>
+      <span class="Truncate-text">sha256:${"4".repeat(64)}</span>
+      <span class="color-fg-muted">99 MB</span>
+    </li>
+  </ul>
+</div>
+`;
+
+const SAMPLE_RELEASES_ATOM_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Release notes from Laterbox</title>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.0.9</id>
+    <updated>2026-12-10T10:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/Adetisola/Laterbox/releases/tag/v1.0.9"/>
+    <title>Laterbox v1.0.9</title>
+    <content type="html">&lt;h2&gt;Highlights&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Older release fix.&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.1.0</id>
+    <updated>2026-12-26T00:52:03Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/Adetisola/Laterbox/releases/tag/v1.1.0"/>
+    <title>Laterbox v1.1.0</title>
+    <content type="html">&lt;h2&gt;Highlights&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Watch Party&lt;/strong&gt;: Sync &amp;amp; react with friends&#39; rooms.&lt;/li&gt;&lt;li&gt;Faster startup &amp;amp; playback.&lt;/li&gt;&lt;/ul&gt;&lt;script&gt;alert(1)&lt;/script&gt;</content>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/invalid</id>
+    <updated>2026-12-27T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/Adetisola/Laterbox/releases/tag/bad..tag"/>
+    <title>Invalid Tag</title>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.0.8</id>
+    <updated>2026-12-01T10:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/Adetisola/Laterbox/releases/tag/v1.0.8"/>
+    <title>Laterbox v1.0.8</title>
+    <content type="text">Plain text notes for v1.0.8</content>
+  </entry>
+</feed>
+`;
+
+test("fetchLatestRelease sends If-None-Match and reuses cached response on 304 Not Modified", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+  const seenIfNoneMatch: Array<string | null> = [];
+  let callCount = 0;
+
+  try {
+    globalThis.fetch = (async (_input: URL | RequestInfo, init?: RequestInit) => {
+      callCount += 1;
+      const headers = new Headers(init?.headers);
+      seenIfNoneMatch.push(headers.get("if-none-match"));
+      if (callCount === 1) {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.6.0")), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            ETag: 'W/"rel-1-6-0"',
+          },
+        });
+      }
+      return new Response(null, { status: 304 });
+    }) as typeof fetch;
+
+    const first = await fetchLatestRelease();
+    assert.equal(first.ok, true);
+    if (first.ok) {
+      assert.equal(first.latest?.tagName, "v1.6.0");
+    }
+
+    const second = await fetchLatestRelease();
+    assert.equal(second.ok, true);
+    if (second.ok) {
+      assert.equal(second.latest?.tagName, "v1.6.0");
+    }
+
+    assert.deepEqual(seenIfNoneMatch, [null, 'W/"rel-1-6-0"']);
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("fetchLatestRelease serves LKG stale cache on 403 rate limit and 429", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+  let phase: "ok" | "403" | "429" | "503" | "network" = "ok";
+
+  try {
+    globalThis.fetch = (async () => {
+      if (phase === "ok") {
+        return new Response(JSON.stringify(makeMockRawRelease("v1.7.0")), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            ETag: '"etag-1-7-0"',
+          },
+        });
+      }
+      if (phase === "403") {
+        return new Response("API rate limit exceeded", {
+          status: 403,
+          headers: { "x-ratelimit-remaining": "0" },
+        });
+      }
+      if (phase === "429") {
+        return new Response("Too many requests", { status: 429 });
+      }
+      if (phase === "503") {
+        return new Response("Service unavailable", { status: 503 });
+      }
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+
+    const seeded = await fetchLatestRelease();
+    assert.equal(seeded.ok, true);
+    if (seeded.ok) assert.equal(seeded.latest?.tagName, "v1.7.0");
+
+    for (const nextPhase of ["403", "429", "503", "network"] as const) {
+      phase = nextPhase;
+      const res = await fetchLatestRelease();
+      assert.equal(res.ok, true, `expected LKG cache on ${nextPhase}`);
+      if (res.ok) {
+        assert.equal(res.latest?.tagName, "v1.7.0");
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("cold-start rate limit falls back to GitHub web redirect, expanded_assets, and Atom without digest bleed", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+  const seenUrls: string[] = [];
+  const seenApiIfNoneMatch: Array<string | null> = [];
+  let apiRecovered = false;
+
+  try {
+    globalThis.fetch = (async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      seenUrls.push(url);
+      if (url.startsWith("https://api.github.com/")) {
+        seenApiIfNoneMatch.push(new Headers(init?.headers).get("if-none-match"));
+        if (!apiRecovered) {
+          return new Response("rate limited", {
+            status: 403,
+            headers: { "x-ratelimit-remaining": "0" },
+          });
+        }
+        return new Response(JSON.stringify(makeMockRawRelease("v1.1.0")), {
+          status: 200,
+          headers: { "Content-Type": "application/json", ETag: '"api-1-1-0"' },
+        });
+      }
+      if (url === "https://github.com/Adetisola/Laterbox/releases/latest") {
+        assert.equal(init?.redirect, "manual");
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: "https://github.com/Adetisola/Laterbox/releases/tag/v1.1.0",
+          },
+        });
+      }
+      if (url === "https://github.com/Adetisola/Laterbox/releases/expanded_assets/v1.1.0") {
+        return new Response(SAMPLE_EXPANDED_ASSETS_HTML, {
+          status: 200,
+          headers: { "Content-Type": "text/html" },
+        });
+      }
+      if (url === "https://github.com/Adetisola/Laterbox/releases.atom") {
+        return new Response(SAMPLE_RELEASES_ATOM_XML, {
+          status: 200,
+          headers: { "Content-Type": "application/atom+xml" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const fallback = await fetchLatestRelease();
+    assert.equal(fallback.ok, true);
+    if (fallback.ok) {
+      assert.ok(fallback.latest);
+      assert.equal(fallback.latest.tagName, "v1.1.0");
+      assert.equal(fallback.latest.version, "1.1.0");
+      assert.equal(fallback.latest.title, "Laterbox v1.1.0");
+      assert.equal(fallback.latest.publishedAt, "2026-12-26T00:52:03Z");
+      assert.ok(fallback.latest.notesMarkdown.includes("Watch Party"));
+      assert.ok(fallback.latest.notesMarkdown.includes("Sync & react with friends' rooms."));
+      assert.ok(!fallback.latest.notesMarkdown.includes("<script"));
+      assert.ok(!fallback.latest.notesMarkdown.includes("alert(1)"));
+      assert.deepEqual(
+        fallback.latest.apks.map((a) => a.key),
+        ["universal", "arm64", "arm32"]
+      );
+      const universal = fallback.latest.apks.find((a) => a.key === "universal");
+      const arm64 = fallback.latest.apks.find((a) => a.key === "arm64");
+      const arm32 = fallback.latest.apks.find((a) => a.key === "arm32");
+      assert.equal(universal?.sha256, "1".repeat(64));
+      assert.equal(universal?.sizeBytes, Math.round(101.0 * 1024 * 1024));
+      // ARM64 row has no digest in fixture; must stay null and never bleed from Universal
+      assert.equal(arm64?.sha256, null);
+      assert.equal(arm64?.sizeBytes, Math.round(58.2 * 1024 * 1024));
+      assert.equal(arm32?.sha256, "2".repeat(64));
+    }
+
+    // Fallback must NOT poison the api.github.com ETag cache
+    apiRecovered = true;
+    const recovered = await fetchLatestRelease();
+    assert.equal(recovered.ok, true);
+    assert.deepEqual(seenApiIfNoneMatch, [null, null]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("fetchReleaseByTag rate-limited fallback handles expanded_assets 404 (uppercase->lowercase) and 200", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+
+  try {
+    const requestedTags: string[] = [];
+    globalThis.fetch = (async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://api.github.com/")) {
+        return new Response("rate limited", {
+          status: 403,
+          headers: { "x-ratelimit-remaining": "0" },
+        });
+      }
+      if (url === "https://github.com/Adetisola/Laterbox/releases/latest") {
+        assert.equal(init?.redirect, "manual");
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: "https://github.com/Adetisola/Laterbox/releases/tag/v1.1.0",
+          },
+        });
+      }
+      if (url.includes("/releases/expanded_assets/")) {
+        const tag = url.split("/").pop() || "";
+        requestedTags.push(tag);
+        if (tag === "v1.1.0") {
+          return new Response(SAMPLE_EXPANDED_ASSETS_HTML, { status: 200 });
+        }
+        return new Response("Not Found", { status: 404 });
+      }
+      if (url === "https://github.com/Adetisola/Laterbox/releases.atom") {
+        return new Response(SAMPLE_RELEASES_ATOM_XML, { status: 200 });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    // Uppercase V1.1.0 -> expanded_assets 404 -> falls back to lowercase v1.1.0 -> 200
+    const found = await fetchReleaseByTag("V1.1.0");
+    assert.equal(found.ok, true);
+    if (found.ok) {
+      assert.equal(found.release.tagName, "v1.1.0");
+      assert.equal(found.latest?.tagName, "v1.1.0");
+      assert.equal(canDownloadReleaseApks(found.release.tagName, found.latest?.tagName), true);
+    }
+    assert.ok(requestedTags.includes("V1.1.0"));
+    assert.ok(requestedTags.includes("v1.1.0"));
+
+    // Truly missing tag -> returns not_found
+    const missing = await fetchReleaseByTag("v9.9.9");
+    assert.equal(missing.ok, false);
+    if (!missing.ok) {
+      assert.equal(missing.kind, "not_found");
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("fetchChangelogPage and fetchSitemapReleaseEntries fall back to releases.atom when rate limited", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = (async (input: URL | RequestInfo) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://api.github.com/")) {
+        return new Response("rate limited", {
+          status: 429,
+        });
+      }
+      if (url === "https://github.com/Adetisola/Laterbox/releases.atom") {
+        return new Response(SAMPLE_RELEASES_ATOM_XML, {
+          status: 200,
+          headers: { "Content-Type": "application/atom+xml" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const page1 = await fetchChangelogPage(1, 2);
+    assert.equal(page1.ok, true);
+    if (page1.ok) {
+      assert.deepEqual(
+        page1.releases.map((r) => r.tagName),
+        ["v1.1.0", "v1.0.9"]
+      );
+      assert.equal(page1.hasNextPage, true);
+      assert.equal(page1.hasPrevPage, false);
+      assert.equal(page1.totalPages, 2);
+    }
+
+    const page2 = await fetchChangelogPage(2, 2);
+    assert.equal(page2.ok, true);
+    if (page2.ok) {
+      assert.deepEqual(
+        page2.releases.map((r) => r.tagName),
+        ["v1.0.8"]
+      );
+      assert.equal(page2.hasNextPage, false);
+      assert.equal(page2.hasPrevPage, true);
+      assert.equal(page2.totalPages, 2);
+    }
+
+    const sitemap = await fetchSitemapReleaseEntries(2);
+    assert.deepEqual(sitemap, [
+      { tagName: "v1.1.0", publishedAt: "2026-12-26T00:52:03Z" },
+      { tagName: "v1.0.9", publishedAt: "2026-12-10T10:00:00Z" },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetReleaseFallbackCachesForTest();
+  }
+});
+
+test("buildGitHubHeaders falls back to GITHUB_TOKEN when GITHUB_RELEASE_READ_TOKEN is unset", async () => {
+  __resetReleaseFallbackCachesForTest();
+  const originalFetch = globalThis.fetch;
+  const savedReadToken = process.env.GITHUB_RELEASE_READ_TOKEN;
+  const savedGitHubToken = process.env.GITHUB_TOKEN;
+  const seenAuth: Array<string | null> = [];
+
+  try {
+    delete process.env.GITHUB_RELEASE_READ_TOKEN;
+    process.env.GITHUB_TOKEN = "ghp_fallback_token";
+
+    globalThis.fetch = (async (_input: URL | RequestInfo, init?: RequestInit) => {
+      seenAuth.push(new Headers(init?.headers).get("authorization"));
+      return new Response(JSON.stringify(makeMockRawRelease("v1.8.0")), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const res1 = await fetchLatestRelease();
+    assert.equal(res1.ok, true);
+
+    process.env.GITHUB_RELEASE_READ_TOKEN = "ghp_primary_token";
+    const res2 = await fetchLatestRelease();
+    assert.equal(res2.ok, true);
+
+    assert.deepEqual(seenAuth, [
+      "Bearer ghp_fallback_token",
+      "Bearer ghp_primary_token",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (savedReadToken === undefined) delete process.env.GITHUB_RELEASE_READ_TOKEN;
+    else process.env.GITHUB_RELEASE_READ_TOKEN = savedReadToken;
+    if (savedGitHubToken === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = savedGitHubToken;
+    __resetReleaseFallbackCachesForTest();
+  }
 });
