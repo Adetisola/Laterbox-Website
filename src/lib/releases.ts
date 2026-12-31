@@ -13,8 +13,12 @@ const MAX_RELEASE_NOTES_CHARS = 65_536;
 const MAX_SUMMARY_POINT_CHARS = 240;
 const MAX_CHECKSUMS_BYTES = 64 * 1024;
 const MAX_EXPANDED_ASSETS_BYTES = 512 * 1024;
+const MAX_RELEASE_PAGE_BYTES = 1024 * 1024;
 const MAX_ATOM_FEED_BYTES = 1024 * 1024;
 const MAX_API_CACHE_ENTRIES = 64;
+const MAX_STALE_LKG_AGE_MS = 60 * 60 * 1000;
+const WEB_FALLBACK_CACHE_TTL_MS = 45_000;
+const MAX_WEB_FALLBACK_CACHE_ENTRIES = 64;
 const WEB_FALLBACK_TIMEOUT_MS = 5000;
 const WEB_FALLBACK_USER_AGENT = "Laterbox-Website/1.0";
 
@@ -25,20 +29,79 @@ interface CachedGitHubApiEntry {
   cachedAtMs: number;
 }
 
+interface CachedTimedEntry<T> {
+  value: T;
+  expiresAtMs: number;
+}
+
+type CacheLoaderWrapper = <Args extends unknown[], Result>(
+  fn: (...args: Args) => Promise<Result>,
+  keyParts: string[],
+  revalidateSeconds: number,
+  tags: string[]
+) => (...args: Args) => Promise<Result>;
+
 const gitHubApiCache = new Map<string, CachedGitHubApiEntry>();
+const webFallbackCache = new Map<string, CachedTimedEntry<unknown>>();
+const atomFeedCache = new Map<string, CachedTimedEntry<AtomReleaseEntry[]>>();
+let cacheLoaderWrapperOverride: CacheLoaderWrapper | null = null;
 
 export function __resetReleaseFallbackCachesForTest(): void {
   gitHubApiCache.clear();
+  webFallbackCache.clear();
+  atomFeedCache.clear();
+  cacheLoaderWrapperOverride = null;
 }
 
-function getApiCacheKey(repo: string, url: string, hasAuth: boolean): string {
+export function __setCacheLoaderWrapperForTest(
+  wrapper: CacheLoaderWrapper | null
+): void {
+  cacheLoaderWrapperOverride = wrapper;
+}
+
+function getTimedCacheEntry<T>(
+  map: Map<string, CachedTimedEntry<T>>,
+  key: string
+): T | undefined {
+  const entry = map.get(key);
+  if (!entry) return undefined;
+  if (Date.now() >= entry.expiresAtMs) {
+    map.delete(key);
+    return undefined;
+  }
+  map.delete(key);
+  map.set(key, entry);
+  return entry.value;
+}
+
+function setTimedCacheEntry<T>(
+  map: Map<string, CachedTimedEntry<T>>,
+  key: string,
+  value: T,
+  ttlMs = WEB_FALLBACK_CACHE_TTL_MS
+): void {
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  map.set(key, {
+    value,
+    expiresAtMs: Date.now() + ttlMs,
+  });
+  while (map.size > MAX_WEB_FALLBACK_CACHE_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
+function getApiCacheKey(repo: string, url: string, authScope: string): string {
   let normalizedUrl = url;
   try {
     normalizedUrl = new URL(url).toString();
   } catch {
     // Keep original string if URL parsing fails
   }
-  return `${repo}\n${hasAuth ? "auth" : "anon"}\n${normalizedUrl}`;
+  return `${repo.toLowerCase()}\n${authScope}\n${normalizedUrl}`;
 }
 
 function getCachedApiEntry(key: string): CachedGitHubApiEntry | undefined {
@@ -47,6 +110,17 @@ function getCachedApiEntry(key: string): CachedGitHubApiEntry | undefined {
   // Refresh LRU insertion order
   gitHubApiCache.delete(key);
   gitHubApiCache.set(key, entry);
+  return entry;
+}
+
+function getFreshStaleLkg(
+  entry: CachedGitHubApiEntry | undefined,
+  nowMs = Date.now()
+): CachedGitHubApiEntry | undefined {
+  if (!entry) return undefined;
+  if (nowMs - entry.cachedAtMs > MAX_STALE_LKG_AGE_MS) {
+    return undefined;
+  }
   return entry;
 }
 
@@ -338,19 +412,30 @@ function parseChecksumsText(text: string): Record<string, string> {
   return map;
 }
 
-function classifyApkAsset(asset: GitHubAssetRaw, extraHashes: Record<string, string>): ReleaseApkAsset | null {
+interface NormalizeReleaseOptions {
+  allowUnknownSize?: boolean;
+}
+
+function classifyApkAsset(
+  asset: GitHubAssetRaw,
+  extraHashes: Record<string, string>,
+  options?: NormalizeReleaseOptions
+): ReleaseApkAsset | null {
   const name = (asset.name || "").trim();
   const downloadUrl = (asset.browser_download_url || "").trim();
-  const size = Number(asset.size || 0);
+  const rawSize = Number(asset.size || 0);
+  const hasKnownSize = Number.isFinite(rawSize) && rawSize > 0;
+  const allowUnknownSize = Boolean(options?.allowUnknownSize);
   if (
     !name ||
     !downloadUrl ||
     !isAllowedGitHubAssetUrl(downloadUrl) ||
     !name.toLowerCase().endsWith(".apk") ||
-    size <= 0
+    (!hasKnownSize && !allowUnknownSize)
   ) {
     return null;
   }
+  const size = hasKnownSize ? rawSize : 0;
 
   const lower = name.toLowerCase();
   const rawDigest = (asset.digest || "").replace(/^sha256:/i, "").trim().toLowerCase();
@@ -392,7 +477,7 @@ function classifyApkAsset(asset: GitHubAssetRaw, extraHashes: Record<string, str
     filename: name,
     downloadUrl,
     sizeBytes: size,
-    sizeFormatted: formatBytes(size),
+    sizeFormatted: hasKnownSize ? formatBytes(size) : "Unknown size",
     sha256,
   };
 }
@@ -421,7 +506,8 @@ const APK_ORDER: Record<ApkVariantKey, number> = {
 
 function extractNormalizedCore(
   raw: GitHubReleaseRaw,
-  extraHashes: Record<string, string> = {}
+  extraHashes: Record<string, string> = {},
+  options?: NormalizeReleaseOptions
 ): {
   summary: LaterboxReleaseSummary;
   notesMarkdown: string;
@@ -435,7 +521,7 @@ function extractNormalizedCore(
 
   const assets = Array.isArray(raw.assets) ? raw.assets : [];
   const apks = assets
-    .map((asset) => classifyApkAsset(asset, extraHashes))
+    .map((asset) => classifyApkAsset(asset, extraHashes, options))
     .filter((item): item is ReleaseApkAsset => item !== null)
     .sort((a, b) => APK_ORDER[a.key] - APK_ORDER[b.key]);
 
@@ -479,9 +565,10 @@ function extractNormalizedCore(
 
 export function normalizeGitHubRelease(
   raw: GitHubReleaseRaw,
-  extraHashes: Record<string, string> = {}
+  extraHashes: Record<string, string> = {},
+  options?: NormalizeReleaseOptions
 ): LaterboxRelease | null {
-  const core = extractNormalizedCore(raw, extraHashes);
+  const core = extractNormalizedCore(raw, extraHashes, options);
   if (!core) return null;
   return {
     ...core.summary,
@@ -550,7 +637,16 @@ export function parseGitHubPagination(
   return { hasNextPage, totalPages };
 }
 
-function buildGitHubHeaders(): { headers: Record<string, string>; hasAuth: boolean } {
+async function hashCredentialScope(token: string): Promise<string> {
+  if (!token) return "anon";
+  const { createHash } = await import("node:crypto");
+  return createHash("sha256").update(token).digest("hex").slice(0, 12);
+}
+
+async function buildGitHubHeaders(): Promise<{
+  headers: Record<string, string>;
+  authScope: string;
+}> {
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "User-Agent": WEB_FALLBACK_USER_AGENT,
@@ -564,7 +660,8 @@ function buildGitHubHeaders(): { headers: Record<string, string>; hasAuth: boole
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  return { headers, hasAuth: Boolean(token) };
+  const authScope = await hashCredentialScope(token);
+  return { headers, authScope };
 }
 
 async function readResponseTextCapped(
@@ -683,13 +780,49 @@ function isFallbackEligibleFailure(err: unknown): err is ReleaseFetchFailure {
   );
 }
 
+function isGitHubReleaseObject(data: unknown): data is GitHubReleaseRaw {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const record = data as Record<string, unknown>;
+  if (typeof record.tag_name !== "string" || !record.tag_name.trim()) return false;
+  if (record.assets !== undefined && !Array.isArray(record.assets)) return false;
+  return true;
+}
+
+function isGitHubReleaseList(data: unknown): data is GitHubReleaseRaw[] {
+  return (
+    Array.isArray(data) &&
+    data.every(
+      (item) => item !== null && typeof item === "object" && !Array.isArray(item)
+    )
+  );
+}
+
+async function readStaleGitHubJson<T>(
+  url: string,
+  repo: string
+): Promise<{ data: T; linkHeader: string | null } | undefined> {
+  const { authScope } = await buildGitHubHeaders();
+  const cacheKey = getApiCacheKey(repo, url, authScope);
+  const entry = getFreshStaleLkg(getCachedApiEntry(cacheKey));
+  if (!entry) return undefined;
+  return {
+    data: entry.data as T,
+    linkHeader: entry.linkHeader,
+  };
+}
+
+interface FetchGitHubJsonOptions<T> {
+  validate?: (data: T) => boolean;
+}
+
 async function fetchGitHubJson<T>(
   url: string,
   repo: string,
-  notFoundMessage: string
+  notFoundMessage: string,
+  options?: FetchGitHubJsonOptions<T>
 ): Promise<{ data: T; linkHeader: string | null }> {
-  const { headers, hasAuth } = buildGitHubHeaders();
-  const cacheKey = getApiCacheKey(repo, url, hasAuth);
+  const { headers, authScope } = await buildGitHubHeaders();
+  const cacheKey = getApiCacheKey(repo, url, authScope);
   const cached = getCachedApiEntry(cacheKey);
   if (cached?.etag) {
     headers["If-None-Match"] = cached.etag;
@@ -703,12 +836,6 @@ async function fetchGitHubJson<T>(
       signal: AbortSignal.timeout(5000),
     });
   } catch {
-    if (cached) {
-      return {
-        data: cached.data as T,
-        linkHeader: cached.linkHeader,
-      };
-    }
     throw new ReleaseFetchFailure(
       repo,
       "network",
@@ -744,12 +871,6 @@ async function fetchGitHubJson<T>(
 
   if (isRateLimited) {
     await resp.body?.cancel().catch(() => {});
-    if (cached) {
-      return {
-        data: cached.data as T,
-        linkHeader: cached.linkHeader,
-      };
-    }
     throw new ReleaseFetchFailure(
       repo,
       "rate_limited",
@@ -758,17 +879,13 @@ async function fetchGitHubJson<T>(
   }
 
   if (resp.status === 404) {
+    await resp.body?.cancel().catch(() => {});
+    gitHubApiCache.delete(cacheKey);
     throw new ReleaseFetchFailure(repo, "not_found", notFoundMessage, true);
   }
 
   if (!resp.ok) {
     await resp.body?.cancel().catch(() => {});
-    if (resp.status >= 500 && cached) {
-      return {
-        data: cached.data as T,
-        linkHeader: cached.linkHeader,
-      };
-    }
     throw new ReleaseFetchFailure(
       repo,
       "network",
@@ -778,6 +895,13 @@ async function fetchGitHubJson<T>(
 
   try {
     const data = (await resp.json()) as T;
+    if (options?.validate && !options.validate(data)) {
+      throw new ReleaseFetchFailure(
+        repo,
+        "invalid",
+        "Release feed returned an unexpected format."
+      );
+    }
     const linkHeader = resp.headers.get("link");
     setCachedApiEntry(cacheKey, {
       etag: resp.headers.get("etag")?.trim() || null,
@@ -786,7 +910,10 @@ async function fetchGitHubJson<T>(
       cachedAtMs: Date.now(),
     });
     return { data, linkHeader };
-  } catch {
+  } catch (err) {
+    if (err instanceof ReleaseFetchFailure) {
+      throw err;
+    }
     throw new ReleaseFetchFailure(
       repo,
       "invalid",
@@ -840,6 +967,14 @@ function isValidReleaseTag(tag: string): boolean {
   return Boolean(trimmed) && trimmed.length <= 128 && !/[\\/\s]|\.\./.test(trimmed);
 }
 
+function isLikelyPrereleaseOrDebugTag(tagName: string): boolean {
+  const lower = tagName.trim().toLowerCase();
+  if (!lower) return true;
+  return /(?:^|[-_.])(alpha|beta|rc|pre|prerelease|preview|nightly|canary|snapshot|dev|debug)(?:$|[-_.\d])/i.test(
+    lower
+  );
+}
+
 function parseHumanByteSize(text: string): number {
   const match = text.trim().match(/^(\d+(?:\.\d+)?)\s*(B|KB|KiB|MB|MiB|GB|GiB)$/i);
   if (!match) return 0;
@@ -875,13 +1010,25 @@ function extractTagFromReleasePageUrl(
     return null;
   }
 
-  const expectedPrefix = `/${repo}/releases/tag/`;
-  if (!resolved.pathname.startsWith(expectedPrefix)) {
+  if (!resolved.pathname.startsWith("/")) {
     return null;
   }
-
-  const rawTagPart = resolved.pathname.slice(expectedPrefix.length);
-  if (!rawTagPart || rawTagPart.includes("/") || rawTagPart.includes("\\")) {
+  const parts = resolved.pathname.slice(1).split("/");
+  if (parts.length !== 5) {
+    return null;
+  }
+  const [owner, name, releasesSeg, tagSeg, rawTagPart] = parts;
+  const [expectedOwner, expectedName] = repo.split("/");
+  if (
+    !expectedOwner ||
+    !expectedName ||
+    owner.toLowerCase() !== expectedOwner.toLowerCase() ||
+    name.toLowerCase() !== expectedName.toLowerCase() ||
+    releasesSeg !== "releases" ||
+    tagSeg !== "tag" ||
+    !rawTagPart ||
+    rawTagPart.includes("\\")
+  ) {
     return null;
   }
 
@@ -902,6 +1049,43 @@ function extractTagFromReleasePageUrl(
   };
 }
 
+function matchRepoReleaseDownloadFilename(
+  pathname: string,
+  repo: string,
+  tagName: string
+): string | null {
+  if (!pathname.startsWith("/")) return null;
+  const parts = pathname.slice(1).split("/");
+  if (parts.length !== 6) return null;
+  const [owner, name, releasesSeg, downloadSeg, rawTag, rawFilename] = parts;
+  const [expectedOwner, expectedName] = repo.split("/");
+  if (
+    !expectedOwner ||
+    !expectedName ||
+    owner.toLowerCase() !== expectedOwner.toLowerCase() ||
+    name.toLowerCase() !== expectedName.toLowerCase() ||
+    releasesSeg !== "releases" ||
+    downloadSeg !== "download"
+  ) {
+    return null;
+  }
+
+  let decodedTag: string;
+  let decodedFilename: string;
+  try {
+    decodedTag = decodeURIComponent(rawTag);
+    decodedFilename = decodeURIComponent(rawFilename).trim();
+  } catch {
+    return null;
+  }
+
+  // Preserve strictly case-sensitive exact tag matching.
+  if (decodedTag !== tagName || !decodedFilename || decodedFilename.includes("\\")) {
+    return null;
+  }
+  return decodedFilename;
+}
+
 function parseExpandedAssetsHtml(
   html: string,
   repo: string,
@@ -909,8 +1093,6 @@ function parseExpandedAssetsHtml(
 ): GitHubAssetRaw[] {
   const assets: GitHubAssetRaw[] = [];
   const seenUrls = new Set<string>();
-  const expectedPrefix = `/${repo}/releases/download/${tagName}/`;
-  const expectedEncodedPrefix = `/${repo}/releases/download/${encodeURIComponent(tagName)}/`;
 
   // Split strictly on <li> boundaries and truncate each slice at </li> so
   // digests and sizes can never bleed across asset rows.
@@ -938,23 +1120,11 @@ function parseExpandedAssetsHtml(
       continue;
     }
 
-    const pathname = resolved.pathname;
-    const matchedPrefix = pathname.startsWith(expectedPrefix)
-      ? expectedPrefix
-      : pathname.startsWith(expectedEncodedPrefix)
-        ? expectedEncodedPrefix
-        : null;
-    if (!matchedPrefix) continue;
-
-    const rest = pathname.slice(matchedPrefix.length);
-    if (!rest || rest.includes("/") || rest.includes("\\")) continue;
-
-    let filename: string;
-    try {
-      filename = decodeURIComponent(rest).trim();
-    } catch {
-      continue;
-    }
+    const filename = matchRepoReleaseDownloadFilename(
+      resolved.pathname,
+      repo,
+      tagName
+    );
     if (!filename || seenUrls.has(absoluteUrl)) continue;
     seenUrls.add(absoluteUrl);
 
@@ -1013,12 +1183,139 @@ interface AtomReleaseEntry {
   bodyMarkdown: string;
 }
 
-function parseReleasesAtomXml(xml: string, repo: string): AtomReleaseEntry[] {
+function extractBalancedDivInnerHtml(
+  html: string,
+  startAfterOpenTagIndex: number
+): string {
+  const tagRe = /<\/?div\b[^>]*>/gi;
+  tagRe.lastIndex = startAfterOpenTagIndex;
+  let depth = 1;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(html)) !== null) {
+    const token = match[0];
+    if (/^<\/div/i.test(token)) {
+      depth -= 1;
+      if (depth === 0) {
+        return html.slice(startAfterOpenTagIndex, match.index);
+      }
+    } else if (!/\/>\s*$/.test(token)) {
+      depth += 1;
+    }
+  }
+  return html.slice(startAfterOpenTagIndex);
+}
+
+interface ParsedReleaseTagPage {
+  isPrerelease: boolean;
+  isDraft: boolean;
+  title: string | null;
+  publishedAt: string | null;
+  bodyMarkdown: string | null;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function parseReleaseTagPageHtml(
+  html: string,
+  repo: string
+): ParsedReleaseTagPage {
+  const mainMatch = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i);
+  const scopeHtml = mainMatch ? mainMatch[1] : html;
+
+  let bodyMarkdown: string | null = null;
+  let headerHtml = scopeHtml;
+  const mdOpenMatch = scopeHtml.match(
+    /<div\b[^>]*\bclass=["'][^"']*\bmarkdown-body\b[^"']*["'][^>]*>/i
+  );
+  if (mdOpenMatch && mdOpenMatch.index !== undefined) {
+    const innerStart = mdOpenMatch.index + mdOpenMatch[0].length;
+    const innerHtml = extractBalancedDivInnerHtml(scopeHtml, innerStart);
+    const mdEnd = innerStart + innerHtml.length;
+    const afterCloseMatch = scopeHtml.slice(mdEnd).match(/^\s*<\/div>/i);
+    const removeEnd = mdEnd + (afterCloseMatch ? afterCloseMatch[0].length : 0);
+    headerHtml = scopeHtml.slice(0, mdOpenMatch.index) + scopeHtml.slice(removeEnd);
+    const converted = atomHtmlToMarkdown(innerHtml);
+    if (converted) {
+      bodyMarkdown = converted;
+    }
+  }
+
+  // Only inspect release header markup (excluding markdown-body prose) so
+  // mentions of "pre-release" or "draft" inside release notes cannot reject a
+  // stable release.
+  const isPrerelease =
+    /<span\b[^>]*\bclass=["'][^"']*\bLabel\b[^"']*["'][^>]*>\s*Pre-release\s*<\/span>/i.test(
+      headerHtml
+    ) ||
+    /<span\b[^>]*\btitle=["']Label:\s*Pre-release["'][^>]*>/i.test(headerHtml);
+
+  const isDraft =
+    /<span\b[^>]*\bclass=["'][^"']*\bLabel\b[^"']*["'][^>]*>\s*Draft\s*<\/span>/i.test(
+      headerHtml
+    ) ||
+    /<span\b[^>]*\btitle=["']Label:\s*Draft["'][^>]*>/i.test(headerHtml);
+
+  let title: string | null = null;
+  const h1Match =
+    headerHtml.match(
+      /<h1\b[^>]*\bdata-view-component=["']true["'][^>]*>([\s\S]*?)<\/h1>/i
+    ) || headerHtml.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+  if (h1Match) {
+    const cleaned = decodeEntities(h1Match[1].replace(/<[^>]+>/g, " "))
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned) title = cleaned;
+  }
+  if (!title) {
+    const ogMatch = html.match(
+      /<meta\b[^>]*\bproperty=["']og:title["'][^>]*\bcontent=["']([^"']+)["']/i
+    );
+    if (ogMatch) {
+      const repoSuffixRe = new RegExp(`\\s*·\\s*${escapeRegExp(repo)}\\s*$`, "i");
+      const cleaned = decodeEntities(ogMatch[1])
+        .replace(/^Release\s+/i, "")
+        .replace(repoSuffixRe, "")
+        .trim();
+      if (cleaned) title = cleaned;
+    }
+  }
+
+  let publishedAt: string | null = null;
+  const timeMatch = headerHtml.match(
+    /<relative-time\b[^>]*\bdatetime=["']([^"']+)["']/i
+  );
+  if (timeMatch) {
+    const candidate = decodeEntities(timeMatch[1]).trim();
+    if (candidate && !Number.isNaN(Date.parse(candidate))) {
+      publishedAt = candidate;
+    }
+  }
+
+  return {
+    isPrerelease,
+    isDraft,
+    title,
+    publishedAt,
+    bodyMarkdown,
+  };
+}
+
+function parseReleasesAtomXml(xml: string, repo: string): AtomReleaseEntry[] | null {
+  const trimmed = xml.replace(/^\uFEFF/, "").trimStart();
+  if (
+    !/^(?:<\?xml\b[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<feed\b/i.test(trimmed) ||
+    !/<\/feed>\s*$/i.test(trimmed.trimEnd())
+  ) {
+    return null;
+  }
+
   const entries: AtomReleaseEntry[] = [];
   const seenTags = new Set<string>();
   const feedUrl = `https://github.com/${repo}/releases.atom`;
 
-  const blocks = xml.split(/<entry\b[^>]*>/i).slice(1);
+  const blocks = trimmed.split(/<entry\b[^>]*>/i).slice(1);
   for (const rawBlock of blocks) {
     const closeIdx = rawBlock.search(/<\/entry>/i);
     const block = closeIdx >= 0 ? rawBlock.slice(0, closeIdx) : rawBlock;
@@ -1068,6 +1365,10 @@ function parseReleasesAtomXml(xml: string, repo: string): AtomReleaseEntry[] {
       releaseUrl: releaseInfo.releaseUrl,
       bodyMarkdown,
     });
+  }
+
+  if (blocks.length > 0 && entries.length === 0) {
+    return null;
   }
 
   return entries;
@@ -1159,9 +1460,62 @@ async function fetchExpandedAssetsViaWeb(
   }
 }
 
+type ReleaseTagPageResult =
+  | ({ status: "ok" } & ParsedReleaseTagPage)
+  | { status: "not_found" }
+  | { status: "error" };
+
+async function fetchReleaseTagPageViaWeb(
+  repo: string,
+  tagName: string
+): Promise<ReleaseTagPageResult> {
+  const url = `https://github.com/${repo}/releases/tag/${encodeURIComponent(tagName)}`;
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      cache: "no-store",
+      redirect: "manual",
+      headers: {
+        "User-Agent": WEB_FALLBACK_USER_AGENT,
+        Accept: "text/html",
+      },
+      signal: AbortSignal.timeout(WEB_FALLBACK_TIMEOUT_MS),
+    });
+  } catch {
+    return { status: "error" };
+  }
+
+  if (resp.status === 404) {
+    await resp.body?.cancel().catch(() => {});
+    return { status: "not_found" };
+  }
+
+  if (resp.status < 200 || resp.status >= 300) {
+    await resp.body?.cancel().catch(() => {});
+    return { status: "error" };
+  }
+
+  try {
+    const html = await readResponseTextCapped(resp, MAX_RELEASE_PAGE_BYTES);
+    if (!html) return { status: "error" };
+    return {
+      status: "ok",
+      ...parseReleaseTagPageHtml(html, repo),
+    };
+  } catch {
+    return { status: "error" };
+  }
+}
+
 async function fetchReleasesAtomEntries(
   repo: string
 ): Promise<AtomReleaseEntry[] | null> {
+  const cacheKey = repo.toLowerCase();
+  const cached = getTimedCacheEntry(atomFeedCache, cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   const url = `https://github.com/${repo}/releases.atom`;
   let resp: Response;
   try {
@@ -1186,35 +1540,90 @@ async function fetchReleasesAtomEntries(
   try {
     const xml = await readResponseTextCapped(resp, MAX_ATOM_FEED_BYTES);
     if (!xml) return null;
-    return parseReleasesAtomXml(xml, repo);
+    const parsed = parseReleasesAtomXml(xml, repo);
+    if (!parsed) return null;
+    setTimedCacheEntry(atomFeedCache, cacheKey, parsed);
+    return parsed;
   } catch {
     return null;
   }
 }
 
+type WebFallbackReleaseResult =
+  | { status: "ok"; release: LaterboxRelease }
+  | { status: "excluded" }
+  | { status: "error" };
+
 async function buildWebFallbackRelease(
   repo: string,
   tagName: string,
-  assets: GitHubAssetRaw[]
-): Promise<LaterboxRelease | null> {
-  const atomEntries = await fetchReleasesAtomEntries(repo);
-  const atomEntry = atomEntries?.find((entry) => entry.tagName === tagName) ?? null;
+  assets: GitHubAssetRaw[],
+  options: { requireStableEligibility: boolean }
+): Promise<WebFallbackReleaseResult> {
+  let title: string | null = null;
+  let publishedAt: string | null = null;
+  let bodyMarkdown: string | null = null;
+  let releaseUrl = `https://github.com/${repo}/releases/tag/${encodeURIComponent(tagName)}`;
+
+  if (options.requireStableEligibility) {
+    const tagPage = await fetchReleaseTagPageViaWeb(repo, tagName);
+    if (tagPage.status !== "ok") {
+      return { status: "error" };
+    }
+    if (tagPage.isPrerelease || tagPage.isDraft) {
+      return { status: "excluded" };
+    }
+    title = tagPage.title;
+    publishedAt = tagPage.publishedAt;
+    bodyMarkdown = tagPage.bodyMarkdown;
+
+    if (!title || !publishedAt || !bodyMarkdown) {
+      const atomEntries = await fetchReleasesAtomEntries(repo);
+      const atomEntry = atomEntries?.find((entry) => entry.tagName === tagName) ?? null;
+      if (atomEntry) {
+        title = title || atomEntry.title || null;
+        publishedAt = publishedAt || atomEntry.publishedAt || null;
+        bodyMarkdown = bodyMarkdown || atomEntry.bodyMarkdown || null;
+        releaseUrl = atomEntry.releaseUrl || releaseUrl;
+      }
+    }
+  } else {
+    const atomEntries = await fetchReleasesAtomEntries(repo);
+    const atomEntry = atomEntries?.find((entry) => entry.tagName === tagName) ?? null;
+    if (atomEntry) {
+      title = atomEntry.title || null;
+      publishedAt = atomEntry.publishedAt || null;
+      bodyMarkdown = atomEntry.bodyMarkdown || null;
+      releaseUrl = atomEntry.releaseUrl || releaseUrl;
+    }
+
+    if (!atomEntry || !publishedAt || !bodyMarkdown) {
+      const tagPage = await fetchReleaseTagPageViaWeb(repo, tagName);
+      if (tagPage.status === "ok" && !tagPage.isPrerelease && !tagPage.isDraft) {
+        title = title || tagPage.title;
+        publishedAt = publishedAt || tagPage.publishedAt;
+        bodyMarkdown = bodyMarkdown || tagPage.bodyMarkdown;
+      }
+    }
+  }
 
   const raw: GitHubReleaseRaw = {
     tag_name: tagName,
-    name: atomEntry?.title || `Laterbox ${tagName}`,
-    published_at: atomEntry?.publishedAt || "",
-    html_url:
-      atomEntry?.releaseUrl ||
-      `https://github.com/${repo}/releases/tag/${encodeURIComponent(tagName)}`,
-    body: atomEntry?.bodyMarkdown || "",
+    name: title || `Laterbox ${tagName}`,
+    published_at: publishedAt || "",
+    html_url: releaseUrl,
+    body: bodyMarkdown || "",
     assets,
   };
 
-  const normalized = normalizeGitHubRelease(raw);
-  if (!normalized) return null;
+  const normalizeOptions: NormalizeReleaseOptions = { allowUnknownSize: true };
+  const normalized = normalizeGitHubRelease(raw, {}, normalizeOptions);
+  if (!normalized) {
+    return { status: "error" };
+  }
 
-  return enrichReleaseIfMissingHashes(raw, normalized);
+  const enriched = await enrichReleaseIfMissingHashes(raw, normalized, normalizeOptions);
+  return { status: "ok", release: enriched };
 }
 
 async function fetchLatestReleaseViaWeb(repo: string): Promise<LaterboxRelease | null> {
@@ -1226,18 +1635,22 @@ async function fetchLatestReleaseViaWeb(repo: string): Promise<LaterboxRelease |
     return null;
   }
 
-  return buildWebFallbackRelease(repo, tagName, expanded.assets);
+  const built = await buildWebFallbackRelease(repo, tagName, expanded.assets, {
+    requireStableEligibility: false,
+  });
+  return built.status === "ok" ? built.release : null;
 }
 
 async function enrichReleaseIfMissingHashes(
   raw: GitHubReleaseRaw,
-  release: LaterboxRelease
+  release: LaterboxRelease,
+  options?: NormalizeReleaseOptions
 ): Promise<LaterboxRelease> {
   if (!release.apks.some((a) => !a.sha256) || !raw.assets) {
     return release;
   }
   const extra = await fetchChecksumsFallback(raw.assets);
-  return normalizeGitHubRelease(raw, extra) ?? release;
+  return normalizeGitHubRelease(raw, extra, options) ?? release;
 }
 
 function createCachedLoader<Args extends unknown[], Result>(
@@ -1247,8 +1660,25 @@ function createCachedLoader<Args extends unknown[], Result>(
   tags: string[]
 ): (...args: Args) => Promise<Result> {
   let cachedFn: ((...args: Args) => Promise<Result>) | null | undefined;
+  let lastOverride: CacheLoaderWrapper | null = null;
+  let overrideCachedFn: ((...args: Args) => Promise<Result>) | null = null;
 
   return async (...args: Args): Promise<Result> => {
+    if (cacheLoaderWrapperOverride) {
+      if (cacheLoaderWrapperOverride !== lastOverride || !overrideCachedFn) {
+        lastOverride = cacheLoaderWrapperOverride;
+        overrideCachedFn = cacheLoaderWrapperOverride(
+          fn,
+          keyParts,
+          revalidateSeconds,
+          tags
+        );
+      }
+      return overrideCachedFn(...args);
+    }
+    lastOverride = null;
+    overrideCachedFn = null;
+
     if (cachedFn === undefined) {
       try {
         const { unstable_cache } = await import("next/cache");
@@ -1300,84 +1730,67 @@ function toFailureResult(repo: string, err: unknown): {
   };
 }
 
-async function fetchLatestReleaseUncached(
+async function pickLatestFromReleaseList(
+  rawList: GitHubReleaseRaw[]
+): Promise<LaterboxRelease | null> {
+  const candidates: Array<{ raw: GitHubReleaseRaw; release: LaterboxRelease }> = [];
+  for (const item of rawList) {
+    const rel = normalizeGitHubRelease(item);
+    if (rel) candidates.push({ raw: item, release: rel });
+  }
+  candidates.sort((a, b) => compareSemverDesc(a.release.tagName, b.release.tagName));
+  if (candidates.length === 0) {
+    return null;
+  }
+  const winner = candidates[0];
+  return enrichReleaseIfMissingHashes(winner.raw, winner.release);
+}
+
+async function fetchLatestReleasePrimaryUncached(
   repo: string
 ): Promise<Extract<LatestReleaseResult, { ok: true }>> {
-  let latestRaw: GitHubReleaseRaw | null = null;
+  let latestRaw: GitHubReleaseRaw;
   try {
     const res = await fetchGitHubJson<GitHubReleaseRaw>(
       `https://api.github.com/repos/${repo}/releases/latest`,
       repo,
-      "No published stable release was found."
+      "No published stable release was found.",
+      { validate: isGitHubReleaseObject }
     );
     latestRaw = res.data;
   } catch (err) {
     if (err instanceof ReleaseFetchFailure && err.kind === "not_found") {
       return { ok: true, repo, latest: null };
     }
-    if (isFallbackEligibleFailure(err)) {
-      const webLatest = await fetchLatestReleaseViaWeb(repo);
-      if (webLatest) {
-        return { ok: true, repo, latest: webLatest };
-      }
-    }
     throw err;
   }
 
-  if (latestRaw) {
-    const normalized = normalizeGitHubRelease(latestRaw);
-    if (normalized) {
-      return {
-        ok: true,
-        repo,
-        latest: await enrichReleaseIfMissingHashes(latestRaw, normalized),
-      };
-    }
+  const normalized = normalizeGitHubRelease(latestRaw);
+  if (normalized) {
+    return {
+      ok: true,
+      repo,
+      latest: await enrichReleaseIfMissingHashes(latestRaw, normalized),
+    };
   }
 
   // Fallback when /releases/latest points to a release without valid APK assets
-  let listRes: { data: unknown; linkHeader: string | null };
-  try {
-    listRes = await fetchGitHubJson<unknown>(
-      `https://api.github.com/repos/${repo}/releases?per_page=10&page=1`,
-      repo,
-      "The release repository could not be found."
-    );
-  } catch (err) {
-    if (isFallbackEligibleFailure(err)) {
-      const webLatest = await fetchLatestReleaseViaWeb(repo);
-      if (webLatest) {
-        return { ok: true, repo, latest: webLatest };
-      }
-    }
-    throw err;
-  }
+  const listRes = await fetchGitHubJson<GitHubReleaseRaw[]>(
+    `https://api.github.com/repos/${repo}/releases?per_page=10&page=1`,
+    repo,
+    "The release repository could not be found.",
+    { validate: isGitHubReleaseList }
+  );
 
-  if (!Array.isArray(listRes.data)) {
-    throw new ReleaseFetchFailure(repo, "invalid", "Release feed returned an unexpected format.");
-  }
-
-  const candidates: Array<{ raw: GitHubReleaseRaw; release: LaterboxRelease }> = [];
-  for (const item of listRes.data as GitHubReleaseRaw[]) {
-    const rel = normalizeGitHubRelease(item);
-    if (rel) candidates.push({ raw: item, release: rel });
-  }
-  candidates.sort((a, b) => compareSemverDesc(a.release.tagName, b.release.tagName));
-
-  if (candidates.length === 0) {
-    return { ok: true, repo, latest: null };
-  }
-
-  const winner = candidates[0];
   return {
     ok: true,
     repo,
-    latest: await enrichReleaseIfMissingHashes(winner.raw, winner.release),
+    latest: await pickLatestFromReleaseList(listRes.data),
   };
 }
 
 const getCachedLatestRelease = createCachedLoader(
-  fetchLatestReleaseUncached,
+  fetchLatestReleasePrimaryUncached,
   ["laterbox-latest-release-v1"],
   300,
   ["laterbox-releases", "laterbox-latest-release"]
@@ -1388,26 +1801,119 @@ export async function fetchLatestRelease(): Promise<LatestReleaseResult> {
   try {
     return await getCachedLatestRelease(repo);
   } catch (err) {
+    if (!isFallbackEligibleFailure(err)) {
+      return toFailureResult(repo, err);
+    }
+
+    const latestLkg = await readStaleGitHubJson<GitHubReleaseRaw>(
+      `https://api.github.com/repos/${repo}/releases/latest`,
+      repo
+    );
+    if (latestLkg && isGitHubReleaseObject(latestLkg.data)) {
+      const normalized = normalizeGitHubRelease(latestLkg.data);
+      if (normalized) {
+        return {
+          ok: true,
+          repo,
+          latest: await enrichReleaseIfMissingHashes(latestLkg.data, normalized),
+        };
+      }
+    }
+
+    const listLkg = await readStaleGitHubJson<GitHubReleaseRaw[]>(
+      `https://api.github.com/repos/${repo}/releases?per_page=10&page=1`,
+      repo
+    );
+    if (listLkg && isGitHubReleaseList(listLkg.data)) {
+      const candidate = await pickLatestFromReleaseList(listLkg.data);
+      if (candidate) {
+        return { ok: true, repo, latest: candidate };
+      }
+    }
+
+    const webCacheKey = `latest:${repo.toLowerCase()}`;
+    const cachedWeb = getTimedCacheEntry(webFallbackCache, webCacheKey) as
+      | LaterboxRelease
+      | undefined;
+    if (cachedWeb) {
+      return { ok: true, repo, latest: cachedWeb };
+    }
+
+    const webLatest = await fetchLatestReleaseViaWeb(repo);
+    if (webLatest) {
+      setTimedCacheEntry(webFallbackCache, webCacheKey, webLatest);
+      return { ok: true, repo, latest: webLatest };
+    }
+
     return toFailureResult(repo, err);
   }
 }
 
-async function fetchSingleReleaseUncached(
+async function fetchSingleReleasePrimaryUncached(
   repo: string,
   tag: string
 ): Promise<LaterboxRelease> {
-  let raw: GitHubReleaseRaw;
-  try {
-    const res = await fetchGitHubJson<GitHubReleaseRaw>(
-      `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`,
+  const res = await fetchGitHubJson<GitHubReleaseRaw>(
+    `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`,
+    repo,
+    `Release ${tag} was not found.`,
+    { validate: isGitHubReleaseObject }
+  );
+
+  const normalized = normalizeGitHubRelease(res.data);
+  if (!normalized) {
+    throw new ReleaseFetchFailure(
       repo,
-      `Release ${tag} was not found.`
+      "not_found",
+      `Release ${tag} was not found.`,
+      false
     );
-    raw = res.data;
+  }
+
+  return enrichReleaseIfMissingHashes(res.data, normalized);
+}
+
+const getCachedSingleRelease = createCachedLoader(
+  fetchSingleReleasePrimaryUncached,
+  ["laterbox-release-by-tag-v1"],
+  300,
+  ["laterbox-releases"]
+);
+
+async function loadSingleReleaseWithFallback(
+  repo: string,
+  tag: string
+): Promise<LaterboxRelease> {
+  try {
+    return await getCachedSingleRelease(repo, tag);
   } catch (err) {
     if (!isFallbackEligibleFailure(err)) {
       throw err;
     }
+
+    const tagUrl = `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;
+    const lkg = await readStaleGitHubJson<GitHubReleaseRaw>(tagUrl, repo);
+    if (lkg && isGitHubReleaseObject(lkg.data)) {
+      const normalized = normalizeGitHubRelease(lkg.data);
+      if (!normalized) {
+        throw new ReleaseFetchFailure(
+          repo,
+          "not_found",
+          `Release ${tag} was not found.`,
+          false
+        );
+      }
+      return enrichReleaseIfMissingHashes(lkg.data, normalized);
+    }
+
+    const webCacheKey = `release:${repo.toLowerCase()}:${tag}`;
+    const cachedWeb = getTimedCacheEntry(webFallbackCache, webCacheKey) as
+      | LaterboxRelease
+      | undefined;
+    if (cachedWeb) {
+      return cachedWeb;
+    }
+
     const expanded = await fetchExpandedAssetsViaWeb(repo, tag);
     if (expanded.status === "not_found") {
       if (err.kind === "rate_limited") {
@@ -1420,11 +1926,14 @@ async function fetchSingleReleaseUncached(
       }
       throw err;
     }
-    if (expanded.status !== "ok") {
+    if (expanded.status !== "ok" || expanded.assets.length === 0) {
       throw err;
     }
-    const webRelease = await buildWebFallbackRelease(repo, tag, expanded.assets);
-    if (!webRelease) {
+
+    const built = await buildWebFallbackRelease(repo, tag, expanded.assets, {
+      requireStableEligibility: true,
+    });
+    if (built.status === "excluded") {
       throw new ReleaseFetchFailure(
         repo,
         "not_found",
@@ -1432,28 +1941,14 @@ async function fetchSingleReleaseUncached(
         false
       );
     }
-    return webRelease;
-  }
+    if (built.status !== "ok") {
+      throw err;
+    }
 
-  const normalized = normalizeGitHubRelease(raw);
-  if (!normalized) {
-    throw new ReleaseFetchFailure(
-      repo,
-      "not_found",
-      `Release ${tag} was not found.`,
-      false
-    );
+    setTimedCacheEntry(webFallbackCache, webCacheKey, built.release);
+    return built.release;
   }
-
-  return enrichReleaseIfMissingHashes(raw, normalized);
 }
-
-const getCachedSingleRelease = createCachedLoader(
-  fetchSingleReleaseUncached,
-  ["laterbox-release-by-tag-v1"],
-  300,
-  ["laterbox-releases"]
-);
 
 async function loadReleaseWithFallback(
   repo: string,
@@ -1461,7 +1956,7 @@ async function loadReleaseWithFallback(
   fallbackTag: string | null
 ): Promise<LaterboxRelease> {
   try {
-    return await getCachedSingleRelease(repo, exactTag);
+    return await loadSingleReleaseWithFallback(repo, exactTag);
   } catch (err) {
     if (
       fallbackTag &&
@@ -1469,7 +1964,7 @@ async function loadReleaseWithFallback(
       err.kind === "not_found" &&
       err.httpNotFound
     ) {
-      return getCachedSingleRelease(repo, fallbackTag);
+      return loadSingleReleaseWithFallback(repo, fallbackTag);
     }
     throw err;
   }
@@ -1511,53 +2006,15 @@ export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseRe
   }
 }
 
-async function fetchChangelogPageUncached(
+function buildChangelogPageFromRawList(
   repo: string,
   page: number,
-  pageSize: number
-): Promise<Extract<ChangelogPageResult, { ok: true }>> {
-  let rawList: unknown;
-  let linkHeader: string | null;
-  try {
-    const res = await fetchGitHubJson<unknown>(
-      `https://api.github.com/repos/${repo}/releases?per_page=${pageSize}&page=${page}`,
-      repo,
-      "The release repository could not be found."
-    );
-    rawList = res.data;
-    linkHeader = res.linkHeader;
-  } catch (err) {
-    if (!isFallbackEligibleFailure(err)) {
-      throw err;
-    }
-    const atomEntries = await fetchReleasesAtomEntries(repo);
-    if (atomEntries === null) {
-      throw err;
-    }
-    const allSummaries = atomEntries
-      .map(atomEntryToSummary)
-      .sort((a, b) => compareSemverDesc(a.tagName, b.tagName));
-    const totalPages = Math.max(1, Math.ceil(allSummaries.length / pageSize));
-    const start = (page - 1) * pageSize;
-    const releases = allSummaries.slice(start, start + pageSize);
-    return {
-      ok: true,
-      repo,
-      page,
-      pageSize,
-      releases,
-      hasNextPage: start + pageSize < allSummaries.length,
-      hasPrevPage: page > 1,
-      totalPages,
-    };
-  }
-
-  if (!Array.isArray(rawList)) {
-    throw new ReleaseFetchFailure(repo, "invalid", "Release feed returned an unexpected format.");
-  }
-
+  pageSize: number,
+  rawList: GitHubReleaseRaw[],
+  linkHeader: string | null
+): Extract<ChangelogPageResult, { ok: true }> {
   const releases: LaterboxReleaseSummary[] = [];
-  for (const item of rawList as GitHubReleaseRaw[]) {
+  for (const item of rawList) {
     const summary = normalizeGitHubReleaseSummary(item);
     if (summary) releases.push(summary);
   }
@@ -1577,8 +2034,22 @@ async function fetchChangelogPageUncached(
   };
 }
 
+async function fetchChangelogPagePrimaryUncached(
+  repo: string,
+  page: number,
+  pageSize: number
+): Promise<Extract<ChangelogPageResult, { ok: true }>> {
+  const res = await fetchGitHubJson<GitHubReleaseRaw[]>(
+    `https://api.github.com/repos/${repo}/releases?per_page=${pageSize}&page=${page}`,
+    repo,
+    "The release repository could not be found.",
+    { validate: isGitHubReleaseList }
+  );
+  return buildChangelogPageFromRawList(repo, page, pageSize, res.data, res.linkHeader);
+}
+
 const getCachedChangelogPage = createCachedLoader(
-  fetchChangelogPageUncached,
+  fetchChangelogPagePrimaryUncached,
   ["laterbox-changelog-page-v1"],
   300,
   ["laterbox-releases"]
@@ -1595,45 +2066,67 @@ export async function fetchChangelogPage(
   try {
     return await getCachedChangelogPage(repo, safePage, safePageSize);
   } catch (err) {
-    return toFailureResult(repo, err);
+    if (!isFallbackEligibleFailure(err)) {
+      return toFailureResult(repo, err);
+    }
+
+    const listUrl = `https://api.github.com/repos/${repo}/releases?per_page=${safePageSize}&page=${safePage}`;
+    const lkg = await readStaleGitHubJson<GitHubReleaseRaw[]>(listUrl, repo);
+    if (lkg && isGitHubReleaseList(lkg.data)) {
+      return buildChangelogPageFromRawList(
+        repo,
+        safePage,
+        safePageSize,
+        lkg.data,
+        lkg.linkHeader
+      );
+    }
+
+    // Atom only contains the ~10 most recent entries; never fabricate page > 1
+    // or claim a known full-archive totalPages count.
+    if (safePage > 1) {
+      return toFailureResult(repo, err);
+    }
+
+    const webCacheKey = `changelog:${repo.toLowerCase()}:p1:${safePageSize}`;
+    const cachedWeb = getTimedCacheEntry(webFallbackCache, webCacheKey) as
+      | Extract<ChangelogPageResult, { ok: true }>
+      | undefined;
+    if (cachedWeb) {
+      return cachedWeb;
+    }
+
+    const atomEntries = await fetchReleasesAtomEntries(repo);
+    if (atomEntries === null) {
+      return toFailureResult(repo, err);
+    }
+
+    const releases = atomEntries
+      .filter((entry) => !isLikelyPrereleaseOrDebugTag(entry.tagName))
+      .map(atomEntryToSummary)
+      .sort((a, b) => compareSemverDesc(a.tagName, b.tagName))
+      .slice(0, safePageSize);
+
+    const result: Extract<ChangelogPageResult, { ok: true }> = {
+      ok: true,
+      repo,
+      page: 1,
+      pageSize: safePageSize,
+      releases,
+      hasNextPage: false,
+      hasPrevPage: false,
+      totalPages: null,
+    };
+    setTimedCacheEntry(webFallbackCache, webCacheKey, result);
+    return result;
   }
 }
 
-async function fetchSitemapReleaseEntriesUncached(
-  repo: string,
-  limit: number
-): Promise<SitemapReleaseEntry[]> {
-  let rawList: unknown;
-  try {
-    const res = await fetchGitHubJson<unknown>(
-      `https://api.github.com/repos/${repo}/releases?per_page=${limit}&page=1`,
-      repo,
-      "The release repository could not be found."
-    );
-    rawList = res.data;
-  } catch (err) {
-    if (!isFallbackEligibleFailure(err)) {
-      throw err;
-    }
-    const atomEntries = await fetchReleasesAtomEntries(repo);
-    if (atomEntries === null) {
-      throw err;
-    }
-    return atomEntries
-      .map((entry) => ({
-        tagName: entry.tagName,
-        publishedAt: entry.publishedAt,
-      }))
-      .sort((a, b) => compareSemverDesc(a.tagName, b.tagName))
-      .slice(0, limit);
-  }
-
-  if (!Array.isArray(rawList)) {
-    return [];
-  }
-
+function buildSitemapEntriesFromRawList(
+  rawList: GitHubReleaseRaw[]
+): SitemapReleaseEntry[] {
   const entries: SitemapReleaseEntry[] = [];
-  for (const item of rawList as GitHubReleaseRaw[]) {
+  for (const item of rawList) {
     const summary = normalizeGitHubReleaseSummary(item);
     if (summary) {
       entries.push({
@@ -1645,8 +2138,21 @@ async function fetchSitemapReleaseEntriesUncached(
   return entries.sort((a, b) => compareSemverDesc(a.tagName, b.tagName));
 }
 
+async function fetchSitemapReleaseEntriesPrimaryUncached(
+  repo: string,
+  limit: number
+): Promise<SitemapReleaseEntry[]> {
+  const res = await fetchGitHubJson<GitHubReleaseRaw[]>(
+    `https://api.github.com/repos/${repo}/releases?per_page=${limit}&page=1`,
+    repo,
+    "The release repository could not be found.",
+    { validate: isGitHubReleaseList }
+  );
+  return buildSitemapEntriesFromRawList(res.data);
+}
+
 const getCachedSitemapEntries = createCachedLoader(
-  fetchSitemapReleaseEntriesUncached,
+  fetchSitemapReleaseEntriesPrimaryUncached,
   ["laterbox-sitemap-releases-v1"],
   3600,
   ["laterbox-releases"]
@@ -1660,8 +2166,41 @@ export async function fetchSitemapReleaseEntries(
 
   try {
     return await getCachedSitemapEntries(repo, safeLimit);
-  } catch {
-    return [];
+  } catch (err) {
+    if (!isFallbackEligibleFailure(err)) {
+      return [];
+    }
+
+    const listUrl = `https://api.github.com/repos/${repo}/releases?per_page=${safeLimit}&page=1`;
+    const lkg = await readStaleGitHubJson<GitHubReleaseRaw[]>(listUrl, repo);
+    if (lkg && isGitHubReleaseList(lkg.data)) {
+      return buildSitemapEntriesFromRawList(lkg.data);
+    }
+
+    const webCacheKey = `sitemap:${repo.toLowerCase()}:${safeLimit}`;
+    const cachedWeb = getTimedCacheEntry(webFallbackCache, webCacheKey) as
+      | SitemapReleaseEntry[]
+      | undefined;
+    if (cachedWeb) {
+      return cachedWeb;
+    }
+
+    const atomEntries = await fetchReleasesAtomEntries(repo);
+    if (atomEntries === null) {
+      return [];
+    }
+
+    const entries = atomEntries
+      .filter((entry) => !isLikelyPrereleaseOrDebugTag(entry.tagName))
+      .map((entry) => ({
+        tagName: entry.tagName,
+        publishedAt: entry.publishedAt,
+      }))
+      .sort((a, b) => compareSemverDesc(a.tagName, b.tagName))
+      .slice(0, safeLimit);
+
+    setTimedCacheEntry(webFallbackCache, webCacheKey, entries);
+    return entries;
   }
 }
 
