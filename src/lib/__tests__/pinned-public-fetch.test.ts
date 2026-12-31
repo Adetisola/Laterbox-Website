@@ -598,34 +598,40 @@ test("fetchPinnedPublicUrl clamps attempt timeouts to remaining budget and abort
   // 2. Headers arriving when deadlineMs - Date.now() <= 0 must abort immediately without granting 1ms
   const realDateNow = Date.now;
   let fakeNow = realDateNow();
-  Date.now = () => fakeNow;
+  const timeoutMs = 100;
+  const deadlineMs = fakeNow + timeoutMs;
+  const lateTimerDelays: number[] = [];
 
-  let bodyTimer: ReturnType<typeof setTimeout> | undefined;
   const lateHeaderServer = http.createServer((_req, res) => {
-    fakeNow += 500;
+    fakeNow = deadlineMs;
     res.writeHead(200, { "Content-Type": "text/plain" });
-    res.write("late-");
-    bodyTimer = realSetTimeout(() => {
-      res.end("body");
-    }, 200);
+    res.end("late-body");
   });
   await new Promise<void>((resolve) => lateHeaderServer.listen(0, "127.0.0.1", resolve));
   const latePort = (lateHeaderServer.address() as AddressInfo).port;
 
   try {
+    Date.now = () => fakeNow;
+    globalThis.setTimeout = ((fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      if (fakeNow >= deadlineMs && typeof delay === "number") lateTimerDelays.push(delay);
+      return realSetTimeout(fn, delay, ...args);
+    }) as typeof setTimeout;
+
     const res = await fetchPinnedPublicUrl(`http://past-deadline.example:${latePort}/poster.jpg`, {
       validateUrl: (raw) => new URL(raw),
       maxRedirects: 0,
-      timeoutMs: 100,
+      timeoutMs,
       maxBytes: 1024,
       truncateAtMaxBytes: false,
       lookupAll: async () => [{ address: "127.0.0.1", family: 4 }],
       isBlockedIp: () => false,
     });
+    assert.equal(fakeNow, deadlineMs, "The server should send the response at the deadline");
+    assert.deepEqual(lateTimerDelays, [], "No body timer should be scheduled at the deadline");
     assert.equal(res, null);
   } finally {
     Date.now = realDateNow;
-    if (bodyTimer) clearTimeout(bodyTimer);
+    globalThis.setTimeout = realSetTimeout;
     lateHeaderServer.closeAllConnections();
     await new Promise<void>((resolve) => lateHeaderServer.close(() => resolve()));
   }

@@ -309,6 +309,7 @@ function executePinnedHop(
     }, connectTimeoutMs);
 
     req.on("upgrade", (_res, socket) => {
+      socket.on("error", () => {});
       socket.destroy();
       const err = new Error("Upstream protocol upgrade is not supported") as NodeJS.ErrnoException;
       err.code = "ECONNRESET";

@@ -8,14 +8,22 @@ const SAFE_PARTY_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 export function InstallingPartyBanner() {
   const searchParams = useSearchParams();
-  const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  const rawToken = searchParams.get("party")?.trim() ?? "";
+  const validToken = SAFE_PARTY_TOKEN_RE.test(rawToken) ? rawToken : null;
+
+  if (!validToken) {
+    return null;
+  }
+
+  return <PartyInviteBanner key={validToken} validToken={validToken} />;
+}
+
+function PartyInviteBanner({ validToken }: { validToken: string }) {
+  const [copied, setCopied] = useState(false);
   const resetTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const copyAttemptRef = useRef(0);
   const copyButtonRef = useRef<HTMLButtonElement>(null);
-
-  const rawToken = searchParams.get("party")?.trim() ?? "";
-  const validToken = SAFE_PARTY_TOKEN_RE.test(rawToken) ? rawToken : null;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -29,25 +37,11 @@ export function InstallingPartyBanner() {
     };
   }, []);
 
-  useEffect(() => {
-    copyAttemptRef.current += 1;
-    if (resetTimerRef.current !== null) {
-      window.clearTimeout(resetTimerRef.current);
-      resetTimerRef.current = null;
-    }
-  }, [validToken]);
-
-  if (!validToken) {
-    return null;
-  }
-
-  const copied = copiedToken === validToken;
   const partyHref = `/party/${encodeURIComponent(validToken)}`;
   const shareUrl = `https://laterbox.xyz${partyHref}`;
 
   async function handleCopy() {
     const attemptId = ++copyAttemptRef.current;
-    const tokenAtStart = validToken;
     const urlToCopy = shareUrl;
     let ok = false;
     try {
@@ -105,14 +99,14 @@ export function InstallingPartyBanner() {
       resetTimerRef.current = null;
     }
 
-    setCopiedToken(ok ? tokenAtStart : null);
+    setCopied(ok);
     if (ok) {
       resetTimerRef.current = window.setTimeout(() => {
         if (!mountedRef.current || copyAttemptRef.current !== attemptId) {
           return;
         }
         resetTimerRef.current = null;
-        setCopiedToken((current) => (current === tokenAtStart ? null : current));
+        setCopied(false);
       }, 2000);
     }
   }
