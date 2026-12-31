@@ -74,7 +74,19 @@ import {
   LATEST_PUBLISHED_FALLBACK,
   REMOTE_CONFIG_MIN_ANDROID_VERSION_CODE,
 } from "@/lib/control-centre/compatibility";
-import { areConfigsEqual, getDirtySections } from "@/lib/control-centre/editing-state";
+import {
+  isPlainJsonRecord,
+  parseAdminClientJsonResponse,
+} from "@/lib/control-centre/bff-helpers";
+import {
+  areConfigsEqual,
+  getDirtySections,
+  rebaseConfigDraft,
+  resolveDiscardBackDelta,
+  resolvePublishExpectedBaseRevision,
+  shouldApplyValidationCatchOutcome,
+  shouldReplaceDraftOnWorkspaceLoad,
+} from "@/lib/control-centre/editing-state";
 import {
   buildPublishSafeConfigPayload,
   isFestiveBackendSupported,
@@ -271,28 +283,38 @@ class AdminApiError extends Error {
   }
 }
 
-async function adminFetch<T>(path: string, init?: RequestInit): Promise<T> {
+async function adminFetch<T>(
+  path: string,
+  init?: RequestInit & { allowEmpty?: boolean }
+): Promise<T> {
+  const { allowEmpty, ...fetchInit } = init ?? {};
   const res = await fetch(`/api/admin/${path}`, {
-    ...init,
+    ...fetchInit,
     headers: {
       "Content-Type": "application/json",
-      ...(init?.headers || {}),
+      ...(fetchInit.headers || {}),
     },
     cache: "no-store",
   });
   const text = await res.text();
-  let data: unknown = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = text;
-  }
   if (!res.ok) {
+    let errData: unknown = text;
+    try {
+      errData = text ? JSON.parse(text) : {};
+    } catch {
+      errData = text;
+    }
     throw new AdminApiError(
-      normalizeAdminApiError(res.status, data, undefined, res.headers.get("retry-after"))
+      normalizeAdminApiError(res.status, errData, undefined, res.headers.get("retry-after"))
     );
   }
-  return data as T;
+  const parsed = parseAdminClientJsonResponse(res.status, text, { allowEmpty });
+  if (!parsed.ok) {
+    throw new AdminApiError(
+      normalizeAdminApiError(502, { detail: parsed.detail })
+    );
+  }
+  return parsed.data as T;
 }
 
 export function ControlCentreShell({
@@ -326,6 +348,7 @@ export function ControlCentreShell({
   const [catalog, setCatalog] = useState<CapabilitiesCatalog | null>(null);
   const [published, setPublished] = useState<PublishedConfigRecord | null>(null);
   const [draftConfig, setDraftConfig] = useState<ConfigPayload | null>(null);
+  const [draftBaseRevision, setDraftBaseRevision] = useState<number | null>(null);
   const [revisions, setRevisions] = useState<RevisionRecord[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEventRecord[]>([]);
   const [releases, setReleases] = useState<ReleaseCatalogueEntry[]>([]);
@@ -411,6 +434,27 @@ export function ControlCentreShell({
     [published, draftConfig]
   );
 
+  const hasRevisionConflict = Boolean(
+    published &&
+      draftConfig &&
+      draftBaseRevision !== null &&
+      draftBaseRevision !== published.revision
+  );
+
+  const publishedRef = useRef<PublishedConfigRecord | null>(null);
+  const draftConfigRef = useRef<ConfigPayload | null>(null);
+  const draftBaseRevisionRef = useRef<number | null>(null);
+  const draftBaseConfigRef = useRef<ConfigPayload | null>(null);
+  const validationReqSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    publishedRef.current = published;
+  }, [published]);
+
+  useEffect(() => {
+    draftConfigRef.current = draftConfig;
+  }, [draftConfig]);
+
   // Align background polling (>10m) with the backend 600s overview cache TTL to prevent cache-miss thrashing.
   const ANALYTICS_POLL_INTERVAL_MS = 660_000;
   const STATUS_POLL_INTERVAL_MS = 300_000;
@@ -422,6 +466,9 @@ export function ControlCentreShell({
   const workspaceReqSeqRef = useRef<number>(0);
   const workspaceAbortRef = useRef<AbortController | null>(null);
   const openPublishInFlightRef = useRef<boolean>(false);
+  const backGuardActiveRef = useRef(false);
+  const pendingBackBypassRef = useRef<{ expiresAt: number } | null>(null);
+  const draftVersionRef = useRef(0);
   const watchRetentionMinCohortRef = useRef<number | undefined>(undefined);
   const analyticsReqSeqRef = useRef<number>(0);
   const analyticsAbortRef = useRef<AbortController | null>(null);
@@ -476,7 +523,14 @@ export function ControlCentreShell({
     eiReqSeqRef.current += 1;
     eiAbortRef.current?.abort();
     eiAbortRef.current = null;
+    validationReqSeqRef.current += 1;
     openPublishInFlightRef.current = false;
+    pendingBackBypassRef.current = null;
+    backGuardActiveRef.current = false;
+    publishedRef.current = null;
+    draftConfigRef.current = null;
+    draftBaseRevisionRef.current = null;
+    draftBaseConfigRef.current = null;
     pollBackoffRef.current = {};
     lastAnalyticsFetchAtRef.current = 0;
     lastTrafficFetchAtRef.current = 0;
@@ -494,6 +548,7 @@ export function ControlCentreShell({
     setOverview(null);
     setPublished(null);
     setDraftConfig(null);
+    setDraftBaseRevision(null);
     setRevisions([]);
     setAuditEvents([]);
     setAnalyticsData(null);
@@ -1035,9 +1090,19 @@ export function ControlCentreShell({
   }, [principalUid, catalogSyncing, loadEiOverview, clearSessionAndWorkspace]);
 
   const loadWorkspace = useCallback(
-    async (withSpinner = false, options?: { silentAuthProbe?: boolean }) => {
+    async (
+      withSpinner = false,
+      options?: { silentAuthProbe?: boolean; discardLocalDraft?: boolean }
+    ) => {
       workspaceAbortRef.current?.abort();
       const seq = ++workspaceReqSeqRef.current;
+      const startDraftVersion = draftVersionRef.current;
+      const startDraft = draftConfigRef.current;
+      const startPublished = publishedRef.current;
+      const wasDirtyAtStart = Boolean(
+        startPublished && startDraft && !areConfigsEqual(startPublished.config, startDraft)
+      );
+      const discardLocalDraft = Boolean(options?.discardLocalDraft);
       const controller = new AbortController();
       workspaceAbortRef.current = controller;
       const signal = controller.signal;
@@ -1117,11 +1182,41 @@ export function ControlCentreShell({
           }
         }
 
+        const shouldReplaceDraft = shouldReplaceDraftOnWorkspaceLoad({
+          startDraftVersion,
+          currentDraftVersion: draftVersionRef.current,
+          hasExistingDraft: Boolean(draftConfigRef.current),
+          wasDirtyAtStart,
+          discardLocalDraft,
+        });
+        const prevPublished = publishedRef.current;
+        const preserveDraftConflict =
+          Boolean(pubValue) &&
+          !shouldReplaceDraft &&
+          draftBaseRevisionRef.current !== null &&
+          draftBaseRevisionRef.current !== pubValue!.revision;
+
         setUsingStaleWorkspace(usedStaleFallback);
         if (ovValue) setOverview(ovValue);
         if (pubValue) {
           setPublished(pubValue);
-          setDraftConfig(structuredClone(pubValue.config));
+          publishedRef.current = pubValue;
+          if (shouldReplaceDraft) {
+            const nextDraft = structuredClone(pubValue.config);
+            draftVersionRef.current += 1;
+            setDraftConfig(nextDraft);
+            draftConfigRef.current = nextDraft;
+            setDraftBaseRevision(pubValue.revision);
+            draftBaseRevisionRef.current = pubValue.revision;
+            draftBaseConfigRef.current = structuredClone(pubValue.config);
+          } else if (
+            draftBaseRevisionRef.current === null &&
+            prevPublished
+          ) {
+            setDraftBaseRevision(prevPublished.revision);
+            draftBaseRevisionRef.current = prevPublished.revision;
+            draftBaseConfigRef.current = structuredClone(prevPublished.config);
+          }
         }
         setCheckingAuth(false);
         setLoadingWorkspace(false);
@@ -1176,13 +1271,28 @@ export function ControlCentreShell({
               ? `${normalized.message} Non-Firestore tools remain available; publishing and rollback are disabled until Firestore recovers.`
               : normalized.message,
           });
-        } else {
+        } else if (
+          preserveDraftConflict ||
+          (pubValue &&
+            !shouldReplaceDraft &&
+            draftBaseRevisionRef.current !== null &&
+            draftBaseRevisionRef.current !== pubValue.revision)
+        ) {
+          setBannerMessage({
+            kind: "warning",
+            title: "Live settings changed while you were editing",
+            text: `Another administrator (${pubValue?.publishedByEmail || "team member"}) published newer settings while you were editing. Your local edits were preserved — rebase onto the latest revision or discard and reload before publishing.`,
+            showReload: true,
+          });
+        } else if (shouldReplaceDraft) {
           setValidationErrors([]);
           setValidationResult(null);
           setBannerMessage(null);
         }
-        setPendingLeaveTarget(null);
-        setPendingSectionAfterPublish(null);
+        if (shouldReplaceDraft) {
+          setPendingLeaveTarget(null);
+          setPendingSectionAfterPublish(null);
+        }
         setAuthError(null);
       } catch (err) {
         if (seq !== workspaceReqSeqRef.current || signal.aborted) return;
@@ -1456,10 +1566,6 @@ export function ControlCentreShell({
   }, [dirty]);
 
   // Intercept browser Back navigation when there are unpublished local changes
-  const backGuardActiveRef = React.useRef(false);
-  const allowNextPopRef = React.useRef(false);
-  const draftVersionRef = React.useRef(0);
-
   useEffect(() => {
     const alreadyGuarded = Boolean(window.history.state?.laterboxUnsavedGuard);
     if (dirty && !backGuardActiveRef.current) {
@@ -1474,10 +1580,13 @@ export function ControlCentreShell({
 
   useEffect(() => {
     const onPopState = () => {
-      if (allowNextPopRef.current) {
-        allowNextPopRef.current = false;
-        backGuardActiveRef.current = false;
-        return;
+      const pendingBypass = pendingBackBypassRef.current;
+      if (pendingBypass) {
+        pendingBackBypassRef.current = null;
+        if (Date.now() <= pendingBypass.expiresAt) {
+          backGuardActiveRef.current = false;
+          return;
+        }
       }
       if (!dirty) {
         backGuardActiveRef.current = false;
@@ -1508,7 +1617,13 @@ export function ControlCentreShell({
   }, [validationErrors]);
 
   function updateDraft(mutator: (prev: ConfigPayload) => ConfigPayload) {
+    pendingBackBypassRef.current = null;
     draftVersionRef.current += 1;
+    if (draftBaseRevisionRef.current === null && publishedRef.current) {
+      setDraftBaseRevision(publishedRef.current.revision);
+      draftBaseRevisionRef.current = publishedRef.current.revision;
+      draftBaseConfigRef.current = structuredClone(publishedRef.current.config);
+    }
     setDraftConfig((prev) => {
       if (!prev) return prev;
       return mutator(structuredClone(prev));
@@ -1518,6 +1633,7 @@ export function ControlCentreShell({
   }
 
   function requestSectionChange(nextSection: AdminSectionId) {
+    pendingBackBypassRef.current = null;
     setMobileNavOpen(false);
     if (nextSection === activeSection) return;
     if (dirty) {
@@ -1527,22 +1643,87 @@ export function ControlCentreShell({
     setActiveSection(nextSection);
   }
 
+  function handleRebaseDraftOntoLive() {
+    const livePub = publishedRef.current;
+    const currentDraft = draftConfigRef.current;
+    if (!livePub || !currentDraft) return;
+    const baseConfig = draftBaseConfigRef.current ?? livePub.config;
+    const { rebased, conflicts } = rebaseConfigDraft(
+      baseConfig,
+      currentDraft,
+      livePub.config
+    );
+    pendingBackBypassRef.current = null;
+    draftVersionRef.current += 1;
+    setDraftConfig(rebased);
+    draftConfigRef.current = rebased;
+    setDraftBaseRevision(livePub.revision);
+    draftBaseRevisionRef.current = livePub.revision;
+    draftBaseConfigRef.current = structuredClone(livePub.config);
+    setValidationErrors([]);
+    setValidationResult(null);
+    if (conflicts.length > 0) {
+      setBannerMessage({
+        kind: "warning",
+        title: "Draft rebased with overlapping edits to review",
+        text: `Unrelated live changes were preserved. Your local values were kept for: ${conflicts.join(", ")}. Review them before publishing.`,
+      });
+    } else {
+      setBannerMessage({
+        kind: "info",
+        title: "Draft rebased onto latest live settings",
+        text: "Unrelated live changes were preserved alongside your local edits. Review and publish when ready.",
+      });
+    }
+  }
+
   function handleDiscardLocalChanges() {
+    pendingBackBypassRef.current = null;
     draftVersionRef.current += 1;
     if (published) {
-      setDraftConfig(structuredClone(published.config));
+      const nextDraft = structuredClone(published.config);
+      setDraftConfig(nextDraft);
+      draftConfigRef.current = nextDraft;
+      setDraftBaseRevision(published.revision);
+      draftBaseRevisionRef.current = published.revision;
+      draftBaseConfigRef.current = structuredClone(published.config);
     }
     setValidationErrors([]);
     setValidationResult(null);
+    setBannerMessage((prev) => (prev?.showReload ? null : prev));
     const target = pendingLeaveTarget;
     setPendingLeaveTarget(null);
     setPendingSectionAfterPublish(null);
     if (target?.type === "section") {
       setActiveSection(target.section);
     } else if (target?.type === "back") {
-      allowNextPopRef.current = true;
+      const navApi = (
+        window as Window & {
+          navigation?: { currentEntry?: { index?: number } };
+        }
+      ).navigation;
+      const navigationCurrentIndex =
+        typeof navApi?.currentEntry?.index === "number"
+          ? navApi.currentEntry.index
+          : null;
+      const isGuarded = Boolean(window.history.state?.laterboxUnsavedGuard);
+      const delta = resolveDiscardBackDelta({
+        isGuarded,
+        historyLength: window.history.length,
+        navigationCurrentIndex,
+      });
       backGuardActiveRef.current = false;
-      window.history.go(window.history.state?.laterboxUnsavedGuard ? -2 : -1);
+      if (delta === 0) {
+        pendingBackBypassRef.current = null;
+        if (isGuarded) {
+          const nextState = { ...(window.history.state ?? {}) };
+          delete nextState.laterboxUnsavedGuard;
+          window.history.replaceState(nextState, "");
+        }
+        return;
+      }
+      pendingBackBypassRef.current = { expiresAt: Date.now() + 2000 };
+      window.history.go(delta);
     }
   }
 
@@ -1657,9 +1838,16 @@ export function ControlCentreShell({
         document.getElementById(`field-${issue.field}`) ||
         document.getElementById(`field-${issue.field.replace(/\.[^.]+$/, "")}`);
       if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-        if ("focus" in el && typeof el.focus === "function") {
-          el.focus();
+        const focusTarget = el.matches(
+          "input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled), a[href], [contenteditable='true']"
+        )
+          ? el
+          : (el.querySelector<HTMLElement>(
+              '[aria-pressed="true"]:not(:disabled), [aria-checked="true"]:not(:disabled), [aria-selected="true"]:not(:disabled), button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'
+            ) ?? el);
+        focusTarget.scrollIntoView({ behavior: "smooth", block: "center" });
+        if ("focus" in focusTarget && typeof focusTarget.focus === "function") {
+          focusTarget.focus();
         }
       }
     }, 80);
@@ -1672,6 +1860,7 @@ export function ControlCentreShell({
 
   async function handleValidateDraft(silentSuccess = false): Promise<DraftValidationResult | null> {
     if (!draftConfig) return null;
+    const valSeq = ++validationReqSeqRef.current;
     const startDraftVersion = draftVersionRef.current;
     const startWorkspaceSeq = workspaceReqSeqRef.current;
     setValidating(true);
@@ -1686,6 +1875,18 @@ export function ControlCentreShell({
         draftVersionRef.current !== startDraftVersion ||
         workspaceReqSeqRef.current !== startWorkspaceSeq
       ) {
+        return null;
+      }
+      if (
+        !isPlainJsonRecord(result) ||
+        typeof result.valid !== "boolean" ||
+        !Array.isArray(result.errors)
+      ) {
+        setBannerMessage({
+          kind: "danger",
+          title: "Validation check failed",
+          text: "Unexpected validation response format from Control Centre API.",
+        });
         return null;
       }
       setValidationResult(result);
@@ -1703,11 +1904,18 @@ export function ControlCentreShell({
       }
       return result;
     } catch (err) {
-      if (workspaceReqSeqRef.current !== startWorkspaceSeq) {
+      const normalized = normalizeThrownError(err, "Could not validate changes before publishing.");
+      const outcome = shouldApplyValidationCatchOutcome({
+        startWorkspaceSeq,
+        currentWorkspaceSeq: workspaceReqSeqRef.current,
+        startDraftVersion,
+        currentDraftVersion: draftVersionRef.current,
+        isAuthError: normalized.isAuthError,
+      });
+      if (outcome === "ignore") {
         return null;
       }
-      const normalized = normalizeThrownError(err, "Could not validate changes before publishing.");
-      if (normalized.isAuthError) {
+      if (outcome === "auth_clear") {
         clearSessionAndWorkspace(normalized.message);
         return null;
       }
@@ -1718,7 +1926,9 @@ export function ControlCentreShell({
       });
       return null;
     } finally {
-      setValidating(false);
+      if (valSeq === validationReqSeqRef.current) {
+        setValidating(false);
+      }
     }
   }
 
@@ -1746,18 +1956,28 @@ export function ControlCentreShell({
       }
       if (latestOv) setOverview(latestOv);
       if (latestPub) {
-        if (published && latestPub.revision !== published.revision) {
+        const expectedBaseRev = resolvePublishExpectedBaseRevision({
+          draftBaseRevision: draftBaseRevisionRef.current,
+          publishedRevision: published?.revision ?? latestPub.revision,
+        });
+        if (latestPub.revision !== expectedBaseRev) {
+          if (draftBaseRevisionRef.current === null && published) {
+            setDraftBaseRevision(published.revision);
+            draftBaseRevisionRef.current = published.revision;
+            draftBaseConfigRef.current = structuredClone(published.config);
+          }
           setPublished(latestPub);
+          publishedRef.current = latestPub;
           setBannerMessage({
             kind: "warning",
             title: "Live settings changed while you were editing",
-            text: `Another administrator (${latestPub.publishedByEmail || "team member"}) published newer settings while you were editing. Your local edits are still safe — reload the latest revision or review changes before retrying.`,
+            text: `Another administrator (${latestPub.publishedByEmail || "team member"}) published newer settings while you were editing. Your local edits are still safe — rebase onto the latest revision or discard and reload before publishing.`,
             showReload: true,
           });
           return;
-        } else {
-          setPublished(latestPub);
         }
+        setPublished(latestPub);
+        publishedRef.current = latestPub;
       }
       if (val && val.valid) {
         opened = true;
@@ -1773,20 +1993,32 @@ export function ControlCentreShell({
 
   async function handleConfirmPublish(summary: string) {
     if (!published || !draftConfig || publishing) return;
+    const expectedBaseRevision = resolvePublishExpectedBaseRevision({
+      draftBaseRevision: draftBaseRevisionRef.current,
+      publishedRevision: published.revision,
+    });
+    const startDraftVersion = draftVersionRef.current;
+    const startWorkspaceSeq = workspaceReqSeqRef.current;
     setPublishing(true);
     try {
       const latestPubBeforePublish = await adminFetch<PublishedConfigRecord>("published").catch(
         () => published
       );
-      if (latestPubBeforePublish.revision !== published.revision) {
+      if (latestPubBeforePublish.revision !== expectedBaseRevision) {
+        if (draftBaseRevisionRef.current === null) {
+          setDraftBaseRevision(published.revision);
+          draftBaseRevisionRef.current = published.revision;
+          draftBaseConfigRef.current = structuredClone(published.config);
+        }
         setPublished(latestPubBeforePublish);
+        publishedRef.current = latestPubBeforePublish;
         const latestOv = await adminFetch<AdminOverview>("overview").catch(() => null);
         if (latestOv) setOverview(latestOv);
         throw new AdminApiError({
           status: 409,
           code: "revision_conflict",
           message:
-            "Another administrator published newer live settings while you were reviewing. Your local edits are preserved — review the updated changes and confirm again.",
+            "Another administrator published newer live settings while you were reviewing. Your local edits are preserved — rebase onto the latest revision or discard and reload before publishing.",
           validationErrors: [],
           isConflict: true,
           isAuthError: false,
@@ -1797,7 +2029,7 @@ export function ControlCentreShell({
       const nextPub = await adminFetch<PublishedConfigRecord>("publish", {
         method: "POST",
         body: JSON.stringify({
-          expectedBaseRevision: published.revision,
+          expectedBaseRevision,
           summary,
           confirm: true,
           config: safeConfig,
@@ -1808,8 +2040,15 @@ export function ControlCentreShell({
       setPendingSectionAfterPublish(null);
       setPendingLeaveTarget(null);
 
+      const nextDraft = structuredClone(nextPub.config);
+      draftVersionRef.current += 1;
       setPublished(nextPub);
-      setDraftConfig(structuredClone(nextPub.config));
+      publishedRef.current = nextPub;
+      setDraftConfig(nextDraft);
+      draftConfigRef.current = nextDraft;
+      setDraftBaseRevision(nextPub.revision);
+      draftBaseRevisionRef.current = nextPub.revision;
+      draftBaseConfigRef.current = structuredClone(nextPub.config);
       const [ov, revRes, audRes] = await Promise.all([
         adminFetch<AdminOverview>("overview").catch(() => null),
         adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
@@ -1860,7 +2099,15 @@ export function ControlCentreShell({
           adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
           adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
         ]);
-        if (latestPub) setPublished(latestPub);
+        if (draftBaseRevisionRef.current === null) {
+          setDraftBaseRevision(expectedBaseRevision);
+          draftBaseRevisionRef.current = expectedBaseRevision;
+          draftBaseConfigRef.current = structuredClone(published.config);
+        }
+        if (latestPub) {
+          setPublished(latestPub);
+          publishedRef.current = latestPub;
+        }
         if (latestOv) setOverview(latestOv);
         if (revRes) setRevisions(revRes.revisions || []);
         if (audRes) setAuditEvents(audRes.events || []);
@@ -1889,7 +2136,14 @@ export function ControlCentreShell({
             method: "POST",
             body: JSON.stringify({ config: safeConfig }),
           }).catch(() => null);
-          if (reval) {
+          if (
+            reval &&
+            draftVersionRef.current === startDraftVersion &&
+            workspaceReqSeqRef.current === startWorkspaceSeq &&
+            isPlainJsonRecord(reval) &&
+            typeof reval.valid === "boolean" &&
+            Array.isArray(reval.errors)
+          ) {
             setValidationResult(reval);
             setValidationErrors(reval.valid ? [] : reval.errors);
           }
@@ -1897,7 +2151,7 @@ export function ControlCentreShell({
         setBannerMessage({
           kind: "warning",
           title: "Live settings changed while you were editing",
-          text: "Your local edits are still safe. Review them against the updated live settings before publishing again, or reload the latest settings.",
+          text: "Your local edits are still safe. Rebase onto the latest live settings to preserve unrelated updates, or discard and reload before publishing.",
           showReload: true,
         });
       }
@@ -1925,7 +2179,7 @@ export function ControlCentreShell({
           summary: "Restored earlier published settings",
         }),
       });
-      await loadWorkspace(false);
+      await loadWorkspace(false, { discardLocalDraft: true });
       lastAnalyticsFetchAtRef.current = 0;
       lastStatusFetchAtRef.current = 0;
       lastEiFetchAtRef.current = 0;
@@ -2348,13 +2602,24 @@ export function ControlCentreShell({
               onDismiss={() => setBannerMessage(null)}
               action={
                 bannerMessage.showReload ? (
-                  <button
-                    type="button"
-                    onClick={() => void loadWorkspace(true)}
-                    className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1 text-xs font-medium cursor-pointer"
-                  >
-                    Discard Local Edits &amp; Reload Latest
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {hasRevisionConflict && (
+                      <button
+                        type="button"
+                        onClick={handleRebaseDraftOntoLive}
+                        className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-3 py-1 text-xs font-medium text-[var(--accent-on)] cursor-pointer"
+                      >
+                        Rebase onto Latest (Keep My Edits)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void loadWorkspace(true, { discardLocalDraft: true })}
+                      className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1 text-xs font-medium cursor-pointer"
+                    >
+                      Discard Local Edits &amp; Reload Latest
+                    </button>
+                  </div>
                 ) : undefined
               }
             />
@@ -2712,7 +2977,7 @@ export function ControlCentreShell({
 
       <PublishDiffModal
         open={publishModalOpen}
-        baseRevision={published?.revision ?? 0}
+        baseRevision={draftBaseRevision ?? published?.revision ?? 0}
         publishedConfig={published?.config ?? null}
         draftConfig={draftConfig}
         catalog={catalog}

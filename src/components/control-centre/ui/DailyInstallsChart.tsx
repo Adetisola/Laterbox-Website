@@ -11,6 +11,7 @@ import {
   formatUtcCalendarDate,
   formatUtcCalendarShortDate,
 } from "@/lib/control-centre/format-datetime";
+import { resolveInitialChartPageIndex } from "@/lib/control-centre/analytics-status";
 
 const RANGE_OPTIONS: ReadonlyArray<{
   value: AnalyticsInstallsRange;
@@ -240,18 +241,25 @@ export function DailyInstallsChart({
   );
 
   // When range or dataset length changes, jump cleanly to the newest (rightmost) 7-day window,
-  // or to the previous 7-day window when expanding from 7D via the step-back button.
-  const pendingStepBackRef = useRef(false);
+  // or to the previous 7-day window only when an active step-back targets this range.
+  const pendingStepBackRef = useRef<AnalyticsInstallsRange | null>(null);
   const datasetResetKey = `${range}:${matchingData?.endDay ?? ""}:${totalPages}`;
   useEffect(() => {
+    if (pendingStepBackRef.current && pendingStepBackRef.current !== range) {
+      pendingStepBackRef.current = null;
+    }
     const el = scrollRef.current;
     if (!el || totalPages === 0) return;
     if (lastProgrammaticPageKeyRef.current === datasetResetKey) return;
     lastProgrammaticPageKeyRef.current = datasetResetKey;
 
-    const shouldStepBack = pendingStepBackRef.current && totalPages >= 2;
-    pendingStepBackRef.current = false;
-    const targetIndex = shouldStepBack ? totalPages - 2 : totalPages - 1;
+    const { targetIndex, shouldStepBack, nextPendingStepBackRange } =
+      resolveInitialChartPageIndex({
+        range,
+        totalPages,
+        pendingStepBackRange: pendingStepBackRef.current,
+      });
+    pendingStepBackRef.current = nextPendingStepBackRange;
     const raf = window.requestAnimationFrame(() => {
       el.scrollTo({
         left: shouldStepBack ? targetIndex * el.clientWidth : el.scrollWidth,
@@ -260,7 +268,7 @@ export function DailyInstallsChart({
       setActivePageIndex(targetIndex);
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [datasetResetKey, totalPages]);
+  }, [datasetResetKey, range, totalPages]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -285,15 +293,17 @@ export function DailyInstallsChart({
 
   const handleStepBack = useCallback(() => {
     if (clampedPageIndex > 0) {
+      pendingStepBackRef.current = null;
       scrollToPage(clampedPageIndex - 1);
     } else if (range === "7d") {
       // Gracefully expand to 30d and land on the previous 7-day window once 30d data loads.
-      pendingStepBackRef.current = true;
+      pendingStepBackRef.current = "30d";
       onRangeChange("30d");
     }
   }, [clampedPageIndex, onRangeChange, range, scrollToPage]);
 
   const handleStepForward = useCallback(() => {
+    pendingStepBackRef.current = null;
     if (clampedPageIndex < totalPages - 1) {
       scrollToPage(clampedPageIndex + 1);
     }
@@ -334,6 +344,7 @@ export function DailyInstallsChart({
                 type="button"
                 aria-pressed={active}
                 onClick={() => {
+                  pendingStepBackRef.current = null;
                   setSelectedDay(null);
                   onRangeChange(opt.value);
                 }}

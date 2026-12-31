@@ -109,6 +109,7 @@ export function InfoTooltip({
     <span
       ref={containerRef}
       className="relative inline-flex items-center align-middle"
+      onClick={(e) => e.stopPropagation()}
       onPointerEnter={(e) => {
         if (e.pointerType === "mouse") setHovered(true);
       }}
@@ -148,6 +149,7 @@ export function InfoTooltip({
         <span
           id={tooltipId}
           role="tooltip"
+          onClick={(e) => e.stopPropagation()}
           className={`absolute bottom-full z-50 mb-2 w-64 max-w-[min(16rem,calc(100vw-2rem))] rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 text-[11px] font-normal leading-relaxed text-[var(--text-primary)] shadow-lg ${alignClasses}`}
         >
           {text}
@@ -266,6 +268,10 @@ export function SectionCard({
 export function FormField({
   label,
   htmlFor,
+  labelId,
+  errorId,
+  helperId,
+  asGroup = false,
   helperText,
   tooltip,
   error,
@@ -274,45 +280,88 @@ export function FormField({
 }: {
   label: string;
   htmlFor?: string;
+  labelId?: string;
+  errorId?: string;
+  helperId?: string;
+  asGroup?: boolean;
   helperText?: string;
   tooltip?: string;
   error?: string | null;
   required?: boolean;
   children: React.ReactNode;
 }) {
+  const autoId = React.useId();
+  const resolvedLabelId = labelId || `${autoId}-label`;
+  const resolvedErrorId = errorId || `${autoId}-error`;
+  const resolvedHelperId = helperId || `${autoId}-helper`;
+  const groupDescribedBy = error
+    ? resolvedErrorId
+    : helperText
+    ? resolvedHelperId
+    : undefined;
+
   return (
-    <div className="space-y-1.5 min-w-0">
+    <div
+      className="space-y-1.5 min-w-0"
+      role={asGroup ? "group" : undefined}
+      aria-labelledby={asGroup ? resolvedLabelId : undefined}
+      aria-describedby={asGroup ? groupDescribedBy : undefined}
+    >
       <div className="flex items-center gap-1.5">
-        <label
-          htmlFor={htmlFor}
-          className="flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)]"
-        >
-          <span>{label}</span>
-          {required && (
-            <span className="text-[var(--status-danger)]" aria-hidden="true">
-              *
-            </span>
-          )}
-        </label>
+        {asGroup ? (
+          <span
+            id={resolvedLabelId}
+            className="flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)]"
+          >
+            <span>{label}</span>
+            {required && (
+              <span className="text-[var(--status-danger)]" aria-hidden="true">
+                *
+              </span>
+            )}
+          </span>
+        ) : (
+          <label
+            id={resolvedLabelId}
+            htmlFor={htmlFor}
+            className="flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)]"
+          >
+            <span>{label}</span>
+            {required && (
+              <span className="text-[var(--status-danger)]" aria-hidden="true">
+                *
+              </span>
+            )}
+          </label>
+        )}
         {tooltip && <InfoTooltip text={tooltip} label={`About ${label}`} />}
       </div>
       {children}
       {error ? (
-        <p role="alert" className="text-xs font-medium text-[var(--status-danger)]">
+        <p
+          id={resolvedErrorId}
+          role="alert"
+          className="text-xs font-medium text-[var(--status-danger)]"
+        >
           {error}
         </p>
       ) : helperText ? (
-        <p className="text-[11px] leading-relaxed text-[var(--text-tertiary)]">{helperText}</p>
+        <p
+          id={resolvedHelperId}
+          className="text-[11px] leading-relaxed text-[var(--text-tertiary)]"
+        >
+          {helperText}
+        </p>
       ) : null}
     </div>
   );
 }
 
 export function inputClassName(hasError = false): string {
-  return `w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm text-[var(--text-primary)] bg-[var(--surface-elevated)] placeholder:text-[var(--text-tertiary)] transition-colors ${
+  return `w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm text-[var(--text-primary)] bg-[var(--surface-elevated)] placeholder:text-[var(--text-tertiary)] transition-colors focus-visible:outline-none focus-visible:ring-2 ${
     hasError
-      ? "border-[var(--status-danger)] ring-1 ring-[var(--status-danger)]/30"
-      : "border-[var(--border-strong)] focus:border-[var(--accent-primary)]"
+      ? "border-[var(--status-danger)] ring-1 ring-[var(--status-danger)]/30 focus-visible:ring-[var(--status-danger)]/50"
+      : "border-[var(--border-strong)] focus:border-[var(--accent-primary)] focus-visible:ring-[var(--accent-primary)]/40"
   }`;
 }
 

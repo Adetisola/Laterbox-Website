@@ -17,6 +17,7 @@ import {
   formatTrafficBucketTooltipLabel,
   getTrafficFreshnessMeta,
   getTrafficServiceColor,
+  resolveEffectiveFocusedServiceId,
   summarizeTrafficErrors,
 } from "@/lib/control-centre/traffic";
 import {
@@ -61,10 +62,14 @@ export function TrafficSection({
     return data.services.filter((s) => s.requests > 0);
   }, [data]);
 
-  const effectiveFocusedServiceId = useMemo(() => {
-    if (!focusedServiceId) return null;
-    return activeServices.some((s) => s.serviceId === focusedServiceId) ? focusedServiceId : null;
-  }, [activeServices, focusedServiceId]);
+  const effectiveFocusedServiceId = useMemo(
+    () =>
+      resolveEffectiveFocusedServiceId(
+        activeServices.map((s) => s.serviceId),
+        focusedServiceId
+      ),
+    [activeServices, focusedServiceId]
+  );
 
   const maxServiceRequests = useMemo(() => {
     if (!data || data.services.length === 0) return 1;
@@ -369,7 +374,7 @@ export function TrafficSection({
               : "Hourly buckets stacked by major backend service."
           }
           actions={
-            focusedServiceId ? (
+            effectiveFocusedServiceId ? (
               <button
                 type="button"
                 onClick={() => setFocusedServiceId(null)}
@@ -400,9 +405,9 @@ export function TrafficSection({
                 {hoveredBucketIdx !== null && data.trend[hoveredBucketIdx] ? (
                   (() => {
                     const pt = data.trend[hoveredBucketIdx];
-                    if (focusedServiceId) {
-                      const focusedMeta = data.services.find((s) => s.serviceId === focusedServiceId);
-                      const focusedCount = pt.byService[focusedServiceId] ?? 0;
+                    if (effectiveFocusedServiceId) {
+                      const focusedMeta = data.services.find((s) => s.serviceId === effectiveFocusedServiceId);
+                      const focusedCount = pt.byService[effectiveFocusedServiceId] ?? 0;
                       return (
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                           <span className="font-semibold text-[var(--text-primary)]">
@@ -411,9 +416,9 @@ export function TrafficSection({
                           <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
                             <span
                               className="h-2 w-2 rounded-full shrink-0"
-                              style={{ backgroundColor: getTrafficServiceColor(focusedServiceId) }}
+                              style={{ backgroundColor: getTrafficServiceColor(effectiveFocusedServiceId) }}
                             />
-                            <span>{focusedMeta?.label ?? focusedServiceId}:</span>
+                            <span>{focusedMeta?.label ?? effectiveFocusedServiceId}:</span>
                             <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
                               {focusedCount.toLocaleString("en-US")} req
                             </span>
@@ -459,17 +464,17 @@ export function TrafficSection({
                       </div>
                     );
                   })()
-                ) : focusedServiceId ? (
+                ) : effectiveFocusedServiceId ? (
                   (() => {
-                    const svcMeta = data.services.find((s) => s.serviceId === focusedServiceId);
+                    const svcMeta = data.services.find((s) => s.serviceId === effectiveFocusedServiceId);
                     return (
                       <span className="inline-flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
                         <span
                           className="h-2 w-2 rounded-full shrink-0"
-                          style={{ backgroundColor: getTrafficServiceColor(focusedServiceId) }}
+                          style={{ backgroundColor: getTrafficServiceColor(effectiveFocusedServiceId) }}
                         />
                         <span>
-                          Filtered to <strong className="text-[var(--text-primary)]">{svcMeta?.label ?? focusedServiceId}</strong> — hover or tap any bar to inspect volume.
+                          Filtered to <strong className="text-[var(--text-primary)]">{svcMeta?.label ?? effectiveFocusedServiceId}</strong> — hover or tap any bar to inspect volume.
                         </span>
                       </span>
                     );
@@ -493,19 +498,19 @@ export function TrafficSection({
               {activeServices.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   {activeServices.slice(0, 8).map((svc) => {
-                    const isActive = focusedServiceId === null || focusedServiceId === svc.serviceId;
+                    const isActive = effectiveFocusedServiceId === null || effectiveFocusedServiceId === svc.serviceId;
                     return (
                       <button
                         key={svc.serviceId}
                         type="button"
                         onClick={() =>
-                          setFocusedServiceId((prev) =>
-                            prev === svc.serviceId ? null : svc.serviceId
+                          setFocusedServiceId(
+                            effectiveFocusedServiceId === svc.serviceId ? null : svc.serviceId
                           )
                         }
-                        aria-pressed={focusedServiceId === svc.serviceId}
+                        aria-pressed={effectiveFocusedServiceId === svc.serviceId}
                         className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-all cursor-pointer ${
-                          focusedServiceId === svc.serviceId
+                          effectiveFocusedServiceId === svc.serviceId
                             ? "border-[var(--accent-primary)] bg-[var(--accent-container)] text-[var(--text-primary)] font-semibold"
                             : isActive
                             ? "border-[var(--border-subtle)] bg-[var(--surface-secondary)]/70 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"

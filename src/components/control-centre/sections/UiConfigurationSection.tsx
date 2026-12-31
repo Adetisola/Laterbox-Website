@@ -745,17 +745,20 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
 
                         <div className="sm:col-span-2">
                           <FormField
+                            asGroup
                             label="When user taps button, open"
-                            htmlFor={slidePrefix ? `field-${slidePrefix}.actionDestination` : undefined}
                             error={slideDestErr}
+                            errorId={slidePrefix ? `field-${slidePrefix}.actionDestination-error` : undefined}
                           >
-                            <div
-                              id={slidePrefix ? `field-${slidePrefix}.actionDestination` : undefined}
-                              tabIndex={-1}
-                              className="grid gap-2 sm:grid-cols-2 focus:outline-none"
-                            >
+                            <div className="grid gap-2 sm:grid-cols-2">
                               <LaterboxSelect
                                 ariaLabel="Slide button destination"
+                                ariaDescribedBy={
+                                  slideDestErr && slidePrefix
+                                    ? `field-${slidePrefix}.actionDestination-error`
+                                    : undefined
+                                }
+                                hasError={Boolean(slideDestErr)}
                                 value={
                                   DESTINATION_LABELS.some(
                                     (d) => d.value === slide.actionDestination
@@ -790,7 +793,15 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                                 }}
                               />
                               <input
+                                id={slidePrefix ? `field-${slidePrefix}.actionDestination` : undefined}
                                 type="text"
+                                aria-label="Slide button custom destination URL"
+                                aria-invalid={Boolean(slideDestErr) || undefined}
+                                aria-describedby={
+                                  slideDestErr && slidePrefix
+                                    ? `field-${slidePrefix}.actionDestination-error`
+                                    : undefined
+                                }
                                 placeholder="Or paste https:// link"
                                 value={slide.actionDestination}
                                 onChange={(e) =>
@@ -900,18 +911,21 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
 
               <div className="sm:col-span-2">
                 <FormField
+                  asGroup
                   label="Destination when tapped"
-                  htmlFor={featuredPrefix ? `field-${featuredPrefix}.actionDestination` : undefined}
                   required
                   error={featuredDestErr}
+                  errorId={featuredPrefix ? `field-${featuredPrefix}.actionDestination-error` : undefined}
                 >
-                  <div
-                    id={featuredPrefix ? `field-${featuredPrefix}.actionDestination` : undefined}
-                    tabIndex={-1}
-                    className="grid gap-2 sm:grid-cols-2 focus:outline-none"
-                  >
+                  <div className="grid gap-2 sm:grid-cols-2">
                     <LaterboxSelect
                       ariaLabel="Featured card destination"
+                      ariaDescribedBy={
+                        featuredDestErr && featuredPrefix
+                          ? `field-${featuredPrefix}.actionDestination-error`
+                          : undefined
+                      }
+                      hasError={Boolean(featuredDestErr)}
                       value={
                         DESTINATION_LABELS.some(
                           (d) => d.value === featured.actionDestination
@@ -937,7 +951,15 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                       }}
                     />
                     <input
+                      id={featuredPrefix ? `field-${featuredPrefix}.actionDestination` : undefined}
                       type="text"
+                      aria-label="Featured card destination URL or screen name"
+                      aria-invalid={Boolean(featuredDestErr) || undefined}
+                      aria-describedby={
+                        featuredDestErr && featuredPrefix
+                          ? `field-${featuredPrefix}.actionDestination-error`
+                          : undefined
+                      }
                       placeholder="Screen name or https:// URL"
                       value={featured.actionDestination}
                       onChange={(e) =>

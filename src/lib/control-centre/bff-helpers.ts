@@ -229,23 +229,136 @@ export function isFirebaseNetworkAuthError(err: unknown): boolean {
   );
 }
 
-export async function readRequestTextWithByteLimit(
-  req: Request,
+export type BoundedStreamReadResult =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; reason: "too_large" }
+  | { ok: false; reason: "read_error" };
+
+export function isPlainJsonRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Parses an upstream admin API response body, enforcing that 2xx JSON responses
+ * (excluding 204/205/304 handled before this call) are non-empty plain JSON objects.
+ */
+export function parseUpstreamAdminJsonResponse(
+  status: number,
+  rawText: string
+):
+  | { ok: true; body: unknown }
+  | { ok: false; status: number; body: { detail: string } } {
+  const isSuccess = status >= 200 && status < 300;
+  const trimmed = rawText.trim();
+
+  if (isSuccess) {
+    if (!trimmed) {
+      return {
+        ok: false,
+        status: 502,
+        body: { detail: "Unexpected empty backend response." },
+      };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return {
+        ok: false,
+        status: 502,
+        body: { detail: "Unexpected backend response." },
+      };
+    }
+    if (!isPlainJsonRecord(parsed)) {
+      return {
+        ok: false,
+        status: 502,
+        body: { detail: "Unexpected backend response format." },
+      };
+    }
+    return { ok: true, body: parsed };
+  }
+
+  if (!trimmed) {
+    return { ok: true, body: {} };
+  }
+  try {
+    return { ok: true, body: JSON.parse(trimmed) };
+  } catch {
+    return {
+      ok: true,
+      body: {
+        detail:
+          status >= 500
+            ? "The Control Plane backend returned an unexpected error."
+            : "Unexpected backend response.",
+      },
+    };
+  }
+}
+
+/**
+ * Parses a client-side admin API success body, enforcing the record contract
+ * and allowing bodyless 204/205 only when the caller explicitly opts in.
+ */
+export function parseAdminClientJsonResponse(
+  status: number,
+  rawText: string,
+  options?: { allowEmpty?: boolean }
+):
+  | { ok: true; data: unknown }
+  | { ok: false; detail: string } {
+  if (status === 204 || status === 205) {
+    if (options?.allowEmpty) {
+      return { ok: true, data: undefined };
+    }
+    return {
+      ok: false,
+      detail: "Unexpected empty response from Control Centre API.",
+    };
+  }
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      detail: "Unexpected empty response from Control Centre API.",
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return {
+      ok: false,
+      detail: "Unexpected response format from Control Centre API.",
+    };
+  }
+  if (!isPlainJsonRecord(parsed)) {
+    return {
+      ok: false,
+      detail: "Unexpected response format from Control Centre API.",
+    };
+  }
+  return { ok: true, data: parsed };
+}
+
+export async function readStreamBytesWithLimit(
+  contentLengthHeader: string | null,
+  body: ReadableStream<Uint8Array> | null,
   maxBytes: number
-): Promise<{ ok: true; text: string } | { ok: false }> {
-  const rawContentLen = req.headers.get("content-length");
-  if (rawContentLen) {
-    const contentLen = Number(rawContentLen);
+): Promise<BoundedStreamReadResult> {
+  if (contentLengthHeader) {
+    const contentLen = Number(contentLengthHeader);
     if (Number.isFinite(contentLen) && contentLen > maxBytes) {
-      return { ok: false };
+      return { ok: false, reason: "too_large" };
     }
   }
 
-  if (!req.body) {
-    return { ok: true, text: "" };
+  if (!body) {
+    return { ok: true, bytes: new Uint8Array(0) };
   }
 
-  const reader = req.body.getReader();
+  const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
   try {
@@ -256,13 +369,31 @@ export async function readRequestTextWithByteLimit(
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
         await reader.cancel().catch(() => {});
-        return { ok: false };
+        return { ok: false, reason: "too_large" };
       }
       chunks.push(value);
     }
+  } catch {
+    await reader.cancel().catch(() => {});
+    return { ok: false, reason: "read_error" };
   } finally {
     reader.releaseLock();
   }
 
-  return { ok: true, text: Buffer.concat(chunks, totalBytes).toString("utf8") };
+  return { ok: true, bytes: Buffer.concat(chunks, totalBytes) };
+}
+
+export async function readRequestTextWithByteLimit(
+  req: Request,
+  maxBytes: number
+): Promise<{ ok: true; text: string } | { ok: false }> {
+  const result = await readStreamBytesWithLimit(
+    req.headers.get("content-length"),
+    req.body,
+    maxBytes
+  );
+  if (!result.ok) {
+    return { ok: false };
+  }
+  return { ok: true, text: Buffer.from(result.bytes).toString("utf8") };
 }

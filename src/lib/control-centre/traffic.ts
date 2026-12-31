@@ -169,3 +169,15 @@ export function summarizeTrafficErrors(data: TrafficOverview): TrafficErrorSumma
     hasUnclassifiedNoise: unclassifiedErrorRequests > 0 && knownServiceRequests > 0,
   };
 }
+
+/**
+ * Returns the focused service ID only if it still exists in the active dataset.
+ * Prevents the chart, readout, reset action, and legend from disagreeing when a service ages out.
+ */
+export function resolveEffectiveFocusedServiceId(
+  activeServiceIds: readonly string[],
+  focusedServiceId: string | null
+): string | null {
+  if (!focusedServiceId) return null;
+  return activeServiceIds.includes(focusedServiceId) ? focusedServiceId : null;
+}

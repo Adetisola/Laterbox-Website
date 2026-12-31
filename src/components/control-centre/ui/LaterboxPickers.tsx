@@ -23,6 +23,7 @@ interface LaterboxSelectProps {
   placeholder?: string;
   disabled?: boolean;
   ariaLabel?: string;
+  ariaDescribedBy?: string;
   hasError?: boolean;
   compact?: boolean;
   className?: string;
@@ -40,6 +41,7 @@ export function LaterboxSelect({
   placeholder = "Select an option…",
   disabled = false,
   ariaLabel,
+  ariaDescribedBy,
   hasError = false,
   compact = false,
   className = "",
@@ -81,13 +83,14 @@ export function LaterboxSelect({
         type="button"
         disabled={disabled}
         aria-label={ariaLabel}
+        aria-describedby={ariaDescribedBy}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listboxId}
         onClick={() => {
           if (!disabled) setOpen((prev) => !prev);
         }}
-        className={`flex w-full items-center justify-between gap-2 rounded-lg border bg-[var(--surface-primary)] text-left transition-colors ${
+        className={`flex w-full items-center justify-between gap-2 rounded-lg border bg-[var(--surface-primary)] text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
           compact ? "min-h-[34px] px-2.5 py-1.5 text-xs" : "min-h-[40px] px-3 py-2 text-sm"
         } ${
           hasError

@@ -5,7 +5,8 @@ import {
   getBackendApiBaseUrl,
   isSameOriginMutationAllowed,
   isUpstreamTimeoutError,
-  readRequestTextWithByteLimit,
+  parseUpstreamAdminJsonResponse,
+  readStreamBytesWithLimit,
   resolveAllowedAdminProxyPath,
   resolveUpstreamAdminPath,
 } from "@/lib/control-centre/bff-helpers";
@@ -60,14 +61,24 @@ async function handleProxy(
   if (method === "POST" || method === "PUT" || method === "PATCH") {
     headers["Content-Type"] = "application/json";
     const MAX_PROXY_BODY_BYTES = 512 * 1024;
-    const readResult = await readRequestTextWithByteLimit(req, MAX_PROXY_BODY_BYTES);
+    const readResult = await readStreamBytesWithLimit(
+      req.headers.get("content-length"),
+      req.body,
+      MAX_PROXY_BODY_BYTES
+    );
     if (!readResult.ok) {
+      if (readResult.reason === "too_large") {
+        return NextResponse.json(
+          { detail: "Request payload exceeds the 512 KB proxy limit." },
+          { status: 413 }
+        );
+      }
       return NextResponse.json(
-        { detail: "Request payload exceeds the 512 KB proxy limit." },
-        { status: 413 }
+        { detail: "Request was interrupted while reading the payload. Please try again." },
+        { status: 400 }
       );
     }
-    body = readResult.text;
+    body = Buffer.from(readResult.bytes).toString("utf8");
   }
 
   try {
@@ -103,22 +114,16 @@ async function handleProxy(
     }
 
     const text = await upstream.text();
-    let jsonBody: unknown = null;
-    let invalidJson = false;
-    try {
-      jsonBody = text ? JSON.parse(text) : {};
-    } catch {
-      invalidJson = true;
-      jsonBody = {
-        detail:
-          upstream.status >= 500
-            ? "The Control Plane backend returned an unexpected error."
-            : "Unexpected backend response.",
-      };
+    const parsed = parseUpstreamAdminJsonResponse(upstream.status, text);
+    if (!parsed.ok) {
+      return NextResponse.json(parsed.body, {
+        status: parsed.status,
+        headers: responseHeaders,
+      });
     }
 
-    const res = NextResponse.json(jsonBody, {
-      status: invalidJson && upstream.status >= 200 && upstream.status < 300 ? 502 : upstream.status,
+    const res = NextResponse.json(parsed.body, {
+      status: upstream.status,
       headers: responseHeaders,
     });
 
