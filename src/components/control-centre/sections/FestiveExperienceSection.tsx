@@ -309,7 +309,7 @@ export function FestiveExperienceSection({
                   }
                 />
                 {fieldErrors["festiveExperience.christmas.startMonthDay"] && (
-                  <p className="mt-1 text-xs text-[var(--status-danger)]">
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
                     {fieldErrors["festiveExperience.christmas.startMonthDay"]}
                   </p>
                 )}
@@ -335,7 +335,7 @@ export function FestiveExperienceSection({
                   }
                 />
                 {fieldErrors["festiveExperience.christmas.endMonthDay"] && (
-                  <p className="mt-1 text-xs text-[var(--status-danger)]">
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
                     {fieldErrors["festiveExperience.christmas.endMonthDay"]}
                   </p>
                 )}
@@ -383,7 +383,7 @@ export function FestiveExperienceSection({
                   }
                 />
                 {fieldErrors["festiveExperience.winterAtmosphere.startMonthDay"] && (
-                  <p className="mt-1 text-xs text-[var(--status-danger)]">
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
                     {fieldErrors["festiveExperience.winterAtmosphere.startMonthDay"]}
                   </p>
                 )}
@@ -409,7 +409,7 @@ export function FestiveExperienceSection({
                   }
                 />
                 {fieldErrors["festiveExperience.winterAtmosphere.endMonthDay"] && (
-                  <p className="mt-1 text-xs text-[var(--status-danger)]">
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
                     {fieldErrors["festiveExperience.winterAtmosphere.endMonthDay"]}
                   </p>
                 )}
@@ -710,7 +710,7 @@ export function FestiveExperienceSection({
                   className={inputClassName(Boolean(fieldErrors["festiveExperience.christmas.modal.message"]))}
                 />
                 {fieldErrors["festiveExperience.christmas.modal.message"] && (
-                  <p className="mt-1 text-xs text-[var(--status-danger)]">
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
                     {fieldErrors["festiveExperience.christmas.modal.message"]}
                   </p>
                 )}
