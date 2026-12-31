@@ -60,7 +60,6 @@ function formatCompactStatus(
 
 export function WatchPartyLocalTime({
   scheduledStartAtMs,
-  serverTimeMs,
   state,
 }: WatchPartyLocalTimeProps) {
   const mounted = useSyncExternalStore(
@@ -72,13 +71,8 @@ export function WatchPartyLocalTime({
 
   useEffect(() => {
     if (state !== "SCHEDULED") return;
-    const mountClientMs = Date.now();
-    const baseRefMs =
-      typeof serverTimeMs === "number" && Number.isFinite(serverTimeMs)
-        ? serverTimeMs
-        : mountClientMs;
     const updateClock = () => {
-      setLiveReferenceMs(baseRefMs + Math.max(0, Date.now() - mountClientMs));
+      setLiveReferenceMs(Date.now());
     };
     const initialTimer = window.setTimeout(updateClock, 0);
     const interval = window.setInterval(updateClock, 30_000);
@@ -86,7 +80,7 @@ export function WatchPartyLocalTime({
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };
-  }, [serverTimeMs, state]);
+  }, [state]);
 
   const date = new Date(scheduledStartAtMs);
   if (!Number.isFinite(scheduledStartAtMs) || Number.isNaN(date.getTime())) {
@@ -94,13 +88,8 @@ export function WatchPartyLocalTime({
   }
   const iso = date.toISOString();
   const display = formatDateTime(scheduledStartAtMs, !mounted);
-  const effectiveReferenceMs =
-    liveReferenceMs ??
-    (typeof serverTimeMs === "number" && Number.isFinite(serverTimeMs)
-      ? serverTimeMs
-      : null);
   const statusHint = mounted
-    ? formatCompactStatus(scheduledStartAtMs, effectiveReferenceMs, state)
+    ? formatCompactStatus(scheduledStartAtMs, liveReferenceMs, state)
     : null;
 
   return (

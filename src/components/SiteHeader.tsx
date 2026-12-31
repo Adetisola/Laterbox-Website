@@ -64,7 +64,7 @@ export function SiteHeader({ primaryDownloadUrl }: SiteHeaderProps) {
       }
     }
 
-    const desktopQuery = window.matchMedia("(min-width: 768px)");
+    const desktopQuery = window.matchMedia("(min-width: 48rem)");
     const handleViewportChange = (e: MediaQueryListEvent) => {
       if (e.matches) {
         setMenuOpen(false);

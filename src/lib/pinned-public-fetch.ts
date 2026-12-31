@@ -235,6 +235,7 @@ function executePinnedHop(
     path: `${url.pathname}${url.search}`,
     method: "GET",
     headers: requestHeaders,
+    agent: false,
     timeout: connectTimeoutMs,
     lookup: (_hostname, opts, cb) => {
       const callback = typeof opts === "function" ? opts : cb;
@@ -260,6 +261,8 @@ function executePinnedHop(
   }
 
   return new Promise<http.IncomingMessage>((resolve, reject) => {
+    let settled = false;
+    let responseReceived = false;
     let activeTimer: ReturnType<typeof setTimeout> | null = null;
     const clearActiveTimer = () => {
       if (activeTimer !== null) {
@@ -267,10 +270,30 @@ function executePinnedHop(
         activeTimer = null;
       }
     };
+    const settleResolve = (res: http.IncomingMessage) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+    const settleReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearActiveTimer();
+      reject(err);
+    };
 
     const req = lib.request(options, (res) => {
+      responseReceived = true;
       clearActiveTimer();
-      const remainingBodyMs = Math.max(1, deadlineMs - Date.now());
+      const remainingBodyMs = deadlineMs - Date.now();
+      if (remainingBodyMs <= 0) {
+        const timeoutErr = createTimeoutError();
+        res.on("error", () => {});
+        res.destroy();
+        req.destroy(timeoutErr);
+        settleReject(timeoutErr);
+        return;
+      }
       req.setTimeout(remainingBodyMs);
       activeTimer = setTimeout(() => {
         req.destroy(createTimeoutError());
@@ -278,20 +301,33 @@ function executePinnedHop(
       res.on("end", clearActiveTimer);
       res.on("close", clearActiveTimer);
       res.on("error", clearActiveTimer);
-      resolve(res);
+      settleResolve(res);
     });
 
     activeTimer = setTimeout(() => {
       req.destroy(createTimeoutError());
     }, connectTimeoutMs);
 
+    req.on("upgrade", (_res, socket) => {
+      socket.destroy();
+      const err = new Error("Upstream protocol upgrade is not supported") as NodeJS.ErrnoException;
+      err.code = "ECONNRESET";
+      settleReject(err);
+    });
+
     req.on("error", (err) => {
-      clearActiveTimer();
-      reject(err);
+      settleReject(err);
     });
     req.on("timeout", () => {
       clearActiveTimer();
       req.destroy(createTimeoutError());
+    });
+    req.on("close", () => {
+      if (!responseReceived) {
+        const err = new Error("Connection closed before response headers were received") as NodeJS.ErrnoException;
+        err.code = "ECONNRESET";
+        settleReject(err);
+      }
     });
 
     req.end();
@@ -347,8 +383,11 @@ export async function fetchPinnedPublicUrl(
       const remainingRecords = orderedRecords.length - i;
       const attemptTimeoutMs =
         remainingRecords > 1
-          ? Math.max(50, Math.floor(attemptRemainingMs / remainingRecords))
-          : Math.max(50, attemptRemainingMs);
+          ? Math.min(
+              attemptRemainingMs,
+              Math.max(50, Math.floor(attemptRemainingMs / remainingRecords))
+            )
+          : attemptRemainingMs;
       try {
         res = await executePinnedHop(
           validated,

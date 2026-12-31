@@ -837,6 +837,25 @@ const getCachedSingleRelease = createCachedLoader(
   ["laterbox-releases"]
 );
 
+async function loadReleaseWithFallback(
+  repo: string,
+  exactTag: string,
+  fallbackTag: string | null
+): Promise<LaterboxRelease> {
+  try {
+    return await getCachedSingleRelease(repo, exactTag);
+  } catch (err) {
+    if (
+      fallbackTag &&
+      err instanceof ReleaseFetchFailure &&
+      err.kind === "not_found"
+    ) {
+      return getCachedSingleRelease(repo, fallbackTag);
+    }
+    throw err;
+  }
+}
+
 export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseResult> {
   const repo = getDistributionRepo();
   const trimmed = rawTag.trim();
@@ -854,10 +873,12 @@ export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseRe
     : trimmed.startsWith("v")
       ? trimmed
       : `v${trimmed}`;
+  const exactTag = trimmed.startsWith("V") ? trimmed : normalizedTag;
+  const fallbackTag = exactTag !== normalizedTag ? normalizedTag : null;
 
   try {
     const [release, latestResult] = await Promise.all([
-      getCachedSingleRelease(repo, normalizedTag),
+      loadReleaseWithFallback(repo, exactTag, fallbackTag),
       fetchLatestRelease(),
     ]);
     return {
