@@ -683,12 +683,15 @@ export function ControlCentreShell({
     } catch {
       // ignore storage cleanup errors
     }
+    staleWorkspaceKeyRef.current = null;
     setOverview(null);
+    setCatalog(null);
     setPublished(null);
     setDraftConfig(null);
     setDraftBaseRevision(null);
     setRevisions([]);
     setAuditEvents([]);
+    setReleases([]);
     setAnalyticsData(null);
     setInstallsData(null);
     setTrafficData(null);
@@ -960,20 +963,7 @@ export function ControlCentreShell({
           triggerCrossTabReverify(eventMessage, event.kind);
           return;
         }
-        principalRef.current = null;
-        setPrincipal(null);
-        sessionGenerationRef.current += 1;
-        sessionAbortRef.current?.abort();
-        sessionAbortRef.current = new AbortController();
-        workspaceAbortRef.current?.abort();
-        workspaceAbortRef.current = null;
-        workspaceReqSeqRef.current += 1;
-        resetInFlightOperationState();
-        authVerifyInFlightRef.current?.controller.abort(
-          new DOMException("Superseded by cross-tab session change.", "AbortError")
-        );
-        pendingCrossTabMessageRef.current = null;
-        setCrossTabSyncState("verified");
+        clearSessionAndWorkspace(null);
         if (interruptedLoad !== null) {
           setCheckingAuth(true);
           void loadWorkspaceRef.current(interruptedLoad.withSpinner, {
@@ -983,7 +973,7 @@ export function ControlCentreShell({
         }
       }
     });
-  }, [resetInFlightOperationState, setCrossTabSyncState, triggerCrossTabReverify]);
+  }, [clearSessionAndWorkspace, triggerCrossTabReverify]);
 
   const triggerStatusRefresh = useCallback(
     async (range: StatusRange, force = false, silent = false) => {
@@ -1759,20 +1749,18 @@ export function ControlCentreShell({
               pendingCrossTabMessageRef.current ??
                 "Your administrator session changed in another tab. Please sign in again."
             );
+          } else if (reverifyAttempt < 3) {
+            clearSessionAndWorkspace(null);
+            restarted = true;
+            setCheckingAuth(true);
+            void loadWorkspaceRef.current(withSpinner, {
+              ...options,
+              reverifyAttempt: reverifyAttempt + 1,
+            });
           } else {
-            principalRef.current = null;
-            setPrincipal(null);
-            if (reverifyAttempt < 3) {
-              restarted = true;
-              void loadWorkspaceRef.current(withSpinner, {
-                ...options,
-                reverifyAttempt: reverifyAttempt + 1,
-              });
-            } else {
-              clearSessionAndWorkspace(
-                "Your administrator session changed repeatedly in another tab. Please sign in again."
-              );
-            }
+            clearSessionAndWorkspace(
+              "Your administrator session changed repeatedly in another tab. Please sign in again."
+            );
           }
           return;
         }
@@ -1905,20 +1893,18 @@ export function ControlCentreShell({
               pendingCrossTabMessageRef.current ??
                 "Your administrator session changed in another tab. Please sign in again."
             );
+          } else if (reverifyAttempt < 3) {
+            clearSessionAndWorkspace(null);
+            restarted = true;
+            setCheckingAuth(true);
+            void loadWorkspaceRef.current(withSpinner, {
+              ...options,
+              reverifyAttempt: reverifyAttempt + 1,
+            });
           } else {
-            principalRef.current = null;
-            setPrincipal(null);
-            if (reverifyAttempt < 3) {
-              restarted = true;
-              void loadWorkspaceRef.current(withSpinner, {
-                ...options,
-                reverifyAttempt: reverifyAttempt + 1,
-              });
-            } else {
-              clearSessionAndWorkspace(
-                "Your administrator session changed repeatedly in another tab. Please sign in again."
-              );
-            }
+            clearSessionAndWorkspace(
+              "Your administrator session changed repeatedly in another tab. Please sign in again."
+            );
           }
           return;
         }

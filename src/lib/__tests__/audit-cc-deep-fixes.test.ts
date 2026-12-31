@@ -3938,7 +3938,7 @@ describe("Control Centre deep audit regressions", () => {
   it("handles cross-tab session events when principalRef.current is null and guards loadWorkspace epochs/UIDs", () => {
     const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
 
-    // 1. Subscription is NOT gated on principalRef.current and restarts interrupted initial loads
+    // 1. Subscription is NOT gated on principalRef.current and clears all partial workspace state before restarting
     const subStart = shellSrc.indexOf("return subscribeCrossTabSessionEvents((event) => {");
     const subEnd = shellSrc.indexOf("const triggerStatusRefresh = useCallback(", subStart);
     assert.ok(subStart >= 0 && subEnd > subStart);
@@ -3946,19 +3946,25 @@ describe("Control Centre deep audit regressions", () => {
     assert.equal(subSlice.includes('&&\n        principalRef.current'), false);
     assert.ok(subSlice.includes("const interruptedLoad = workspaceLoadInFlightRef.current;"));
     assert.ok(subSlice.includes("workspaceLoadInFlightRef.current = null;"));
-    assert.ok(subSlice.includes("sessionGenerationRef.current += 1;"));
-    assert.ok(subSlice.includes("sessionAbortRef.current?.abort();"));
-    assert.ok(subSlice.includes("workspaceAbortRef.current?.abort();"));
-    assert.ok(subSlice.includes("workspaceReqSeqRef.current += 1;"));
-    assert.ok(subSlice.includes("resetInFlightOperationState();"));
-    assert.ok(subSlice.includes("authVerifyInFlightRef.current?.controller.abort("));
-    assert.ok(subSlice.includes("pendingCrossTabMessageRef.current = null;"));
-    assert.ok(subSlice.includes('setCrossTabSyncState("verified");'));
+    assert.ok(subSlice.includes("clearSessionAndWorkspace(null);"));
     assert.ok(subSlice.includes("if (interruptedLoad !== null)"));
     assert.ok(subSlice.includes("loadWorkspaceRef.current(interruptedLoad.withSpinner"));
     assert.ok(subSlice.includes("reverifyAttempt: 0"));
+    assert.ok(
+      subSlice.indexOf("clearSessionAndWorkspace(null);") <
+        subSlice.indexOf("loadWorkspaceRef.current(interruptedLoad.withSpinner")
+    );
+
+    const clearStart = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback(");
+    const clearEnd = shellSrc.indexOf("const verifySessionPrincipal = useCallback(", clearStart);
+    assert.ok(clearStart >= 0 && clearEnd > clearStart);
+    const clearSlice = shellSrc.slice(clearStart, clearEnd);
+    assert.ok(clearSlice.includes("staleWorkspaceKeyRef.current = null;"));
+    assert.ok(clearSlice.includes("setCatalog(null);"));
+    assert.ok(clearSlice.includes("setReleases([]);"));
 
     // 2. loadWorkspace tracks in-flight load, guards epochAtStart across /me, Wave 1, Wave 2, catch,
+    //    clears partial workspace state before restarting on Wave 1/Wave 2 mismatch without publishedRef,
     //    guards UID mismatch, sets principalRef.current synchronously, and avoids premature finally clear
     const lwStart = shellSrc.indexOf("const loadWorkspace = useCallback(");
     const lwEnd = shellSrc.indexOf("loadWorkspaceRef.current = loadWorkspace;", lwStart);
@@ -3969,6 +3975,10 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(
       (lwSlice.match(/getCrossTabSessionEpoch\(\) !== epochAtStart/g)?.length ?? 0) >= 4,
       "Expected epochAtStart guard after /me, Wave 1, Wave 2, and auth error catch"
+    );
+    assert.ok(
+      (lwSlice.match(/clearSessionAndWorkspace\(null\);\s*restarted = true;/g)?.length ?? 0) >= 2,
+      "Expected clearSessionAndWorkspace(null) before restart on Wave 1 and Wave 2 epoch mismatch"
     );
     assert.ok(lwSlice.includes("reverifyAttempt < 3"));
     assert.ok(lwSlice.includes("restarted = true;"));
