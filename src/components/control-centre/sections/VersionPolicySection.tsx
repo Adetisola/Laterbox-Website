@@ -463,15 +463,17 @@ export function VersionPolicySection({
                         })),
                       ]}
                       onChange={(val) => {
+                        const isAuto = val === "auto";
                         const chosenCode = Number(val) || 0;
                         const rel = findReleaseByVersionCode(productionReleases, chosenCode);
                         onChange((prev) => ({
                           ...prev,
                           versionPolicy: {
                             ...prev.versionPolicy,
-                            recommendLatestRelease: val === "auto",
-                            recommendedVersionCode: chosenCode,
-                            recommendedTag: rel ? rel.tagName : "",
+                            recommendLatestRelease: isAuto,
+                            recommendedVersionCode: isAuto ? 0 : chosenCode,
+                            recommendedTag: isAuto ? "" : rel ? rel.tagName : "",
+                            updateMessage: isAuto ? "" : prev.versionPolicy.updateMessage,
                           },
                         }));
                       }}
@@ -483,7 +485,7 @@ export function VersionPolicySection({
               {autoRecommendation && (
                 <p className="text-sm text-[var(--text-secondary)]">Older builds see the standard Update Available message when a new production release is ready.</p>
               )}
-              {recommendationEnabled && !autoRecommendation && (
+              {((recommendationEnabled && !autoRecommendation) || Boolean(msgErr)) && (
                 <FormField
                   label="Update prompt message (optional)"
                   htmlFor="field-versionPolicy.updateMessage"

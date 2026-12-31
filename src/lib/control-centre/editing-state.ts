@@ -1,5 +1,5 @@
 import { resolveBannerTone } from "./maintenance-state.ts";
-import type { ConfigPayload, MaintenanceConfig } from "./types.ts";
+import type { ConfigPayload, MaintenanceConfig, VersionPolicy } from "./types.ts";
 
 /**
  * Deterministic deep-equality check for normalized Control Centre configurations.
@@ -33,10 +33,21 @@ function normalizeMaintenanceForDiff(
   };
 }
 
+export function normalizeVersionPolicyForDiff(
+  versionPolicy: VersionPolicy | undefined
+): VersionPolicy | undefined {
+  if (!versionPolicy) return versionPolicy;
+  return {
+    ...versionPolicy,
+    recommendLatestRelease: Boolean(versionPolicy.recommendLatestRelease),
+  };
+}
+
 function normalizeConfigForDiff(config: ConfigPayload): ConfigPayload {
   return {
     ...config,
     maintenance: normalizeMaintenanceForDiff(config.maintenance) ?? config.maintenance,
+    versionPolicy: normalizeVersionPolicyForDiff(config.versionPolicy) ?? config.versionPolicy,
   };
 }
 
@@ -72,7 +83,14 @@ export function getDirtySections(
     dirty.add("maintenance");
   }
   if (!eq(published.ui, draft.ui)) dirty.add("ui");
-  if (!eq(published.versionPolicy, draft.versionPolicy)) dirty.add("version");
+  if (
+    !eq(
+      normalizeVersionPolicyForDiff(published.versionPolicy),
+      normalizeVersionPolicyForDiff(draft.versionPolicy)
+    )
+  ) {
+    dirty.add("version");
+  }
   if (!eq(published.analytics, draft.analytics)) dirty.add("analytics");
   if (!eq(published.intelligence, draft.intelligence)) dirty.add("intelligence");
   if (!eq(published.notifications, draft.notifications)) dirty.add("notifications");

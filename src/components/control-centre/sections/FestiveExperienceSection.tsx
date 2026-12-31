@@ -107,6 +107,17 @@ export function FestiveExperienceSection({
   const [previewKind, setPreviewKind] = React.useState<PreviewKind>(null);
   const [countdownUnder24h, setCountdownUnder24h] = React.useState(false);
 
+  React.useEffect(() => {
+    if (previewKind === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPreviewKind(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewKind]);
+
   const scheduleStatus = React.useMemo(
     () => computeFestiveScheduleStatus(fe),
     [fe]
@@ -534,10 +545,10 @@ export function FestiveExperienceSection({
                       christmas: { ...prev.christmas, greetingText: e.target.value },
                     }))
                   }
-                  className={inputClassName()}
+                  className={inputClassName(Boolean(fieldErrors["festiveExperience.christmas.greetingText"]))}
                 />
                 {fieldErrors["festiveExperience.christmas.greetingText"] && (
-                  <p className="mt-1 text-xs text-[var(--status-danger)]">
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
                     {fieldErrors["festiveExperience.christmas.greetingText"]}
                   </p>
                 )}
@@ -561,6 +572,11 @@ export function FestiveExperienceSection({
                     }))
                   }
                 />
+                {fieldErrors["festiveExperience.christmas.greetingStartMonthDay"] && (
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
+                    {fieldErrors["festiveExperience.christmas.greetingStartMonthDay"]}
+                  </p>
+                )}
               </div>
               <div>
                 <label
@@ -581,6 +597,11 @@ export function FestiveExperienceSection({
                     }))
                   }
                 />
+                {fieldErrors["festiveExperience.christmas.greetingEndMonthDay"] && (
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
+                    {fieldErrors["festiveExperience.christmas.greetingEndMonthDay"]}
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -654,10 +675,10 @@ export function FestiveExperienceSection({
                       },
                     }))
                   }
-                  className={inputClassName()}
+                  className={inputClassName(Boolean(fieldErrors["festiveExperience.christmas.modal.headline"]))}
                 />
                 {fieldErrors["festiveExperience.christmas.modal.headline"] && (
-                  <p className="mt-1 text-xs text-[var(--status-danger)]">
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
                     {fieldErrors["festiveExperience.christmas.modal.headline"]}
                   </p>
                 )}
@@ -684,7 +705,7 @@ export function FestiveExperienceSection({
                       },
                     }))
                   }
-                  className={inputClassName()}
+                  className={inputClassName(Boolean(fieldErrors["festiveExperience.christmas.modal.message"]))}
                 />
                 {fieldErrors["festiveExperience.christmas.modal.message"] && (
                   <p className="mt-1 text-xs text-[var(--status-danger)]">
@@ -805,6 +826,11 @@ export function FestiveExperienceSection({
                     }))
                   }
                 />
+                {fieldErrors["festiveExperience.newYear.countdown.leadDays"] && (
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
+                    {fieldErrors["festiveExperience.newYear.countdown.leadDays"]}
+                  </p>
+                )}
               </div>
               <div>
                 <label
@@ -844,6 +870,11 @@ export function FestiveExperienceSection({
                     }))
                   }
                 />
+                {fieldErrors["festiveExperience.newYear.countdown.headerRotationIntervalSeconds"] && (
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
+                    {fieldErrors["festiveExperience.newYear.countdown.headerRotationIntervalSeconds"]}
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -901,8 +932,13 @@ export function FestiveExperienceSection({
                       },
                     }))
                   }
-                  className={inputClassName()}
+                  className={inputClassName(Boolean(fieldErrors["festiveExperience.newYear.celebration.headlineLine1"]))}
                 />
+                {fieldErrors["festiveExperience.newYear.celebration.headlineLine1"] && (
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
+                    {fieldErrors["festiveExperience.newYear.celebration.headlineLine1"]}
+                  </p>
+                )}
               </div>
               <div>
                 <label
@@ -926,8 +962,13 @@ export function FestiveExperienceSection({
                       },
                     }))
                   }
-                  className={inputClassName()}
+                  className={inputClassName(Boolean(fieldErrors["festiveExperience.newYear.celebration.headlineLine2"]))}
                 />
+                {fieldErrors["festiveExperience.newYear.celebration.headlineLine2"] && (
+                  <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
+                    {fieldErrors["festiveExperience.newYear.celebration.headlineLine2"]}
+                  </p>
+                )}
               </div>
             </div>
             <div>
@@ -952,8 +993,13 @@ export function FestiveExperienceSection({
                     },
                   }))
                 }
-                className={inputClassName()}
+                className={inputClassName(Boolean(fieldErrors["festiveExperience.newYear.celebration.message"]))}
               />
+              {fieldErrors["festiveExperience.newYear.celebration.message"] && (
+                <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
+                  {fieldErrors["festiveExperience.newYear.celebration.message"]}
+                </p>
+              )}
             </div>
 
             <ToggleRow

@@ -174,9 +174,13 @@ export function ExperienceIntelligenceSection({
     ])
   ).filter(Boolean);
 
-  const [activeTab, setActiveTab] = useState<"operations" | "pipeline" | "routing">("operations");
+  const [tabSelection, setTabSelection] = useState<{
+    tab: "operations" | "pipeline" | "routing";
+    errorSig: string;
+  }>({ tab: "operations", errorSig: "" });
 
   const errorKeys = Object.keys(fieldErrors);
+  const errorSig = errorKeys.join("|");
   const operationsErrorCount = errorKeys.filter(
     (k) => k === "intelligence.pausedReason" || k === "intelligence.globalPaused"
   ).length;
@@ -206,6 +210,30 @@ export function ExperienceIntelligenceSection({
       k.startsWith("intelligence.disabledModels") ||
       k.startsWith("intelligence.taskRoutes")
   ).length;
+
+  const advancedRoutingHasError = Boolean(
+    fieldErrors["intelligence.maxRetriesPerModel"] ||
+      fieldErrors["intelligence.circuitFailureThreshold"] ||
+      fieldErrors["intelligence.circuitCooldownSec"] ||
+      fieldErrors["intelligence.projectQuotaCooldownSec"] ||
+      fieldErrors["intelligence.decision1FitConfidenceMin"] ||
+      fieldErrors["intelligence.decision1ClassificationConfidenceMin"]
+  );
+
+  const activeTab: "operations" | "pipeline" | "routing" =
+    tabSelection.errorSig === errorSig
+      ? tabSelection.tab
+      : operationsErrorCount > 0
+      ? "operations"
+      : pipelineErrorCount > 0
+      ? "pipeline"
+      : routingErrorCount > 0
+      ? "routing"
+      : tabSelection.tab;
+
+  const setActiveTab = (tab: "operations" | "pipeline" | "routing") => {
+    setTabSelection({ tab, errorSig });
+  };
 
   return (
     <div className="space-y-6">
@@ -857,7 +885,10 @@ export function ExperienceIntelligenceSection({
           </FormField>
         </div>
 
-        <details className="mt-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 p-4">
+        <details
+          open={advancedRoutingHasError || undefined}
+          className="mt-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 p-4"
+        >
           <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--text-primary)]">
             Advanced Gateway Retries, Circuit Breakers &amp; Confidence Thresholds
           </summary>

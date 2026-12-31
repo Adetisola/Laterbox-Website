@@ -592,6 +592,7 @@ export function MaintenanceSection({
               const msgErr = fieldErrors[`announcements[${idx}].message`];
               const destErr = fieldErrors[`announcements[${idx}].actionDestination`];
               const minVerErr = fieldErrors[`announcements[${idx}].minVersionCode`];
+              const titleErr = fieldErrors[`announcements[${idx}].title`];
               const maxVerErr = fieldErrors[`announcements[${idx}].maxVersionCode`];
               const rangeShortLabel = formatNoticeVersionRangeShort(
                 ann.minVersionCode,
@@ -799,7 +800,14 @@ export function MaintenanceSection({
                   {/* Optional title, button, dismissal & version filter */}
                   <details
                     open={
-                      Boolean(minVerErr || maxVerErr || ann.minVersionCode > 0 || ann.maxVersionCode > 0)
+                      Boolean(
+                        titleErr ||
+                          destErr ||
+                          minVerErr ||
+                          maxVerErr ||
+                          ann.minVersionCode > 0 ||
+                          ann.maxVersionCode > 0
+                      ) || undefined
                     }
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]/70 px-3 py-2 text-xs"
                   >
@@ -808,13 +816,18 @@ export function MaintenanceSection({
                     </summary>
                     <div className="mt-3 space-y-3">
                       <div className="grid gap-3 sm:grid-cols-3">
-                        <FormField label="Optional Title">
+                        <FormField
+                          label="Optional Title"
+                          htmlFor={`field-announcements[${idx}].title`}
+                          error={titleErr}
+                        >
                           <input
+                            id={`field-announcements[${idx}].title`}
                             type="text"
                             placeholder="Leave blank for compact notice"
                             value={ann.title}
                             onChange={(e) => updateThis({ title: e.target.value })}
-                            className={inputClassName(false)}
+                            className={inputClassName(Boolean(titleErr))}
                           />
                         </FormField>
                         <FormField label="Button Label">

@@ -1,4 +1,5 @@
 import { getFeaturePresentation } from "./compatibility.ts";
+import { normalizeVersionPolicyForDiff } from "./editing-state.ts";
 import {
   formatNoticeVersionRangeSummary,
   formatSurfaceList,
@@ -260,7 +261,10 @@ export function summarizePendingConfigChanges(
   }
 
   // 5. Version Policy changes
-  if (JSON.stringify(published.versionPolicy) !== JSON.stringify(draft.versionPolicy)) {
+  if (
+    JSON.stringify(normalizeVersionPolicyForDiff(published.versionPolicy)) !==
+    JSON.stringify(normalizeVersionPolicyForDiff(draft.versionPolicy))
+  ) {
     const vp = draft.versionPolicy;
     const mode = vp.enforcementMode || (vp.enforcementEnabled ? "enforce" : "disabled");
     const minLabel = vp.minimumSupportedTag
