@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { CopyHashButton } from "@/components/CopyHashButton";
 import { ReleaseNotesMarkdown } from "@/components/ReleaseNotesMarkdown";
 import { SiteFooter } from "@/components/SiteFooter";
@@ -14,15 +15,20 @@ import {
 
 export const revalidate = 300;
 
+const getCachedReleaseByTag = cache(async (tag: string) => fetchReleaseByTag(tag));
+
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ tag: string }>;
 }): Promise<Metadata> {
   const { tag } = await params;
-  const result = await fetchReleaseByTag(tag);
+  const result = await getCachedReleaseByTag(tag);
   if (!result.ok) {
-    return { title: `Release ${tag}` };
+    return {
+      title: "Release Unavailable",
+      robots: { index: false, follow: false },
+    };
   }
   const allowDownload = canDownloadReleaseApks(result.release.tagName, result.latest?.tagName);
   return {
@@ -41,7 +47,7 @@ export default async function ReleaseDetailPage({
   params: Promise<{ tag: string }>;
 }) {
   const { tag } = await params;
-  const result = await fetchReleaseByTag(tag);
+  const result = await getCachedReleaseByTag(tag);
 
   if (!result.ok && result.kind === "not_found") {
     notFound();

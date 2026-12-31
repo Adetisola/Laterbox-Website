@@ -16,9 +16,17 @@ interface HeroShowcaseProps {
 export function HeroShowcase({ downloadArea }: HeroShowcaseProps) {
   const [selectedId, setSelectedId] = useState<HeroTabId>("inbox");
   const [timerResetKey, setTimerResetKey] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
 
   useEffect(() => {
-    const intervalId = window.setInterval(() => {
+    if (isPaused) return;
+    const mediaQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    if (mediaQuery?.matches) return;
+
+    let intervalId: number | null = window.setInterval(() => {
       setSelectedId((current) => {
         const idx = HERO_VISUAL_STATES.findIndex((item) => item.id === current);
         const nextIdx = (idx + 1) % HERO_VISUAL_STATES.length;
@@ -26,8 +34,19 @@ export function HeroShowcase({ downloadArea }: HeroShowcaseProps) {
       });
     }, AUTO_ADVANCE_MS);
 
-    return () => window.clearInterval(intervalId);
-  }, [timerResetKey]);
+    const handleMotionChange = (event: MediaQueryListEvent) => {
+      if (event.matches && intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+    mediaQuery?.addEventListener?.("change", handleMotionChange);
+
+    return () => {
+      if (intervalId !== null) window.clearInterval(intervalId);
+      mediaQuery?.removeEventListener?.("change", handleMotionChange);
+    };
+  }, [timerResetKey, isPaused]);
 
   const handleManualSelect = useCallback((id: HeroTabId) => {
     setSelectedId(id);
@@ -38,7 +57,15 @@ export function HeroShowcase({ downloadArea }: HeroShowcaseProps) {
     HERO_VISUAL_STATES.find((item) => item.id === selectedId) ?? HERO_VISUAL_STATES[0];
 
   return (
-    <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-10 xl:gap-14">
+    <div
+      className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-10 xl:gap-14"
+      onFocusCapture={() => setIsPaused(true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsPaused(false);
+        }
+      }}
+    >
       <div className="mx-auto flex max-w-2xl flex-col items-center text-center lg:mx-0 lg:max-w-xl lg:items-start lg:text-left">
         <h1
           key={activeState.id}
