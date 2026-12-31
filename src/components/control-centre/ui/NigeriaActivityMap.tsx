@@ -382,7 +382,7 @@ export function NigeriaActivityMap({
                             aria-label={`${geo.name}: ${
                               hasValue
                                 ? metricView === "errors"
-                                  ? `${val} reported error${val === 1 ? "" : "s"}`
+                                  ? `${val} reported error${val === 1 ? "" : "s"}${isLive ? " (2h)" : ""}`
                                   : isLive
                                   ? `${val} active session${val === 1 ? "" : "s"}`
                                   : `${val} activity event${val === 1 ? "" : "s"}`
@@ -539,6 +539,11 @@ export function NigeriaActivityMap({
                         />
                         <span>Critical (&ge;15% or &ge;20 errs)</span>
                       </span>
+                      {isLive && (
+                        <span className="text-[10px] text-[var(--text-tertiary)]">
+                          (2h error context)
+                        </span>
+                      )}
                     </div>
                   )}
                   <span className="text-[10px] font-mono-meta text-[var(--text-tertiary)]">
@@ -590,7 +595,7 @@ export function NigeriaActivityMap({
                         </div>
                         <div className="rounded-lg bg-[var(--surface-primary)]/75 px-2.5 py-1.5">
                           <dt className="text-[10px] text-[var(--text-tertiary)]">
-                            Sessions started
+                            {isLive ? "Sessions started (2h)" : "Sessions started"}
                           </dt>
                           <dd className="font-mono-meta font-semibold text-[var(--text-primary)]">
                             {inspectedData.sessionsStarted.toLocaleString("en-US")}
@@ -632,7 +637,11 @@ export function NigeriaActivityMap({
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-[var(--text-primary)]">
-                      {metricView === "errors" ? "Top States by Reported Errors" : "Top States"}
+                      {metricView === "errors"
+                        ? isLive
+                          ? "Top States by Reported Errors (2h)"
+                          : "Top States by Reported Errors"
+                        : "Top States"}
                     </h3>
                     <span className="text-[10px] font-mono-meta text-[var(--text-tertiary)]">
                       {rankedStates.length} shown
@@ -671,7 +680,9 @@ export function NigeriaActivityMap({
                                   {primaryVal.toLocaleString("en-US")}{" "}
                                   <span className="text-[var(--text-tertiary)] font-normal">
                                     {metricView === "errors"
-                                      ? "err"
+                                      ? isLive
+                                        ? "err (2h)"
+                                        : "err"
                                       : isLive
                                       ? "live"
                                       : "ev"}
@@ -679,7 +690,7 @@ export function NigeriaActivityMap({
                                 </span>
                                 {metricView === "activity" && row.errorEvents > 0 && (
                                   <span className="text-[10px] text-[var(--status-warning)]">
-                                    · {row.errorEvents} err
+                                    · {row.errorEvents} {isLive ? "err (2h)" : "err"}
                                   </span>
                                 )}
                               </span>

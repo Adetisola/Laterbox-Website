@@ -744,7 +744,9 @@ export function WatchRetentionSection({
                                 {r.label}
                               </td>
                               <td className="py-2 pr-3 font-mono-meta text-[var(--text-secondary)]">
-                                {r.sampleCount.toLocaleString("en-US")}
+                                {r.suppressed || r.sampleCount == null
+                                  ? "—"
+                                  : r.sampleCount.toLocaleString("en-US")}
                               </td>
                               <td className="py-2 pr-3">
                                 {r.suppressed ? (
@@ -1031,7 +1033,7 @@ export function WatchRetentionSection({
                           {c.suppressed ? (
                             <StatusBadge tone="warning">Suppressed (&lt;{minCohortSize})</StatusBadge>
                           ) : (
-                            formatRateOrNA(c.openRate)
+                            formatRateOrNA(c.openRate, c.postedToOs)
                           )}
                         </td>
                         <td className="py-2 font-mono-meta">
@@ -1105,7 +1107,7 @@ export function WatchRetentionSection({
             <MetricTile
               label="Watchlist → Play"
               value={formatCountOrNA(wl.watchlistToPlay)}
-              subtext={`Rate ${formatRateOrNA(wl.watchlistToPlayRate)}`}
+              subtext={`Rate ${formatRateOrNA(wl.watchlistToPlayRate, wl.adds)}`}
             />
             <MetricTile
               label="Inferred Follows"

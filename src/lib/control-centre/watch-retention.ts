@@ -399,8 +399,13 @@ function normalizeBreakdownItems(
           ? `vCode ${String(obj.versionCode)}`
           : key
     );
-    const sampleCount = Math.max(0, Math.floor(asNumber(obj.sampleCount ?? obj.count, 0)));
-    const suppressed = Boolean(obj.suppressed) || (sampleCount > 0 && sampleCount < minCohortSize);
+    const rawSample = asNullableNumber(obj.sampleCount ?? obj.count);
+    const suppressed = Boolean(obj.suppressed) || (rawSample != null && rawSample > 0 && rawSample < minCohortSize);
+    const sampleCount = suppressed
+      ? null
+      : rawSample != null
+        ? Math.max(0, Math.floor(rawSample))
+        : null;
     const failureRate = asNullableNumber(obj.failureRate);
     const successRate = asNullableNumber(obj.successRate) ?? (failureRate != null ? Math.max(0, Math.min(1, 1 - failureRate)) : null);
     out.push({
@@ -702,7 +707,7 @@ function normalizeNotificationEffectiveness(
       actioned: Math.max(0, Math.floor(asNumber(c.actioned, 0))),
       dismissed: Math.max(0, Math.floor(asNumber(c.dismissed, 0))),
       attributedQualifiedWatches: asNullableNumber(c.attributedQualifiedWatches),
-      openRate: suppressed ? null : asNullableNumber(c.openRate),
+      openRate: suppressed || postedToOs <= 0 ? null : asNullableNumber(c.openRate),
       suppressed,
     });
   }

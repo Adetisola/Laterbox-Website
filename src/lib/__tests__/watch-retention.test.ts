@@ -705,3 +705,66 @@ test("Hides displays explicit zero and leaves unreported counts as N/A", () => {
   assert.equal(formatCountOrNA(normalizeWatchRetentionOverview({}).recommendationQuality?.reactionCounts?.hides),
     "N/A");
 });
+
+test("suppressed API/app-version breakdown rows mask sampleCount to null and zero-posted notification categories yield N/A openRate", () => {
+  const ov = normalizeWatchRetentionOverview({
+    days: 30,
+    playbackQuality: {
+      byApiLevel: [
+        { apiLevel: 33, suppressed: true },
+        { apiLevel: 34, sampleCount: 5, suppressed: true, successRate: 0.8 },
+        { apiLevel: 35, sampleCount: 42, suppressed: false, successRate: 0.95 },
+      ],
+      byAppVersion: [
+        { versionCode: 232, suppressed: true },
+        { versionCode: 233, sampleCount: 28, suppressed: false, successRate: 0.92 },
+      ],
+    },
+    notificationEffectiveness: {
+      byCategory: [
+        {
+          category: "inbox_helpful_tip",
+          postedToOs: 0,
+          opened: 0,
+          actioned: 0,
+          dismissed: 0,
+          suppressed: 12,
+          openRate: 0,
+        },
+        {
+          category: "movies_resume",
+          postedToOs: 50,
+          opened: 5,
+          actioned: 2,
+          dismissed: 30,
+          suppressed: 40,
+          openRate: 0.1,
+        },
+      ],
+    },
+  });
+
+  const apiRows = ov.playbackQuality?.byApiLevel ?? [];
+  assert.equal(apiRows[0].suppressed, true);
+  assert.equal(apiRows[0].sampleCount, null);
+  assert.equal(apiRows[1].suppressed, true);
+  assert.equal(apiRows[1].sampleCount, null);
+  assert.equal(apiRows[1].successRate, null);
+  assert.equal(apiRows[2].suppressed, false);
+  assert.equal(apiRows[2].sampleCount, 42);
+
+  const verRows = ov.playbackQuality?.byAppVersion ?? [];
+  assert.equal(verRows[0].suppressed, true);
+  assert.equal(verRows[0].sampleCount, null);
+  assert.equal(verRows[1].sampleCount, 28);
+
+  const catRows = ov.notificationEffectiveness?.byCategory ?? [];
+  assert.equal(catRows[0].category, "inbox_helpful_tip");
+  assert.equal(catRows[0].postedToOs, 0);
+  assert.equal(catRows[0].suppressed, false);
+  assert.equal(catRows[0].openRate, null);
+  assert.equal(formatRateOrNA(catRows[0].openRate, catRows[0].postedToOs), "N/A");
+  assert.equal(formatRateOrNA(0, 0), "N/A");
+  assert.equal(catRows[1].openRate, 0.1);
+  assert.equal(formatRateOrNA(catRows[1].openRate, catRows[1].postedToOs), "10.0%");
+});
