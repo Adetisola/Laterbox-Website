@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   LaterboxDateTimePicker,
   LaterboxSelect,
@@ -33,11 +33,20 @@ import {
   StatusBadge,
   inputClassName,
 } from "@/components/control-centre/ui/AdminPrimitives";
+import {
+  createInitialMaintenanceDisclosureState,
+  hasMaintenanceAnnouncementDisclosureError,
+  isMaintenanceAnnouncementDisclosureOpen,
+  reconcileMaintenanceDisclosureState,
+  setMaintenanceAnnouncementDisclosureOpen,
+  type ValidationFocusRequest,
+} from "@/lib/control-centre/validation-disclosure";
 
 interface MaintenanceSectionProps {
   config: ConfigPayload;
   destinations: string[];
   fieldErrors: Record<string, string>;
+  focusRequest?: ValidationFocusRequest | null;
   releases?: ReleaseCatalogueEntry[];
   latestAndroidRelease?: { tagName: string; versionCode: number };
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
@@ -159,11 +168,25 @@ export function MaintenanceSection({
   config,
   destinations,
   fieldErrors,
+  focusRequest = null,
   releases = [],
   latestAndroidRelease,
   onChange,
 }: MaintenanceSectionProps) {
   const { maintenance, announcements } = config;
+
+  const [disclosureState, setDisclosureState] = useState(() =>
+    createInitialMaintenanceDisclosureState(announcements, fieldErrors, focusRequest)
+  );
+  const reconciledDisclosureState = reconcileMaintenanceDisclosureState(
+    disclosureState,
+    announcements,
+    fieldErrors,
+    focusRequest
+  );
+  if (reconciledDisclosureState !== disclosureState) {
+    setDisclosureState(reconciledDisclosureState);
+  }
 
   const inlineErrors = validateMaintenanceInline(maintenance);
   const inlineMap: Record<string, string> = {};
@@ -799,16 +822,17 @@ export function MaintenanceSection({
 
                   {/* Optional title, button, dismissal & version filter */}
                   <details
-                    open={
-                      Boolean(
-                        titleErr ||
-                          destErr ||
-                          minVerErr ||
-                          maxVerErr ||
-                          ann.minVersionCode > 0 ||
-                          ann.maxVersionCode > 0
-                      ) || undefined
-                    }
+                    open={isMaintenanceAnnouncementDisclosureOpen(
+                      reconciledDisclosureState,
+                      ann,
+                      hasMaintenanceAnnouncementDisclosureError(fieldErrors, idx)
+                    )}
+                    onToggle={(e) => {
+                      const nextOpen = e.currentTarget.open;
+                      setDisclosureState((prev) =>
+                        setMaintenanceAnnouncementDisclosureOpen(prev, ann.id, nextOpen)
+                      );
+                    }}
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]/70 px-3 py-2 text-xs"
                   >
                     <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">
