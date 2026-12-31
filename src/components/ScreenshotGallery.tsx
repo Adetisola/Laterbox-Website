@@ -213,9 +213,16 @@ const MOBILE_PILLAR_CHIPS: HeroChipData[] = [
 interface ScreenshotGalleryProps {
   selectedId?: HeroTabId;
   onSelect?: (id: HeroTabId) => void;
+  playbackControl?: React.ReactNode;
+  paused?: boolean;
 }
 
-export function ScreenshotGallery({ selectedId: controlledId, onSelect }: ScreenshotGalleryProps) {
+export function ScreenshotGallery({
+  selectedId: controlledId,
+  onSelect,
+  playbackControl,
+  paused = false,
+}: ScreenshotGalleryProps) {
   const [uncontrolledId, setUncontrolledId] = useState<HeroTabId>("inbox");
   const selectedId = controlledId ?? uncontrolledId;
 
@@ -269,60 +276,69 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
     };
   }, [syncThumb]);
 
-  function handleTabKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    const idx = HERO_VISUAL_STATES.findIndex((item) => item.id === selectedId);
-    if (e.key === "ArrowRight") {
-      e.preventDefault();
-      const next = HERO_VISUAL_STATES[(idx + 1) % HERO_VISUAL_STATES.length];
-      handleSelect(next.id);
-      buttonRefs.current[next.id]?.focus();
-    } else if (e.key === "ArrowLeft") {
-      e.preventDefault();
-      const prev =
-        HERO_VISUAL_STATES[(idx - 1 + HERO_VISUAL_STATES.length) % HERO_VISUAL_STATES.length];
-      handleSelect(prev.id);
-      buttonRefs.current[prev.id]?.focus();
-    }
-  }
+  const selectIndex = (nextIdx: number) => {
+    const normalized = (nextIdx + HERO_VISUAL_STATES.length) % HERO_VISUAL_STATES.length;
+    const target = HERO_VISUAL_STATES[normalized];
+    handleSelect(target.id);
+    buttonRefs.current[target.id]?.focus();
+  };
 
   return (
     <div className="flex flex-col items-center">
       {/* Gliding Soft-Paper Segmented Switcher (Kept as pill exception) */}
-      <div
-        ref={tablistRef}
-        role="tablist"
-        aria-label="Laterbox Android app views"
-        onKeyDown={handleTabKeyDown}
-        className="seg-track max-w-full grid-cols-3"
-      >
+      <div className="flex max-w-full flex-wrap items-center justify-center gap-2.5">
         <div
-          ref={thumbRef}
-          aria-hidden="true"
-          className="seg-thumb"
-          style={{ opacity: 0 }}
-        />
-        {HERO_VISUAL_STATES.map((shot) => {
-          const active = shot.id === selected.id;
-          return (
-            <button
-              key={shot.id}
-              ref={(el) => {
-                buttonRefs.current[shot.id] = el;
-              }}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => handleSelect(shot.id)}
-              className={`relative z-10 min-h-[36px] cursor-pointer whitespace-nowrap px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 sm:px-5 sm:text-sm ${
-                active
-                  ? "text-[var(--text-primary)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {shot.shortTitle}
-            </button>
-          );
-        })}
+          ref={tablistRef}
+          role="tablist"
+          aria-label="Laterbox Android app views"
+          className="seg-track max-w-full grid-cols-3"
+        >
+          <div
+            ref={thumbRef}
+            aria-hidden="true"
+            className="seg-thumb"
+            style={{ opacity: 0 }}
+          />
+          {HERO_VISUAL_STATES.map((shot, idx) => {
+            const active = shot.id === selected.id;
+            return (
+              <button
+                key={shot.id}
+                ref={(el) => {
+                  buttonRefs.current[shot.id] = el;
+                }}
+                type="button"
+                role="tab"
+                tabIndex={active ? 0 : -1}
+                aria-selected={active}
+                onClick={() => handleSelect(shot.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    selectIndex(idx + 1);
+                  } else if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    selectIndex(idx - 1);
+                  } else if (e.key === "Home") {
+                    e.preventDefault();
+                    selectIndex(0);
+                  } else if (e.key === "End") {
+                    e.preventDefault();
+                    selectIndex(HERO_VISUAL_STATES.length - 1);
+                  }
+                }}
+                className={`relative z-10 min-h-[36px] cursor-pointer whitespace-nowrap px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 sm:px-5 sm:text-sm ${
+                  active
+                    ? "text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {shot.shortTitle}
+              </button>
+            );
+          })}
+        </div>
+        {playbackControl}
       </div>
 
       {/* Staged Android Device + Content-Hugging Micro-Chips */}
@@ -400,6 +416,7 @@ export function ScreenshotGallery({ selectedId: controlledId, onSelect }: Screen
       {/* Mobile seamless marquee of core pillar chip cards */}
       <div
         aria-label="Laterbox highlights"
+        data-paused={paused ? "true" : undefined}
         className="chip-marquee-viewport no-scrollbar -mx-4 mt-6 w-[calc(100%+2rem)] max-w-[100vw] overflow-hidden py-1.5 md:hidden"
       >
         <div className="chip-marquee-track flex w-max flex-nowrap items-stretch">

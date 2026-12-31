@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 export interface InstallStep {
   step: string;
@@ -22,24 +22,55 @@ export function InstallGuideRail({
   primaryDownloadSize,
 }: InstallGuideRailProps) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const current = steps[activeIndex] ?? steps[0];
 
   if (!current) return null;
 
+  const selectIndex = (nextIdx: number) => {
+    const normalized = (nextIdx + steps.length) % steps.length;
+    setActiveIndex(normalized);
+    tabRefs.current[normalized]?.focus();
+  };
+
   return (
     <div className="surface-folio mt-10 grid gap-6 rounded-[24px] p-5 sm:p-7 lg:grid-cols-12">
-      <div className="space-y-1.5 lg:col-span-5" role="tablist" aria-label="Android installation steps">
+      <div
+        className="space-y-1.5 lg:col-span-5"
+        role="tablist"
+        aria-orientation="vertical"
+        aria-label="Android installation steps"
+      >
         {steps.map((item, idx) => {
           const active = idx === activeIndex;
           return (
             <button
               key={item.step}
+              ref={(el) => {
+                tabRefs.current[idx] = el;
+              }}
               type="button"
               role="tab"
+              tabIndex={active ? 0 : -1}
               aria-selected={active}
               aria-controls="install-step-detail"
               id={`install-step-tab-${item.step}`}
               onClick={() => setActiveIndex(idx)}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+                  e.preventDefault();
+                  selectIndex(idx + 1);
+                } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  selectIndex(idx - 1);
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  selectIndex(0);
+                } else if (e.key === "End") {
+                  e.preventDefault();
+                  selectIndex(steps.length - 1);
+                }
+              }}
               className={`flex min-h-[44px] w-full items-center gap-3.5 rounded-xl px-3.5 py-2.5 text-left transition-colors ${
                 active
                   ? "bg-[var(--surface-secondary)] text-[var(--text-primary)]"
@@ -62,8 +93,9 @@ export function InstallGuideRail({
       <div
         id="install-step-detail"
         role="tabpanel"
+        tabIndex={0}
         aria-labelledby={`install-step-tab-${current.step}`}
-        className="surface-recessed flex flex-col justify-between rounded-2xl p-5 sm:p-6 lg:col-span-7"
+        className="surface-recessed flex flex-col justify-between rounded-2xl p-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] sm:p-6 lg:col-span-7"
       >
         <div>
           <span className="font-mono-meta inline-flex items-center rounded-full bg-[var(--accent-container)] px-3 py-0.5 text-xs font-medium text-[var(--accent-primary)]">

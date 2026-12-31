@@ -1,3 +1,5 @@
+import type { Metadata } from "next";
+
 export const SIGNING_CERT_SHA256 =
   "67388d12f96d7b15179ef02354842faabfaff944a49c466ad3f539d2a2063e32";
 
@@ -1021,4 +1023,41 @@ export function canDownloadReleaseApks(
 ): boolean {
   if (!releaseTag || !latestTag) return false;
   return releaseTag.trim() === latestTag.trim();
+}
+
+/**
+ * Builds Next.js metadata for `/releases/[tag]`.
+ * Reserves `noindex, nofollow` strictly for confirmed missing releases; transient
+ * upstream failures omit `robots` so search engines do not de-index valid URLs
+ * during GitHub outages or rate limits.
+ */
+export function buildReleaseDetailMetadata(
+  rawTag: string,
+  result: SingleReleaseResult
+): Metadata {
+  if (!result.ok) {
+    if (result.kind === "not_found") {
+      return {
+        title: "Release Not Found",
+        robots: { index: false, follow: false },
+      };
+    }
+    const safeTag = rawTag.trim();
+    return {
+      title: safeTag ? `Release ${safeTag}` : "Release Unavailable",
+    };
+  }
+
+  const allowDownload = canDownloadReleaseApks(
+    result.release.tagName,
+    result.latest?.tagName
+  );
+  return {
+    title: allowDownload
+      ? `${result.release.title} — APK Download & Checksums`
+      : `${result.release.title} — Release Notes & Checksums`,
+    description: allowDownload
+      ? `Download ${result.release.title} for Android (${ANDROID_MIN_VERSION_LABEL}), read release notes, and verify SHA-256 checksums.`
+      : `View release notes, build metadata, and SHA-256 checksums for archived ${result.release.title} (${ANDROID_MIN_VERSION_LABEL}).`,
+  };
 }
