@@ -104,9 +104,11 @@ async function handleProxy(
 
     const text = await upstream.text();
     let jsonBody: unknown = null;
+    let invalidJson = false;
     try {
       jsonBody = text ? JSON.parse(text) : {};
     } catch {
+      invalidJson = true;
       jsonBody = {
         detail:
           upstream.status >= 500
@@ -116,7 +118,7 @@ async function handleProxy(
     }
 
     const res = NextResponse.json(jsonBody, {
-      status: upstream.status,
+      status: invalidJson && upstream.status >= 200 && upstream.status < 300 ? 502 : upstream.status,
       headers: responseHeaders,
     });
 

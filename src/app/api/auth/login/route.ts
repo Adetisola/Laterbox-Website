@@ -29,7 +29,11 @@ export async function POST(req: NextRequest) {
 
   let body: { email?: string; password?: string; expiresHours?: number };
   try {
-    body = await req.json();
+    const rawBody = await req.json();
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json({ detail: "Invalid JSON body." }, { status: 400 });
+    }
+    body = rawBody as { email?: string; password?: string; expiresHours?: number };
   } catch {
     return NextResponse.json({ detail: "Invalid JSON body." }, { status: 400 });
   }
@@ -124,7 +128,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const payload = await upstream.json().catch(() => ({}));
+    const rawPayload = await upstream.json().catch(() => ({}));
+    const payload =
+      rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+        ? (rawPayload as Record<string, unknown>)
+        : {};
     if (!upstream.ok) {
       return NextResponse.json(
         { detail: payload.detail || "Administrator authentication failed." },

@@ -56,6 +56,7 @@ interface AnalyticsSectionProps {
   draftConfig?: ConfigPayload | null;
   publishedConfig?: ConfigPayload | null;
   onChange?: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
+  fieldErrors?: Record<string, string>;
 }
 
 const RANGE_OPTIONS: Array<{ value: AnalyticsRange; label: string; shortLabel: string; longLabel: string }> = [
@@ -85,6 +86,7 @@ export function AnalyticsSection({
   draftConfig,
   publishedConfig,
   onChange,
+  fieldErrors = {},
 }: AnalyticsSectionProps) {
   const matchingData = data?.range === range ? data : null;
   const kpis = matchingData?.kpis;
@@ -655,6 +657,7 @@ export function AnalyticsSection({
                 label="Operational pause reason (optional)"
                 htmlFor="field-analytics.pausedReason"
                 helperText="Recorded in Control Centre audit history (plain text, up to 240 characters)."
+                error={fieldErrors["analytics.pausedReason"]}
               >
                 <input
                   id="field-analytics.pausedReason"
@@ -672,7 +675,7 @@ export function AnalyticsSection({
                     }));
                   }}
                   placeholder="e.g. Investigating analytics storage or scheduled maintenance"
-                  className={inputClassName(false)}
+                  className={inputClassName(Boolean(fieldErrors["analytics.pausedReason"]))}
                 />
               </FormField>
             )}
@@ -730,7 +733,9 @@ export function AnalyticsSection({
                 <div>
                   <dt className="text-[var(--text-tertiary)]">Version coverage</dt>
                   <dd className="mt-0.5 font-mono-meta font-medium text-[var(--text-primary)]">
-                    {dq.versionCoveragePercent.toFixed(1)}%
+                    {(kpis?.activeInstalls ?? 0) > 0
+                      ? `${dq.versionCoveragePercent.toFixed(1)}%`
+                      : "—"}
                   </dd>
                 </div>
                 <div>

@@ -172,6 +172,10 @@ export function SystemStatusSection({
           <div className="py-8 text-center text-xs text-[var(--text-secondary)]">
             Loading persisted service health history…
           </div>
+        ) : error && !matchingData ? (
+          <div className="py-8 text-center text-xs text-[var(--text-tertiary)]">
+            System status history is currently unavailable. Retry when the backend recovers.
+          </div>
         ) : !matchingData ? (
           <div className="py-8 text-center text-xs text-[var(--text-tertiary)]">
             No status history available for {periodLabel.toLowerCase()} yet. Click &ldquo;Run check now&rdquo; to collect an initial baseline.

@@ -929,6 +929,7 @@ export function ControlCentreShell({
         });
         if (seq !== eiReqSeqRef.current || controller.signal.aborted) return;
         recordPollSuccess("ei");
+        lastEiFetchAtRef.current = Date.now();
         setEiData(ovRes);
 
         const embeddedSync = ovRes.experienceIntelligenceV3?.catalogSync;
@@ -977,9 +978,6 @@ export function ControlCentreShell({
         if (seq === eiReqSeqRef.current) {
           if (eiAbortRef.current === controller) {
             eiAbortRef.current = null;
-          }
-          if (!controller.signal.aborted) {
-            lastEiFetchAtRef.current = Date.now();
           }
           setEiLoading(false);
         }
@@ -1181,6 +1179,7 @@ export function ControlCentreShell({
         } else {
           setValidationErrors([]);
           setValidationResult(null);
+          setBannerMessage(null);
         }
         setPendingLeaveTarget(null);
         setPendingSectionAfterPublish(null);
@@ -1292,11 +1291,7 @@ export function ControlCentreShell({
     }, 0);
 
     const intervalId = window.setInterval(() => {
-      if (
-        document.visibilityState === "visible" &&
-        !trafficInFlightRef.current &&
-        Date.now() - lastTrafficFetchAtRef.current >= TRAFFIC_POLL_INTERVAL_MS
-      ) {
+      if (document.visibilityState === "visible" && !trafficInFlightRef.current) {
         void loadTraffic(trafficRange, trafficEnv, { silent: true });
       }
     }, TRAFFIC_POLL_INTERVAL_MS);
@@ -1463,10 +1458,14 @@ export function ControlCentreShell({
   // Intercept browser Back navigation when there are unpublished local changes
   const backGuardActiveRef = React.useRef(false);
   const allowNextPopRef = React.useRef(false);
+  const draftVersionRef = React.useRef(0);
 
   useEffect(() => {
+    const alreadyGuarded = Boolean(window.history.state?.laterboxUnsavedGuard);
     if (dirty && !backGuardActiveRef.current) {
-      window.history.pushState({ laterboxUnsavedGuard: true }, "");
+      if (!alreadyGuarded) {
+        window.history.pushState({ laterboxUnsavedGuard: true }, "");
+      }
       backGuardActiveRef.current = true;
     } else if (!dirty) {
       backGuardActiveRef.current = false;
@@ -1509,6 +1508,7 @@ export function ControlCentreShell({
   }, [validationErrors]);
 
   function updateDraft(mutator: (prev: ConfigPayload) => ConfigPayload) {
+    draftVersionRef.current += 1;
     setDraftConfig((prev) => {
       if (!prev) return prev;
       return mutator(structuredClone(prev));
@@ -1528,6 +1528,7 @@ export function ControlCentreShell({
   }
 
   function handleDiscardLocalChanges() {
+    draftVersionRef.current += 1;
     if (published) {
       setDraftConfig(structuredClone(published.config));
     }
@@ -1541,7 +1542,7 @@ export function ControlCentreShell({
     } else if (target?.type === "back") {
       allowNextPopRef.current = true;
       backGuardActiveRef.current = false;
-      window.history.back();
+      window.history.go(window.history.state?.laterboxUnsavedGuard ? -2 : -1);
     }
   }
 
@@ -1587,6 +1588,7 @@ export function ControlCentreShell({
     ? [
         ...(dirty &&
         draftConfig &&
+        !usingStaleWorkspace &&
         validationErrors.length === 0 &&
         !publishing &&
         !validating &&
@@ -1612,13 +1614,17 @@ export function ControlCentreShell({
               },
             ]
           : []),
-        {
-          id: "refresh-workspace",
-          label: "Reload Live Workspace",
-          description: "Fetch the latest published revision, analytics, and status.",
-          tone: "neutral" as const,
-          onRun: () => void loadWorkspace(true),
-        },
+        ...(!dirty
+          ? [
+              {
+                id: "refresh-workspace",
+                label: "Reload Live Workspace",
+                description: "Fetch the latest published revision, analytics, and status.",
+                tone: "neutral" as const,
+                onRun: () => void loadWorkspace(true),
+              },
+            ]
+          : []),
       ]
     : [];
 
@@ -1666,6 +1672,8 @@ export function ControlCentreShell({
 
   async function handleValidateDraft(silentSuccess = false): Promise<DraftValidationResult | null> {
     if (!draftConfig) return null;
+    const startDraftVersion = draftVersionRef.current;
+    const startWorkspaceSeq = workspaceReqSeqRef.current;
     setValidating(true);
     if (!silentSuccess) setBannerMessage(null);
     try {
@@ -1674,6 +1682,12 @@ export function ControlCentreShell({
         method: "POST",
         body: JSON.stringify({ config: safeConfig }),
       });
+      if (
+        draftVersionRef.current !== startDraftVersion ||
+        workspaceReqSeqRef.current !== startWorkspaceSeq
+      ) {
+        return null;
+      }
       setValidationResult(result);
       if (!result.valid) {
         setValidationErrors(result.errors);
@@ -1689,6 +1703,9 @@ export function ControlCentreShell({
       }
       return result;
     } catch (err) {
+      if (workspaceReqSeqRef.current !== startWorkspaceSeq) {
+        return null;
+      }
       const normalized = normalizeThrownError(err, "Could not validate changes before publishing.");
       if (normalized.isAuthError) {
         clearSessionAndWorkspace(normalized.message);
@@ -1711,6 +1728,8 @@ export function ControlCentreShell({
       setPendingSectionAfterPublish(null);
       return;
     }
+    const startDraftVersion = draftVersionRef.current;
+    const startWorkspaceSeq = workspaceReqSeqRef.current;
     openPublishInFlightRef.current = true;
     let opened = false;
     try {
@@ -1719,6 +1738,12 @@ export function ControlCentreShell({
         adminFetch<PublishedConfigRecord>("published").catch(() => null),
         adminFetch<AdminOverview>("overview").catch(() => null),
       ]);
+      if (
+        draftVersionRef.current !== startDraftVersion ||
+        workspaceReqSeqRef.current !== startWorkspaceSeq
+      ) {
+        return;
+      }
       if (latestOv) setOverview(latestOv);
       if (latestPub) {
         if (published && latestPub.revision !== published.revision) {
@@ -2439,6 +2464,7 @@ export function ControlCentreShell({
                   draftConfig={draftConfig}
                   publishedConfig={published?.config ?? null}
                   onChange={updateDraft}
+                  fieldErrors={fieldErrorMap}
                 />
               )}
 

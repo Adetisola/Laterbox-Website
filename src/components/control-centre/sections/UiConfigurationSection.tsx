@@ -368,14 +368,18 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
   }
 
   const hero = ensureHeroComponent();
-  const slides = [...(hero.slides || [])].sort((a, b) => a.order - b.order);
+  const orderedSlides = (hero.slides || [])
+    .map((slide, rawIndex) => ({ slide, rawIndex }))
+    .sort((a, b) => a.slide.order - b.slide.order);
+  const slides = orderedSlides.map((entry) => entry.slide);
   const firstActiveSlide = slides.find((s) => s.enabled) || null;
   const featured = featuredEntry?.comp || null;
-  const featuredTitleErr = featuredEntry
-    ? fieldErrors[`ui.components[${featuredEntry.index}].title`]
+  const featuredPrefix = featuredEntry ? `ui.components[${featuredEntry.index}]` : "";
+  const featuredTitleErr = featuredPrefix
+    ? fieldErrors[`${featuredPrefix}.title`]
     : undefined;
-  const featuredDestErr = featuredEntry
-    ? fieldErrors[`ui.components[${featuredEntry.index}].actionDestination`]
+  const featuredDestErr = featuredPrefix
+    ? fieldErrors[`${featuredPrefix}.actionDestination`]
     : undefined;
 
   return (
@@ -413,6 +417,14 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                     { value: "8000", label: "Every 8 seconds" },
                     { value: "10000", label: "Every 10 seconds" },
                     { value: "15000", label: "Every 15 seconds" },
+                    ...([4000, 6000, 8000, 10000, 15000].includes(hero.autoAdvanceMs)
+                      ? []
+                      : [
+                          {
+                            value: String(hero.autoAdvanceMs),
+                            label: `Every ${Math.max(1, Math.round(hero.autoAdvanceMs / 1000))} seconds (Custom)`,
+                          },
+                        ]),
                   ]}
                   onChange={(val) =>
                     updateHeroComponent({
@@ -508,9 +520,9 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
             </div>
           ) : (
             <div className="space-y-4">
-              {slides.map((slide, sIdx) => {
+              {orderedSlides.map(({ slide, rawIndex }, sIdx) => {
                 const slidePrefix = heroEntry
-                  ? `ui.components[${heroEntry.index}].slides[${sIdx}]`
+                  ? `ui.components[${heroEntry.index}].slides[${rawIndex}]`
                   : "";
                 const slideImgErr = slidePrefix
                   ? fieldErrors[`${slidePrefix}.imageUrl`]
@@ -670,8 +682,13 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                       </div>
 
                       <div className="grid gap-3 sm:grid-cols-2 min-w-0">
-                        <FormField label="Slide Heading" error={slideHeadErr}>
+                        <FormField
+                          label="Slide Heading"
+                          htmlFor={slidePrefix ? `field-${slidePrefix}.heading` : undefined}
+                          error={slideHeadErr}
+                        >
                           <input
+                            id={slidePrefix ? `field-${slidePrefix}.heading` : undefined}
                             type="text"
                             placeholder="Optional if graphic shows the title"
                             value={slide.heading}
@@ -729,9 +746,14 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
                         <div className="sm:col-span-2">
                           <FormField
                             label="When user taps button, open"
+                            htmlFor={slidePrefix ? `field-${slidePrefix}.actionDestination` : undefined}
                             error={slideDestErr}
                           >
-                            <div className="grid gap-2 sm:grid-cols-2">
+                            <div
+                              id={slidePrefix ? `field-${slidePrefix}.actionDestination` : undefined}
+                              tabIndex={-1}
+                              className="grid gap-2 sm:grid-cols-2 focus:outline-none"
+                            >
                               <LaterboxSelect
                                 ariaLabel="Slide button destination"
                                 value={
@@ -838,8 +860,14 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
         ) : (
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
-              <FormField label="Card Heading" required error={featuredTitleErr}>
+              <FormField
+                label="Card Heading"
+                htmlFor={featuredPrefix ? `field-${featuredPrefix}.title` : undefined}
+                required
+                error={featuredTitleErr}
+              >
                 <input
+                  id={featuredPrefix ? `field-${featuredPrefix}.title` : undefined}
                   type="text"
                   placeholder="e.g. Offline Weekend Watchlist"
                   value={featured.title}
@@ -873,10 +901,15 @@ async function downscaleHeroImageIfNeeded(file: File): Promise<File> {
               <div className="sm:col-span-2">
                 <FormField
                   label="Destination when tapped"
+                  htmlFor={featuredPrefix ? `field-${featuredPrefix}.actionDestination` : undefined}
                   required
                   error={featuredDestErr}
                 >
-                  <div className="grid gap-2 sm:grid-cols-2">
+                  <div
+                    id={featuredPrefix ? `field-${featuredPrefix}.actionDestination` : undefined}
+                    tabIndex={-1}
+                    className="grid gap-2 sm:grid-cols-2 focus:outline-none"
+                  >
                     <LaterboxSelect
                       ariaLabel="Featured card destination"
                       value={

@@ -65,7 +65,9 @@ export function InfoTooltip({
   label?: string;
   align?: "left" | "center" | "right";
 }) {
-  const [open, setOpen] = React.useState(false);
+  const [hovered, setHovered] = React.useState(false);
+  const [pinned, setPinned] = React.useState(false);
+  const open = hovered || pinned;
   const containerRef = React.useRef<HTMLSpanElement | null>(null);
   const tooltipId = React.useId();
 
@@ -76,11 +78,15 @@ export function InfoTooltip({
         containerRef.current &&
         !containerRef.current.contains(event.target as Node)
       ) {
-        setOpen(false);
+        setPinned(false);
+        setHovered(false);
       }
     };
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setPinned(false);
+        setHovered(false);
+      }
     };
     document.addEventListener("mousedown", handleOutside);
     document.addEventListener("touchstart", handleOutside, { passive: true });
@@ -103,8 +109,12 @@ export function InfoTooltip({
     <span
       ref={containerRef}
       className="relative inline-flex items-center align-middle"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse") setHovered(true);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse") setHovered(false);
+      }}
     >
       <button
         type="button"
@@ -113,12 +123,21 @@ export function InfoTooltip({
         aria-describedby={open ? tooltipId : undefined}
         onClick={(e) => {
           e.stopPropagation();
-          setOpen((prev) => !prev);
+          setPinned((prev) => {
+            const next = !prev;
+            if (!next) setHovered(false);
+            return next;
+          });
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={(e) => {
+          if (e.currentTarget.matches(":focus-visible")) {
+            setHovered(true);
+          }
+        }}
         onBlur={(e) => {
           if (!containerRef.current?.contains(e.relatedTarget as Node)) {
-            setOpen(false);
+            setHovered(false);
+            setPinned(false);
           }
         }}
         className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-secondary)] text-[10px] font-semibold leading-none text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] cursor-pointer transition-colors"

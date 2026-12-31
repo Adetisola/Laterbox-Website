@@ -38,7 +38,7 @@ interface TrafficSectionProps {
 }
 
 export function TrafficSection({
-  data,
+  data: rawData,
   range,
   environment,
   loading,
@@ -50,6 +50,8 @@ export function TrafficSection({
   const [hoveredBucketIdx, setHoveredBucketIdx] = useState<number | null>(null);
   const [focusedServiceId, setFocusedServiceId] = useState<string | null>(null);
 
+  const data =
+    rawData && rawData.range === range && rawData.environment === environment ? rawData : null;
   const freshness = getTrafficFreshnessMeta(data);
   const periodLabel = describeTrafficRange(range);
   const envLabel = environment === "staging" ? "Staging" : "Production";
@@ -59,6 +61,11 @@ export function TrafficSection({
     return data.services.filter((s) => s.requests > 0);
   }, [data]);
 
+  const effectiveFocusedServiceId = useMemo(() => {
+    if (!focusedServiceId) return null;
+    return activeServices.some((s) => s.serviceId === focusedServiceId) ? focusedServiceId : null;
+  }, [activeServices, focusedServiceId]);
+
   const maxServiceRequests = useMemo(() => {
     if (!data || data.services.length === 0) return 1;
     return Math.max(1, ...data.services.map((s) => s.requests));
@@ -67,10 +74,10 @@ export function TrafficSection({
   // Keep legend & stacked order stable: highest-volume services first (bottom of stack).
   const stackOrderIds = useMemo(() => {
     if (!data) return [];
-    if (focusedServiceId) return [focusedServiceId];
+    if (effectiveFocusedServiceId) return [effectiveFocusedServiceId];
     const withTraffic = data.services.filter((s) => s.requests > 0).map((s) => s.serviceId);
     return withTraffic.length > 0 ? withTraffic : [];
-  }, [data, focusedServiceId]);
+  }, [data, effectiveFocusedServiceId]);
 
   const statusTotal = useMemo(() => {
     if (!data) return 0;
@@ -148,6 +155,7 @@ export function TrafficSection({
                     aria-pressed={active}
                     onClick={() => {
                       setHoveredBucketIdx(null);
+                      setFocusedServiceId(null);
                       onRangeChange(opt.value);
                     }}
                     className={`min-h-[34px] sm:min-h-[30px] rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer ${

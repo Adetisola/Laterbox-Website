@@ -58,15 +58,25 @@ export function StatusTimelineBar({
   showLegend = false,
 }: StatusTimelineBarProps) {
   const resetKey = `${range}:${segments.length}`;
-  const [activeState, setActiveState] = React.useState<{ key: string; idx: number } | null>(null);
-  const activeIdx = activeState && activeState.key === resetKey ? activeState.idx : null;
-  const setActiveIdx = (next: number | null | ((prev: number | null) => number | null)) => {
-    setActiveState((prevState) => {
+  const [hoveredState, setHoveredState] = React.useState<{ key: string; idx: number } | null>(null);
+  const [pinnedState, setPinnedState] = React.useState<{ key: string; idx: number } | null>(null);
+  const hoveredIdx = hoveredState && hoveredState.key === resetKey ? hoveredState.idx : null;
+  const pinnedIdx = pinnedState && pinnedState.key === resetKey ? pinnedState.idx : null;
+  const setHoveredIdx = (next: number | null | ((prev: number | null) => number | null)) => {
+    setHoveredState((prevState) => {
       const prevIdx = prevState && prevState.key === resetKey ? prevState.idx : null;
       const resolved = typeof next === "function" ? next(prevIdx) : next;
       return resolved === null ? null : { key: resetKey, idx: resolved };
     });
   };
+  const setPinnedIdx = (next: number | null | ((prev: number | null) => number | null)) => {
+    setPinnedState((prevState) => {
+      const prevIdx = prevState && prevState.key === resetKey ? prevState.idx : null;
+      const resolved = typeof next === "function" ? next(prevIdx) : next;
+      return resolved === null ? null : { key: resetKey, idx: resolved };
+    });
+  };
+  const activeIdx = pinnedIdx ?? hoveredIdx;
   const markers = React.useMemo(() => getStatusTimelineMarkers(range), [range]);
 
   const selected = activeIdx !== null ? segments[activeIdx] ?? null : null;
@@ -78,21 +88,43 @@ export function StatusTimelineBar({
         role="group"
         aria-label={label}
         className={`flex w-full items-stretch ${compact ? "gap-[2px] h-5" : "gap-[2px] sm:gap-[3px] h-8"}`}
-        onMouseLeave={() => setActiveIdx(null)}
+        onPointerLeave={(e) => {
+          if (e.pointerType === "mouse") setHoveredIdx(null);
+        }}
       >
         {segments.map((seg, idx) => {
           const meta = getServiceStatusMeta(seg.status);
+          const segLabel = `${formatLocalDateTime(seg.startIso)}: ${meta.label}${
+            seg.avgLatencyMs !== null ? `, ${seg.avgLatencyMs}ms` : ""
+          }`;
+          if (compact) {
+            return (
+              <span
+                key={seg.startMs}
+                title={segLabel}
+                aria-hidden="true"
+                className="flex-1 min-w-[2px] rounded-[2px]"
+                style={{
+                  backgroundColor: meta.barColorVar,
+                  opacity: seg.status === "unknown" ? 0.32 : 0.9,
+                }}
+              />
+            );
+          }
           const isSelected = activeIdx === idx;
           return (
             <button
               key={seg.startMs}
               type="button"
-              onMouseEnter={() => setActiveIdx(idx)}
-              onFocus={() => setActiveIdx(idx)}
-              onClick={() => setActiveIdx((prev) => (prev === idx ? null : idx))}
-              aria-label={`${formatLocalDateTime(seg.startIso)}: ${meta.label}${
-                seg.avgLatencyMs !== null ? `, ${seg.avgLatencyMs}ms` : ""
-              }`}
+              onPointerEnter={(e) => {
+                if (e.pointerType === "mouse") setHoveredIdx(idx);
+              }}
+              onFocus={(e) => {
+                if (e.currentTarget.matches(":focus-visible")) setHoveredIdx(idx);
+              }}
+              onBlur={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
+              onClick={() => setPinnedIdx((prev) => (prev === idx ? null : idx))}
+              aria-label={segLabel}
               className={`flex-1 min-w-[2px] rounded-[2px] transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)] ${
                 isSelected ? "ring-1 ring-[var(--text-primary)] opacity-100" : ""
               }`}

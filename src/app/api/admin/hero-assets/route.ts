@@ -50,6 +50,41 @@ async function readResponseBytesWithLimit(
   return Buffer.concat(chunks, totalBytes);
 }
 
+async function readRequestBytesWithLimit(
+  req: NextRequest,
+  maxBytes: number
+): Promise<Uint8Array | null> {
+  const rawContentLen = req.headers.get("content-length");
+  if (rawContentLen) {
+    const contentLen = Number(rawContentLen);
+    if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+      return null;
+    }
+  }
+  if (!req.body) {
+    return new Uint8Array(0);
+  }
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes);
+}
+
 export async function POST(req: NextRequest) {
   if (
     !isSameOriginMutationAllowed({
@@ -74,20 +109,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const rawContentLen = req.headers.get("content-length");
-  if (rawContentLen) {
-    const contentLen = Number(rawContentLen);
-    if (Number.isFinite(contentLen) && contentLen > MAX_MULTIPART_REQUEST_BYTES) {
-      return NextResponse.json(
-        { detail: "Image file size must be 650 KB or smaller." },
-        { status: 413 }
-      );
-    }
+  const boundedBody = await readRequestBytesWithLimit(req, MAX_MULTIPART_REQUEST_BYTES);
+  if (boundedBody === null) {
+    return NextResponse.json(
+      { detail: "Image file size must be 650 KB or smaller." },
+      { status: 413 }
+    );
   }
 
   let formData: FormData;
   try {
-    formData = await req.formData();
+    const contentType = req.headers.get("content-type") || "";
+    formData = await new Response(boundedBody as unknown as BodyInit, {
+      headers: contentType ? { "content-type": contentType } : {},
+    }).formData();
   } catch {
     return NextResponse.json(
       { detail: "Invalid multipart upload payload." },
@@ -162,9 +197,11 @@ export async function POST(req: NextRequest) {
 
     const text = await upstream.text();
     let jsonBody: unknown = null;
+    let invalidJson = false;
     try {
       jsonBody = text ? JSON.parse(text) : {};
     } catch {
+      invalidJson = true;
       jsonBody = {
         detail:
           upstream.status >= 500
@@ -174,7 +211,7 @@ export async function POST(req: NextRequest) {
     }
 
     const res = NextResponse.json(jsonBody, {
-      status: upstream.status,
+      status: invalidJson && upstream.status >= 200 && upstream.status < 300 ? 502 : upstream.status,
       headers: { "Cache-Control": "no-store" },
     });
 

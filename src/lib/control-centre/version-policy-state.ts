@@ -183,11 +183,15 @@ export function applyMonitorRecommendationToggle(
   const production = filterPublishedProductionReleases(releases);
   const minFloor = prev.minimumSupportedVersionCode > 0 ? prev.minimumSupportedVersionCode : 0;
   const preferred = pickDefaultRelease(production, latestRelease, minFloor);
+  const effectivePreferred =
+    preferred.versionCode >= minFloor
+      ? preferred
+      : { versionCode: minFloor, tagName: prev.minimumSupportedTag || "" };
   return {
     ...prev,
-    recommendLatestRelease: preferred.versionCode <= 0,
-    recommendedVersionCode: preferred.versionCode,
-    recommendedTag: preferred.tagName,
+    recommendLatestRelease: effectivePreferred.versionCode <= 0,
+    recommendedVersionCode: effectivePreferred.versionCode,
+    recommendedTag: effectivePreferred.tagName,
   };
 }
 

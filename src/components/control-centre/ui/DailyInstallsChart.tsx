@@ -239,7 +239,9 @@ export function DailyInstallsChart({
     [matchingData]
   );
 
-  // When range or dataset length changes, jump cleanly to the newest (rightmost) 7-day window.
+  // When range or dataset length changes, jump cleanly to the newest (rightmost) 7-day window,
+  // or to the previous 7-day window when expanding from 7D via the step-back button.
+  const pendingStepBackRef = useRef(false);
   const datasetResetKey = `${range}:${matchingData?.endDay ?? ""}:${totalPages}`;
   useEffect(() => {
     const el = scrollRef.current;
@@ -247,9 +249,14 @@ export function DailyInstallsChart({
     if (lastProgrammaticPageKeyRef.current === datasetResetKey) return;
     lastProgrammaticPageKeyRef.current = datasetResetKey;
 
-    const targetIndex = totalPages - 1;
+    const shouldStepBack = pendingStepBackRef.current && totalPages >= 2;
+    pendingStepBackRef.current = false;
+    const targetIndex = shouldStepBack ? totalPages - 2 : totalPages - 1;
     const raf = window.requestAnimationFrame(() => {
-      el.scrollTo({ left: el.scrollWidth, behavior: "auto" });
+      el.scrollTo({
+        left: shouldStepBack ? targetIndex * el.clientWidth : el.scrollWidth,
+        behavior: "auto",
+      });
       setActivePageIndex(targetIndex);
     });
     return () => window.cancelAnimationFrame(raf);
@@ -280,7 +287,8 @@ export function DailyInstallsChart({
     if (clampedPageIndex > 0) {
       scrollToPage(clampedPageIndex - 1);
     } else if (range === "7d") {
-      // Gracefully expand to 30d so stepping back from the 7-day view feels natural.
+      // Gracefully expand to 30d and land on the previous 7-day window once 30d data loads.
+      pendingStepBackRef.current = true;
       onRangeChange("30d");
     }
   }, [clampedPageIndex, onRangeChange, range, scrollToPage]);
@@ -642,7 +650,7 @@ export function DailyInstallsChart({
       </div>
 
       {/* Honest historical coverage note */}
-      {data?.coverageNote && (
+      {matchingData?.coverageNote && (
         <p className="flex items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/45 px-3 py-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
           <span
             aria-hidden="true"
@@ -651,9 +659,9 @@ export function DailyInstallsChart({
             i
           </span>
           <span>
-            {data.coverageNote}
-            {data.lifetimeInstallsExact && data.lifetimeInstalls !== null
-              ? ` Lifetime total: ${data.lifetimeInstalls.toLocaleString("en-US")}.`
+            {matchingData.coverageNote}
+            {matchingData.lifetimeInstallsExact && typeof matchingData.lifetimeInstalls === "number"
+              ? ` Lifetime total: ${matchingData.lifetimeInstalls.toLocaleString("en-US")}.`
               : ""}
           </span>
         </p>

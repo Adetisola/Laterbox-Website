@@ -242,7 +242,11 @@ export function VersionPolicySection({
             helperText="Start with Monitor only to verify version-header adoption before enforcing blocking updates."
             error={modeErr}
           >
-            <div className="grid gap-2.5 sm:grid-cols-3">
+            <div
+              id="field-versionPolicy.enforcementMode"
+              tabIndex={-1}
+              className="grid gap-2.5 sm:grid-cols-3 focus:outline-none"
+            >
               {(
                 [
                   {
@@ -534,7 +538,7 @@ export function VersionPolicySection({
                   Backend Version-Check Readout{analyticsRange ? ` (${analyticsRange})` : ""}
                 </p>
                 <StatusBadge tone="neutral">
-                  Mode: {versionEnforcementSummary.mode || effectiveMode}
+                  Mode: {versionEnforcementSummary.mode || "unknown"}
                 </StatusBadge>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
