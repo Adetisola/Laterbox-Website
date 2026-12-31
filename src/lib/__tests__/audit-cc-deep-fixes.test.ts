@@ -4061,6 +4061,27 @@ describe("Control Centre deep audit regressions", () => {
     const staleFenceStart = shellSrc.indexOf('title: "Session changed in another tab"');
     assert.ok(staleFenceStart >= 0);
     assert.ok(shellSrc.slice(staleFenceStart, staleFenceStart + 350).includes("showSafeReload: true"));
+
+    // 5. Pass 15: loadWorkspace returns typed WorkspaceLoadOutcome, and handleRollback reloads
+    //    without discardLocalDraft: true and gates the success banner on reloadOutcome === "loaded".
+    assert.ok(
+      shellSrc.includes('type WorkspaceLoadOutcome = "loaded" | "conflict" | "partial" | "failed" | "aborted";')
+    );
+    assert.ok(lwSlice.includes("): Promise<WorkspaceLoadOutcome> => {"));
+    assert.ok(lwSlice.includes('loadOutcome = "partial";'));
+    assert.ok(lwSlice.includes('loadOutcome = "conflict";'));
+    assert.ok(lwSlice.includes("return loadOutcome;"));
+    const rbStart = shellSrc.indexOf("async function handleRollback(");
+    const rbEnd = shellSrc.indexOf("async function handleSignOut(", rbStart);
+    assert.ok(rbStart >= 0 && rbEnd > rbStart);
+    const rbSlice = shellSrc.slice(rbStart, rbEnd);
+    assert.ok(rbSlice.includes("const reloadOutcome = await loadWorkspace(false);"));
+    assert.equal(rbSlice.includes("discardLocalDraft"), false);
+    assert.ok(rbSlice.includes('if (reloadOutcome === "loaded") {'));
+    assert.ok(
+      rbSlice.indexOf('if (reloadOutcome === "loaded") {') <
+        rbSlice.indexOf('title: "Previous settings restored"')
+    );
   });
 
   // Pass 10 Finding 3: End-to-end session-scoped hero image upload binding

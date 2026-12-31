@@ -353,6 +353,8 @@ async function adminFetch<T>(
   return parsed.data as T;
 }
 
+type WorkspaceLoadOutcome = "loaded" | "conflict" | "partial" | "failed" | "aborted";
+
 export function ControlCentreShell({
   latestAndroidRelease = {
     tagName: LATEST_PUBLISHED_FALLBACK.tagName,
@@ -571,8 +573,8 @@ export function ControlCentreShell({
         discardLocalDraft?: boolean;
         reverifyAttempt?: number;
       }
-    ) => Promise<void>
-  >(async () => {});
+    ) => Promise<WorkspaceLoadOutcome>
+  >(async () => "aborted");
   const openPublishInFlightRef = useRef<boolean>(false);
   const backGuardActiveRef = useRef(false);
   const pendingBackBypassRef = useRef<{ expiresAt: number } | null>(null);
@@ -1727,7 +1729,7 @@ export function ControlCentreShell({
         discardLocalDraft?: boolean;
         reverifyAttempt?: number;
       }
-    ) => {
+    ): Promise<WorkspaceLoadOutcome> => {
       const isSessionUnverified = () => crossTabSessionSyncStateRef.current !== "verified";
       if (principalRef.current && isSessionUnverified()) {
         pendingWorkspaceResumeRef.current = null;
@@ -1736,7 +1738,7 @@ export function ControlCentreShell({
           if (principalRef.current && isSessionUnverified()) {
             pendingWorkspaceResumeRef.current = { withSpinner, options };
           }
-          return;
+          return "failed";
         }
       }
       pendingWorkspaceResumeRef.current = null;
@@ -1775,7 +1777,7 @@ export function ControlCentreShell({
           sessionGenerationRef.current !== reqSessionGen ||
           signal.aborted
         ) {
-          return;
+          return "aborted";
         }
         if (getCrossTabSessionEpoch() !== epochAtStart) {
           if (principalRef.current) {
@@ -1785,9 +1787,10 @@ export function ControlCentreShell({
               undefined,
               { withSpinner, options }
             );
+            return "aborted";
           } else if (reverifyAttempt < 3) {
             restarted = true;
-            void loadWorkspaceRef.current(withSpinner, {
+            return await loadWorkspaceRef.current(withSpinner, {
               ...options,
               reverifyAttempt: reverifyAttempt + 1,
             });
@@ -1795,14 +1798,14 @@ export function ControlCentreShell({
             clearSessionAndWorkspace(
               "Your administrator session changed repeatedly in another tab. Please sign in again."
             );
+            return "failed";
           }
-          return;
         }
         if (principalRef.current && principalRef.current.uid !== me.uid) {
           clearSessionAndWorkspace(
             "Signed in as a different administrator in another tab."
           );
-          return;
+          return "aborted";
         }
 
         const staleKey = `laterbox-cc-stale-workspace-v1:${me.uid}`;
@@ -1821,7 +1824,7 @@ export function ControlCentreShell({
           sessionGenerationRef.current !== reqSessionGen ||
           signal.aborted
         ) {
-          return;
+          return "aborted";
         }
         if (getCrossTabSessionEpoch() !== epochAtStart) {
           if (principalRef.current && publishedRef.current) {
@@ -1831,11 +1834,12 @@ export function ControlCentreShell({
               undefined,
               { withSpinner, options }
             );
+            return "aborted";
           } else if (reverifyAttempt < 3) {
             clearSessionAndWorkspace(null);
             restarted = true;
             setCheckingAuth(true);
-            void loadWorkspaceRef.current(withSpinner, {
+            return await loadWorkspaceRef.current(withSpinner, {
               ...options,
               reverifyAttempt: reverifyAttempt + 1,
             });
@@ -1843,8 +1847,8 @@ export function ControlCentreShell({
             clearSessionAndWorkspace(
               "Your administrator session changed repeatedly in another tab. Please sign in again."
             );
+            return "failed";
           }
-          return;
         }
 
         const wave1Settled = [ovRes, catRes, pubRes];
@@ -1868,7 +1872,7 @@ export function ControlCentreShell({
             if (reverifyAttempt < 3) {
               restarted = true;
               if (!publishedRef.current) setCheckingAuth(true);
-              void loadWorkspaceRef.current(withSpinner, {
+              return await loadWorkspaceRef.current(withSpinner, {
                 ...options,
                 reverifyAttempt: reverifyAttempt + 1,
               });
@@ -1879,9 +1883,10 @@ export function ControlCentreShell({
                 text: authMsg,
                 showSafeReload: true,
               });
+              return "failed";
             }
           }
-          return;
+          return verified ? "aborted" : "failed";
         }
 
         if (catRes.status === "fulfilled") {
@@ -1990,7 +1995,7 @@ export function ControlCentreShell({
           sessionGenerationRef.current !== reqSessionGen ||
           signal.aborted
         ) {
-          return;
+          return "aborted";
         }
         if (getCrossTabSessionEpoch() !== epochAtStart) {
           if (principalRef.current && publishedRef.current) {
@@ -2000,11 +2005,12 @@ export function ControlCentreShell({
               undefined,
               { withSpinner, options }
             );
+            return "aborted";
           } else if (reverifyAttempt < 3) {
             clearSessionAndWorkspace(null);
             restarted = true;
             setCheckingAuth(true);
-            void loadWorkspaceRef.current(withSpinner, {
+            return await loadWorkspaceRef.current(withSpinner, {
               ...options,
               reverifyAttempt: reverifyAttempt + 1,
             });
@@ -2012,8 +2018,8 @@ export function ControlCentreShell({
             clearSessionAndWorkspace(
               "Your administrator session changed repeatedly in another tab. Please sign in again."
             );
+            return "failed";
           }
-          return;
         }
 
         const wave2AuthFailure =
@@ -2040,7 +2046,7 @@ export function ControlCentreShell({
             if (reverifyAttempt < 3) {
               restarted = true;
               if (!publishedRef.current) setCheckingAuth(true);
-              void loadWorkspaceRef.current(withSpinner, {
+              return await loadWorkspaceRef.current(withSpinner, {
                 ...options,
                 reverifyAttempt: reverifyAttempt + 1,
               });
@@ -2051,9 +2057,10 @@ export function ControlCentreShell({
                 text: authMsg,
                 showSafeReload: true,
               });
+              return "failed";
             }
           }
-          return;
+          return verified ? "aborted" : "failed";
         }
 
         if (relRes.status === "fulfilled" && Array.isArray(relRes.value.releases)) {
@@ -2073,6 +2080,7 @@ export function ControlCentreShell({
 
         const settled = [ovRes, catRes, pubRes, revRes, audRes];
         const firstFailure = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+        let loadOutcome: WorkspaceLoadOutcome = "loaded";
         if (firstFailure) {
           const normalized = normalizeThrownError(firstFailure.reason, "Some Control Centre data could not be loaded.");
           setBannerMessage({
@@ -2084,6 +2092,7 @@ export function ControlCentreShell({
               ? `${normalized.message} Non-Firestore tools remain available; publishing and rollback are disabled until Firestore recovers.`
               : normalized.message,
           });
+          loadOutcome = "partial";
         } else if (
           preserveDraftConflict ||
           (pubValue &&
@@ -2100,6 +2109,7 @@ export function ControlCentreShell({
               : `Another administrator (${pubValue?.publishedByEmail || "team member"}) published newer settings while you were editing. Your local edits were preserved — rebase onto the latest revision or discard and reload before publishing.`,
             showReload: true,
           });
+          loadOutcome = "conflict";
         } else if (shouldReplaceDraft) {
           setValidationErrors([]);
           setValidationResult(null);
@@ -2112,16 +2122,17 @@ export function ControlCentreShell({
           setPendingSectionAfterPublish(null);
         }
         setAuthError(null);
+        return loadOutcome;
       } catch (err) {
         if (
           seq !== workspaceReqSeqRef.current ||
           sessionGenerationRef.current !== reqSessionGen ||
           signal.aborted
         ) {
-          return;
+          return "aborted";
         }
-        if (err instanceof Error && err.name === "AbortError") return;
-        if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return;
+        if (err instanceof Error && err.name === "AbortError") return "aborted";
+        if (err instanceof AdminApiError && err.normalized.code === "session_verification_required") return "aborted";
         const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
         if (normalized.isAuthError) {
           if (getCrossTabSessionEpoch() !== epochAtStart) {
@@ -2130,9 +2141,10 @@ export function ControlCentreShell({
                 withSpinner,
                 options,
               });
+              return "aborted";
             } else if (reverifyAttempt < 3) {
               restarted = true;
-              void loadWorkspaceRef.current(withSpinner, {
+              return await loadWorkspaceRef.current(withSpinner, {
                 ...options,
                 reverifyAttempt: reverifyAttempt + 1,
               });
@@ -2140,11 +2152,13 @@ export function ControlCentreShell({
               clearSessionAndWorkspace(
                 "Your administrator session changed repeatedly in another tab. Please sign in again."
               );
+              return "failed";
             }
           } else if (options?.silentAuthProbe && !principalRef.current) {
             // Only the initial unauthenticated mount probe clears directly without re-probing /api/admin/me;
             // post-login verification and mid-session reloads verify the live session first.
             clearSessionAndWorkspace(null);
+            return "failed";
           } else {
             const verified = await handleVerifiedAuthError(normalized.message, reqSessionGen, {
               source: withSpinner ? "user" : "background",
@@ -2160,7 +2174,7 @@ export function ControlCentreShell({
               if (reverifyAttempt < 3) {
                 restarted = true;
                 if (!publishedRef.current) setCheckingAuth(true);
-                void loadWorkspaceRef.current(withSpinner, {
+                return await loadWorkspaceRef.current(withSpinner, {
                   ...options,
                   reverifyAttempt: reverifyAttempt + 1,
                 });
@@ -2171,8 +2185,10 @@ export function ControlCentreShell({
                   text: normalized.message,
                   showSafeReload: true,
                 });
+                return "failed";
               }
             }
+            return verified ? "aborted" : "failed";
           }
         } else {
           setBannerMessage({
@@ -2180,6 +2196,7 @@ export function ControlCentreShell({
             title: "Unable to load Control Centre settings",
             text: normalized.message,
           });
+          return "failed";
         }
       } finally {
         cleanup();
@@ -3211,32 +3228,36 @@ export function ControlCentreShell({
         }),
       });
       if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
-      await loadWorkspace(false, { discardLocalDraft: true });
+      const reloadOutcome = await loadWorkspace(false);
       if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
-      lastAnalyticsFetchAtRef.current = 0;
-      lastStatusFetchAtRef.current = 0;
-      lastEiFetchAtRef.current = 0;
-      lastWatchRetentionFetchAtRef.current = 0;
-      if (activeSection === "analytics" || activeSection === "overview") {
-        void loadAnalytics(analyticsRange, true, true);
+      if (reloadOutcome !== "aborted" && reloadOutcome !== "failed") {
+        lastAnalyticsFetchAtRef.current = 0;
+        lastStatusFetchAtRef.current = 0;
+        lastEiFetchAtRef.current = 0;
+        lastWatchRetentionFetchAtRef.current = 0;
+        if (activeSection === "analytics" || activeSection === "overview") {
+          void loadAnalytics(analyticsRange, true, true);
+        }
+        if (activeSection === "intelligence" || activeSection === "overview") {
+          void loadEiOverview(true, true);
+        }
+        if (activeSection === "notifications") {
+          void loadNotifications(notifRange, true, true);
+        }
+        if (activeSection === "watch-retention") {
+          void loadWatchRetention(watchRetentionRange, true, true);
+        }
+        if (activeSection === "status" || activeSection === "overview") {
+          void loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false, true);
+        }
       }
-      if (activeSection === "intelligence" || activeSection === "overview") {
-        void loadEiOverview(true, true);
+      if (reloadOutcome === "loaded") {
+        setBannerMessage({
+          kind: "success",
+          title: "Previous settings restored",
+          text: "The selected settings have been published back to live Laterbox.",
+        });
       }
-      if (activeSection === "notifications") {
-        void loadNotifications(notifRange, true, true);
-      }
-      if (activeSection === "watch-retention") {
-        void loadWatchRetention(watchRetentionRange, true, true);
-      }
-      if (activeSection === "status" || activeSection === "overview") {
-        void loadSystemStatus(activeSection === "status" ? statusRange : "24h", true, false, true);
-      }
-      setBannerMessage({
-        kind: "success",
-        title: "Previous settings restored",
-        text: "The selected settings have been published back to live Laterbox.",
-      });
     } catch (err) {
       if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       if (err instanceof Error && err.name === "AbortError") return;
