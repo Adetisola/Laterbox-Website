@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   LaterboxDateTimePicker,
   LaterboxSelect,
@@ -33,11 +33,20 @@ import {
   StatusBadge,
   inputClassName,
 } from "@/components/control-centre/ui/AdminPrimitives";
+import {
+  createInitialMaintenanceDisclosureState,
+  hasMaintenanceAnnouncementDisclosureError,
+  isMaintenanceAnnouncementDisclosureOpen,
+  reconcileMaintenanceDisclosureState,
+  setMaintenanceAnnouncementDisclosureOpen,
+  type ValidationFocusRequest,
+} from "@/lib/control-centre/validation-disclosure";
 
 interface MaintenanceSectionProps {
   config: ConfigPayload;
   destinations: string[];
   fieldErrors: Record<string, string>;
+  focusRequest?: ValidationFocusRequest | null;
   releases?: ReleaseCatalogueEntry[];
   latestAndroidRelease?: { tagName: string; versionCode: number };
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
@@ -159,11 +168,25 @@ export function MaintenanceSection({
   config,
   destinations,
   fieldErrors,
+  focusRequest = null,
   releases = [],
   latestAndroidRelease,
   onChange,
 }: MaintenanceSectionProps) {
   const { maintenance, announcements } = config;
+
+  const [disclosureState, setDisclosureState] = useState(() =>
+    createInitialMaintenanceDisclosureState(announcements, fieldErrors, focusRequest)
+  );
+  const reconciledDisclosureState = reconcileMaintenanceDisclosureState(
+    disclosureState,
+    announcements,
+    fieldErrors,
+    focusRequest
+  );
+  if (reconciledDisclosureState !== disclosureState) {
+    setDisclosureState(reconciledDisclosureState);
+  }
 
   const inlineErrors = validateMaintenanceInline(maintenance);
   const inlineMap: Record<string, string> = {};
@@ -589,9 +612,13 @@ export function MaintenanceSection({
           <div className="space-y-4">
             {announcements.map((ann, idx) => {
               const targetSurfaces = getNoticeSurfaces(ann);
+              const itemErr = fieldErrors[`announcements[${idx}]`];
+              const actionLabelErr = fieldErrors[`announcements[${idx}].actionLabel`];
+              const dismissibleErr = fieldErrors[`announcements[${idx}].dismissible`];
               const msgErr = fieldErrors[`announcements[${idx}].message`];
               const destErr = fieldErrors[`announcements[${idx}].actionDestination`];
               const minVerErr = fieldErrors[`announcements[${idx}].minVersionCode`];
+              const titleErr = fieldErrors[`announcements[${idx}].title`];
               const maxVerErr = fieldErrors[`announcements[${idx}].maxVersionCode`];
               const rangeShortLabel = formatNoticeVersionRangeShort(
                 ann.minVersionCode,
@@ -637,8 +664,11 @@ export function MaintenanceSection({
               return (
                 <div
                   key={ann.id}
+                  id={`field-announcements[${idx}]`}
+                  tabIndex={-1}
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-4 space-y-4"
                 >
+                  {itemErr && <p role="alert" className="text-xs text-[var(--status-danger)]">{itemErr}</p>}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="text-xs font-semibold text-[var(--text-primary)]">
@@ -798,9 +828,17 @@ export function MaintenanceSection({
 
                   {/* Optional title, button, dismissal & version filter */}
                   <details
-                    open={
-                      Boolean(minVerErr || maxVerErr || ann.minVersionCode > 0 || ann.maxVersionCode > 0)
-                    }
+                    open={isMaintenanceAnnouncementDisclosureOpen(
+                      reconciledDisclosureState,
+                      ann,
+                      hasMaintenanceAnnouncementDisclosureError(fieldErrors, idx)
+                    )}
+                    onToggle={(e) => {
+                      const nextOpen = e.currentTarget.open;
+                      setDisclosureState((prev) =>
+                        setMaintenanceAnnouncementDisclosureOpen(prev, ann.id, nextOpen)
+                      );
+                    }}
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]/70 px-3 py-2 text-xs"
                   >
                     <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">
@@ -808,22 +846,29 @@ export function MaintenanceSection({
                     </summary>
                     <div className="mt-3 space-y-3">
                       <div className="grid gap-3 sm:grid-cols-3">
-                        <FormField label="Optional Title">
+                        <FormField
+                          label="Optional Title"
+                          htmlFor={`field-announcements[${idx}].title`}
+                          error={titleErr}
+                        >
                           <input
+                            id={`field-announcements[${idx}].title`}
                             type="text"
                             placeholder="Leave blank for compact notice"
                             value={ann.title}
                             onChange={(e) => updateThis({ title: e.target.value })}
-                            className={inputClassName(false)}
+                            className={inputClassName(Boolean(titleErr))}
                           />
                         </FormField>
-                        <FormField label="Button Label">
+                        <FormField label="Button Label" htmlFor={`field-announcements[${idx}].actionLabel`} errorId={`field-announcements[${idx}].actionLabel-error`} error={actionLabelErr}>
                           <input
                             type="text"
+                            id={`field-announcements[${idx}].actionLabel`}
+                            aria-describedby={actionLabelErr ? `field-announcements[${idx}].actionLabel-error` : undefined}
                             placeholder="e.g. Open, Learn more"
                             value={ann.actionLabel}
                             onChange={(e) => updateThis({ actionLabel: e.target.value })}
-                            className={inputClassName(false)}
+                            className={inputClassName(Boolean(actionLabelErr))}
                           />
                         </FormField>
                         <FormField
@@ -846,15 +891,18 @@ export function MaintenanceSection({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-4">
-                        <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                        <label htmlFor={`field-announcements[${idx}].dismissible`} className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                           <input
+                            id={`field-announcements[${idx}].dismissible`}
+                            aria-describedby={dismissibleErr ? `field-announcements[${idx}].dismissible-error` : undefined}
                             type="checkbox"
                             checked={ann.dismissible}
                             onChange={(e) => updateThis({ dismissible: e.target.checked })}
-                            className="rounded border-[var(--border-strong)]"
+                            className={`${inputClassName(Boolean(dismissibleErr))} !w-4 !min-h-4 !p-0`}
                           />
                           Allow users to dismiss this notice
                         </label>
+                        {dismissibleErr && <p id={`field-announcements[${idx}].dismissible-error`} role="alert" className="text-xs text-[var(--status-danger)]">{dismissibleErr}</p>}
                       </div>
 
                       <div className="grid gap-3 sm:grid-cols-2">

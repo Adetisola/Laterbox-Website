@@ -148,6 +148,7 @@ import {
   TRAFFIC_POLL_INTERVAL_MS,
   buildTrafficOverviewPath,
 } from "@/lib/control-centre/traffic";
+import type { ValidationFocusRequest } from "@/lib/control-centre/validation-disclosure";
 
 export interface LatestAndroidReleaseInfo {
   tagName: string;
@@ -386,6 +387,9 @@ export function ControlCentreShell({
   const [crossTabSessionSyncState, setCrossTabSessionSyncState] =
     useState<CrossTabSessionSyncState>("verified");
   const [validationErrors, setValidationErrors] = useState<ValidationErrorItem[]>([]);
+  const [validationFocusTarget, setValidationFocusTarget] =
+    useState<ValidationFocusRequest | null>(null);
+  const validationFocusSeqRef = useRef(0);
 
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [catalog, setCatalog] = useState<CapabilitiesCatalog | null>(null);
@@ -718,6 +722,7 @@ export function ControlCentreShell({
     setEiCatalogStatus(null);
     setValidationResult(null);
     setValidationErrors([]);
+    setValidationFocusTarget(null);
     setUnresolvedRebaseConflicts([]);
     setRebaseLiveSnapshot(null);
     setBannerMessage(null);
@@ -2112,6 +2117,7 @@ export function ControlCentreShell({
           loadOutcome = "conflict";
         } else if (shouldReplaceDraft) {
           setValidationErrors([]);
+          setValidationFocusTarget(null);
           setValidationResult(null);
           setBannerMessage(null);
         } else {
@@ -2531,6 +2537,7 @@ export function ControlCentreShell({
     });
     setValidationResult(null);
     setValidationErrors([]);
+    setValidationFocusTarget(null);
   }
 
   function requestSectionChange(nextSection: AdminSectionId) {
@@ -2541,6 +2548,7 @@ export function ControlCentreShell({
       setPendingLeaveTarget({ type: "section", section: nextSection });
       return;
     }
+    setValidationFocusTarget(null);
     setActiveSection(nextSection);
   }
 
@@ -2577,6 +2585,7 @@ export function ControlCentreShell({
     setRebaseLiveSnapshot(liveSnap);
     setUnresolvedRebaseConflicts(conflicts);
     setValidationErrors([]);
+    setValidationFocusTarget(null);
     setValidationResult(null);
     if (conflicts.length > 0) {
       setBannerMessage({
@@ -2605,6 +2614,7 @@ export function ControlCentreShell({
       setDraftConfig(updated);
       draftConfigRef.current = updated;
       setValidationErrors([]);
+      setValidationFocusTarget(null);
       setValidationResult(null);
     }
     const nextConflicts = unresolvedRebaseConflictsRef.current.filter((entry) => {
@@ -2656,6 +2666,7 @@ export function ControlCentreShell({
     setRebaseLiveSnapshot(null);
     setUnresolvedRebaseConflicts([]);
     setValidationErrors([]);
+    setValidationFocusTarget(null);
     setValidationResult(null);
     setBannerMessage((prev) => (prev?.showReload ? null : prev));
     const target = pendingLeaveTarget;
@@ -2795,13 +2806,25 @@ export function ControlCentreShell({
     }
   }, [activeSection]);
 
+  const jumpFocusTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (jumpFocusTimerRef.current !== null) window.clearTimeout(jumpFocusTimerRef.current);
+  }, []);
+
   function handleJumpToIssue(issue: DescribedValidationIssue) {
+    validationFocusSeqRef.current += 1;
+    setValidationFocusTarget({
+      field: issue.field,
+      seq: validationFocusSeqRef.current,
+    });
     if (issue.section !== activeSection) {
       skipNextSectionScrollResetRef.current = true;
     }
     setActiveSection(issue.section);
     setMobileNavOpen(false);
-    window.setTimeout(() => {
+    if (jumpFocusTimerRef.current !== null) window.clearTimeout(jumpFocusTimerRef.current);
+    jumpFocusTimerRef.current = window.setTimeout(() => {
+      jumpFocusTimerRef.current = null;
       const el =
         document.getElementById(`field-${issue.field}`) ||
         document.getElementById(`field-${issue.field.replace(/\.[^.]+$/, "")}`);
@@ -2864,6 +2887,7 @@ export function ControlCentreShell({
         return null;
       }
       setValidationResult(result);
+      setValidationFocusTarget(null);
       if (!result.valid) {
         setValidationErrors(result.errors);
         setBannerMessage({
@@ -3187,6 +3211,7 @@ export function ControlCentreShell({
             Array.isArray(reval.errors)
           ) {
             setValidationResult(reval);
+            setValidationFocusTarget(null);
             setValidationErrors(reval.valid ? [] : reval.errors);
           }
         }
@@ -3884,7 +3909,10 @@ export function ControlCentreShell({
           <ValidationSummaryBanner
             issues={describedValidationIssues}
             onJumpToIssue={handleJumpToIssue}
-            onDismiss={() => setValidationErrors([])}
+            onDismiss={() => {
+              setValidationErrors([]);
+              setValidationFocusTarget(null);
+            }}
           />
 
           {loadingWorkspace && !draftConfig ? (
@@ -4018,6 +4046,7 @@ export function ControlCentreShell({
                   draftConfig={draftConfig}
                   publishedConfig={published?.config ?? null}
                   fieldErrors={fieldErrorMap}
+                  focusRequest={validationFocusTarget}
                   onChange={updateDraft}
                 />
               )}
@@ -4072,6 +4101,7 @@ export function ControlCentreShell({
                   config={draftConfig}
                   destinations={catalog.destinations}
                   fieldErrors={fieldErrorMap}
+                  focusRequest={validationFocusTarget}
                   releases={releases}
                   latestAndroidRelease={
                     effectiveLatestAndroidRelease.versionCode !== null
@@ -4106,6 +4136,7 @@ export function ControlCentreShell({
                   releasesError={releasesError}
                   versionEnforcementSummary={analyticsData?.versionEnforcementSummary}
                   analyticsRange={analyticsData?.range ?? analyticsRange}
+                  focusRequest={validationFocusTarget}
                   fieldErrors={fieldErrorMap}
                   onChange={updateDraft}
                 />

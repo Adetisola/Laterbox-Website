@@ -23,6 +23,15 @@ import {
   formatStorageBackendLabel,
   normalizeEiV3Stats,
 } from "@/lib/control-centre/ei-metrics";
+import {
+  countEiTabErrors,
+  createInitialEiValidationUiState,
+  reconcileEiValidationUiState,
+  setEiAdvancedRoutingOpen,
+  setEiValidationTab,
+  type EiSubTab,
+  type ValidationFocusRequest,
+} from "@/lib/control-centre/validation-disclosure";
 
 const EI_FAILURE_THRESHOLD_OPTIONS = [2, 3, 4, 5, 6, 8, 10, 15, 20].map((n) => ({
   value: String(n),
@@ -63,6 +72,7 @@ interface ExperienceIntelligenceSectionProps {
   draftConfig: ConfigPayload | null;
   publishedConfig: ConfigPayload | null;
   fieldErrors: Record<string, string>;
+  focusRequest?: ValidationFocusRequest | null;
   onChange: (mutator: (prev: ConfigPayload) => ConfigPayload) => void;
 }
 
@@ -132,6 +142,7 @@ export function ExperienceIntelligenceSection({
   draftConfig,
   publishedConfig,
   fieldErrors,
+  focusRequest = null,
   onChange,
 }: ExperienceIntelligenceSectionProps) {
   const draftIntel = resolveIntelConfig(draftConfig);
@@ -174,38 +185,28 @@ export function ExperienceIntelligenceSection({
     ])
   ).filter(Boolean);
 
-  const [activeTab, setActiveTab] = useState<"operations" | "pipeline" | "routing">("operations");
+  const [eiUiState, setEiUiState] = useState(() =>
+    createInitialEiValidationUiState(fieldErrors, focusRequest)
+  );
+  const reconciledEiUiState = reconcileEiValidationUiState(
+    eiUiState,
+    fieldErrors,
+    focusRequest
+  );
+  if (reconciledEiUiState !== eiUiState) {
+    setEiUiState(reconciledEiUiState);
+  }
 
-  const errorKeys = Object.keys(fieldErrors);
-  const operationsErrorCount = errorKeys.filter(
-    (k) => k === "intelligence.pausedReason" || k === "intelligence.globalPaused"
-  ).length;
-  const pipelineErrorCount = errorKeys.filter(
-    (k) =>
-      k.startsWith("intelligence.homepageComposition") ||
-      k.startsWith("intelligence.userUnderstanding") ||
-      k.startsWith("intelligence.catalog") ||
-      k.startsWith("intelligence.streamVerification") ||
-      k.startsWith("intelligence.eiV3") ||
-      k.startsWith("intelligence.semanticRetrieval") ||
-      k.startsWith("intelligence.geminiCatalogEnrichment") ||
-      k.startsWith("intelligence.allowUnknownStreamStatus") ||
-      k.startsWith("intelligence.embedding") ||
-      k.startsWith("intelligence.maxComposeRefreshes") ||
-      k.startsWith("intelligence.metadataFreshness") ||
-      k.startsWith("intelligence.hydration")
-  ).length;
-  const routingErrorCount = errorKeys.filter(
-    (k) =>
-      k.startsWith("intelligence.dailyToken") ||
-      k.startsWith("intelligence.monthlyCost") ||
-      k.startsWith("intelligence.maxRetries") ||
-      k.startsWith("intelligence.circuit") ||
-      k.startsWith("intelligence.projectQuota") ||
-      k.startsWith("intelligence.decision1") ||
-      k.startsWith("intelligence.disabledModels") ||
-      k.startsWith("intelligence.taskRoutes")
-  ).length;
+  const {
+    operations: operationsErrorCount,
+    pipeline: pipelineErrorCount,
+    routing: routingErrorCount,
+  } = countEiTabErrors(fieldErrors);
+
+  const activeTab: EiSubTab = reconciledEiUiState.tab;
+  const setActiveTab = (tab: EiSubTab) => {
+    setEiUiState((prev) => setEiValidationTab(prev, tab));
+  };
 
   return (
     <div className="space-y-6">
@@ -857,7 +858,14 @@ export function ExperienceIntelligenceSection({
           </FormField>
         </div>
 
-        <details className="mt-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 p-4">
+        <details
+          open={reconciledEiUiState.advancedRoutingOpen}
+          onToggle={(e) => {
+            const nextOpen = e.currentTarget.open;
+            setEiUiState((prev) => setEiAdvancedRoutingOpen(prev, nextOpen));
+          }}
+          className="mt-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/40 p-4"
+        >
           <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--text-primary)]">
             Advanced Gateway Retries, Circuit Breakers &amp; Confidence Thresholds
           </summary>
