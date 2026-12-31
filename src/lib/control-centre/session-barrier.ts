@@ -1170,14 +1170,80 @@ async function acquireAtomicLease(
       Math.max(1, deadline - currentNow)
     );
     let rawResult: SessionAuthTryAcquireResult;
+    let attemptAbandoned = false;
+    const tryAcquirePromise = Promise.resolve(
+      leaseStore.tryAcquire(SESSION_AUTH_LOCK_KEY, owner, expiresAt, currentNow)
+    );
+    tryAcquirePromise.then(
+      (lateResult) => {
+        if (!attemptAbandoned) return;
+        const lateAcquired =
+          typeof lateResult === "boolean" ? lateResult : Boolean(lateResult?.acquired);
+        if (lateAcquired) {
+          void Promise.resolve(
+            leaseStore.release(SESSION_AUTH_LOCK_KEY, owner)
+          ).catch(() => {});
+        }
+      },
+      () => {}
+    );
+
     try {
-      rawResult = await raceWithTimeout(
-        Promise.resolve(
-          leaseStore.tryAcquire(SESSION_AUTH_LOCK_KEY, owner, expiresAt, currentNow)
-        ),
-        attemptBudgetMs,
-        "Timed out acquiring the session authentication lock."
-      );
+      rawResult = await new Promise<SessionAuthTryAcquireResult>((resolve, reject) => {
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const cleanup = () => {
+          if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          if (options.signal) {
+            options.signal.removeEventListener("abort", onAbort);
+          }
+        };
+        const rejectAttempt = (err: unknown) => {
+          if (settled) return;
+          settled = true;
+          attemptAbandoned = true;
+          cleanup();
+          reject(err);
+        };
+        const onAbort = () => {
+          rejectAttempt(
+            options.signal?.reason ??
+              new DOMException("Session auth lock request aborted.", "AbortError")
+          );
+        };
+        if (options.signal) {
+          if (options.signal.aborted) {
+            onAbort();
+            return;
+          }
+          options.signal.addEventListener("abort", onAbort, { once: true });
+        }
+        timer = setTimeout(() => {
+          rejectAttempt(
+            new DOMException(
+              "Timed out acquiring the session authentication lock.",
+              "TimeoutError"
+            )
+          );
+        }, Math.max(1, Math.floor(attemptBudgetMs)));
+        tryAcquirePromise.then(
+          (val) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(val);
+          },
+          (err) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(err);
+          }
+        );
+      });
     } catch (err) {
       if (err instanceof IndexedDbUnavailableError) {
         throw new SessionAuthCoordinationUnavailableError();
@@ -1187,6 +1253,15 @@ async function acquireAtomicLease(
 
     const acquired = typeof rawResult === "boolean" ? rawResult : Boolean(rawResult?.acquired);
     if (acquired) {
+      if (options.signal?.aborted) {
+        await Promise.resolve(
+          leaseStore.release(SESSION_AUTH_LOCK_KEY, owner)
+        ).catch(() => {});
+        throw (
+          options.signal.reason ??
+          new DOMException("Session auth lock request aborted.", "AbortError")
+        );
+      }
       const providedFence =
         typeof rawResult === "object" && rawResult !== null
           ? parsePositiveSafeInt(rawResult.fence)

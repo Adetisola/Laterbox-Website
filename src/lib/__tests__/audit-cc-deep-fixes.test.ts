@@ -4608,4 +4608,52 @@ describe("Control Centre deep audit regressions", () => {
     assert.equal(signInRes.response.status, 200);
     assert.equal(signInRes.bodyReadInterrupted, false);
   });
+
+  it("aborts stalled IndexedDB tryAcquire promptly, skips callback, and releases late-acquired lease", async () => {
+    let resolveLateAcquire: ((v: boolean) => void) | null = null;
+    const releasedOwners: string[] = [];
+    let callbackRan = false;
+    const stallingStore: SessionAuthLeaseStore = {
+      tryAcquire: () =>
+        new Promise<boolean>((resolve) => {
+          resolveLateAcquire = resolve;
+        }),
+      renew: async () => true,
+      release: async (_key, owner) => {
+        releasedOwners.push(owner);
+      },
+    };
+
+    const controller = new AbortController();
+    const lockPromise = withSessionAuthLock(
+      async () => {
+        callbackRan = true;
+        return "must-not-run";
+      },
+      {
+        locks: null,
+        leaseStore: stallingStore,
+        signal: controller.signal,
+        maxWaitMs: 5_000,
+        txTimeoutMs: 5_000,
+      }
+    );
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    controller.abort(new DOMException("Caller aborted", "AbortError"));
+    await assert.rejects(
+      lockPromise,
+      (err: unknown) => err instanceof DOMException && err.name === "AbortError"
+    );
+    assert.equal(callbackRan, false);
+    assert.equal(releasedOwners.length, 0);
+
+    // Late tryAcquire completion must release the orphaned lease without running the callback
+    assert.ok(resolveLateAcquire);
+    (resolveLateAcquire as (v: boolean) => void)(true);
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    assert.equal(callbackRan, false);
+    assert.equal(releasedOwners.length, 1);
+    assert.ok(releasedOwners[0].length > 0);
+  });
 });
