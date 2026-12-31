@@ -94,6 +94,7 @@ export function shouldReplaceDraftOnWorkspaceLoad(params: {
   hasExistingDraft: boolean;
   wasDirtyAtStart: boolean;
   discardLocalDraft?: boolean;
+  hasPendingConflicts?: boolean;
 }): boolean {
   if (params.currentDraftVersion !== params.startDraftVersion) {
     return false;
@@ -103,6 +104,9 @@ export function shouldReplaceDraftOnWorkspaceLoad(params: {
   }
   if (params.discardLocalDraft) {
     return true;
+  }
+  if (params.hasPendingConflicts) {
+    return false;
   }
   return !params.wasDirtyAtStart;
 }
@@ -130,6 +134,25 @@ function valuesEqual(a: unknown, b: unknown): boolean {
 
 const ARRAY_ID_KEYS = ["id", "key", "slideId", "componentId"] as const;
 const MISSING = Symbol("MISSING");
+const START_ANCHOR = Symbol("START_ANCHOR");
+type GapAnchor = string | typeof START_ANCHOR;
+
+export const ORDER_CONFLICT_SUFFIX = ".__order__";
+
+export function isOrderConflictPath(path: string): boolean {
+  return path === "__order__" || path.endsWith(ORDER_CONFLICT_SUFFIX);
+}
+
+export function stripOrderConflictSuffix(path: string): string {
+  if (path === "__order__") return "";
+  return path.endsWith(ORDER_CONFLICT_SUFFIX)
+    ? path.slice(0, -ORDER_CONFLICT_SUFFIX.length)
+    : path;
+}
+
+function getOrderConflictPath(arrayPath: string): string {
+  return arrayPath ? `${arrayPath}${ORDER_CONFLICT_SUFFIX}` : "__order__";
+}
 
 function findUniqueArrayIdKey(
   base: unknown[],
@@ -180,6 +203,33 @@ function indexById(arr: unknown[], idKey: string): {
     map.set(id, rec);
   }
   return { ids, map };
+}
+
+function collectAnchoredGapItems(
+  ids: string[],
+  commonIds: Set<string>,
+  allowedIds: Set<string>
+): {
+  buckets: Map<GapAnchor, string[]>;
+  anchorOf: Map<string, GapAnchor>;
+} {
+  const buckets = new Map<GapAnchor, string[]>();
+  const anchorOf = new Map<string, GapAnchor>();
+  let currentAnchor: GapAnchor = START_ANCHOR;
+  for (const id of ids) {
+    if (commonIds.has(id)) {
+      currentAnchor = id;
+    } else if (allowedIds.has(id)) {
+      const list = buckets.get(currentAnchor);
+      if (list) {
+        list.push(id);
+      } else {
+        buckets.set(currentAnchor, [id]);
+      }
+      anchorOf.set(id, currentAnchor);
+    }
+  }
+  return { buckets, anchorOf };
 }
 
 function mergeKeyedArrays(
@@ -239,46 +289,85 @@ function mergeKeyedArrays(
     }
   }
 
-  // Merge ordering of surviving items while preserving unrelated additions/reorders
-  const draftExistingOrder = baseIdx.ids.filter((id) => draftIdx.map.has(id));
-  const draftNewOrder = draftIdx.ids.filter((id) => baseIdx.map.has(id));
-  const draftReorderedExisting = !valuesEqual(draftExistingOrder, draftNewOrder);
+  // Merge ordering of surviving items using anchored gap slots so non-overlapping
+  // additions land in their intended positions and same-gap concurrent additions
+  // preserve both items inside the gap while reporting an order-only conflict.
+  const commonIds = new Set(
+    baseIdx.ids.filter((id) => draftIdx.map.has(id) && liveIdx.map.has(id) && mergedMap.has(id))
+  );
+  const sharedBase = baseIdx.ids.filter((id) => commonIds.has(id));
+  const sharedDraft = draftIdx.ids.filter((id) => commonIds.has(id));
+  const sharedLive = liveIdx.ids.filter((id) => commonIds.has(id));
 
-  const liveExistingOrder = baseIdx.ids.filter((id) => liveIdx.map.has(id));
-  const liveNewOrder = liveIdx.ids.filter((id) => baseIdx.map.has(id));
-  const liveReorderedExisting = !valuesEqual(liveExistingOrder, liveNewOrder);
+  const draftReordered = !valuesEqual(sharedBase, sharedDraft);
+  const liveReordered = !valuesEqual(sharedBase, sharedLive);
 
-  const draftAddedIds = draftIdx.ids.filter((id) => !baseIdx.map.has(id));
-  const liveAddedIds = liveIdx.ids.filter((id) => !baseIdx.map.has(id));
-
-  let orderedIds: string[];
-  if (draftReorderedExisting && liveReorderedExisting) {
-    const sharedDraft = draftIdx.ids.filter(
-      (id) => baseIdx.map.has(id) && liveIdx.map.has(id)
-    );
-    const sharedLive = liveIdx.ids.filter(
-      (id) => baseIdx.map.has(id) && draftIdx.map.has(id)
-    );
-    if (!valuesEqual(sharedDraft, sharedLive) && path && !conflicts.includes(path)) {
-      conflicts.push(path);
+  let hasOrderConflict = false;
+  let backbone: string[];
+  if (draftReordered && liveReordered) {
+    if (!valuesEqual(sharedDraft, sharedLive)) {
+      hasOrderConflict = true;
     }
-    orderedIds = [...draftIdx.ids, ...liveIdx.ids];
-  } else if (draftReorderedExisting) {
-    orderedIds = [...draftIdx.ids, ...liveIdx.ids];
-  } else if (liveReorderedExisting) {
-    orderedIds = [...liveIdx.ids, ...draftIdx.ids];
-  } else if (liveAddedIds.length === 0 && draftAddedIds.length > 0) {
-    orderedIds = [...draftIdx.ids, ...liveIdx.ids];
+    backbone = sharedDraft;
+  } else if (draftReordered) {
+    backbone = sharedDraft;
+  } else if (liveReordered) {
+    backbone = sharedLive;
   } else {
-    orderedIds = [...liveIdx.ids, ...draftIdx.ids];
+    backbone = sharedBase;
+  }
+
+  const mergedIdSet = new Set(mergedMap.keys());
+  const draftGaps = collectAnchoredGapItems(draftIdx.ids, commonIds, mergedIdSet);
+  const liveGaps = collectAnchoredGapItems(liveIdx.ids, commonIds, mergedIdSet);
+
+  // Flag concurrent insertions of the same new ID into different anchor gaps
+  for (const id of mergedIdSet) {
+    if (baseIdx.map.has(id)) continue;
+    const draftAnchor = draftGaps.anchorOf.get(id);
+    const liveAnchor = liveGaps.anchorOf.get(id);
+    if (draftAnchor !== undefined && liveAnchor !== undefined && draftAnchor !== liveAnchor) {
+      hasOrderConflict = true;
+    }
+  }
+
+  const anchors: GapAnchor[] = [START_ANCHOR, ...backbone];
+  const orderedIds: string[] = [];
+  const emitted = new Set<string>();
+  const pushUnique = (id: string) => {
+    if (emitted.has(id) || !mergedMap.has(id)) return;
+    emitted.add(id);
+    orderedIds.push(id);
+  };
+
+  for (const anchor of anchors) {
+    if (anchor !== START_ANCHOR) {
+      pushUnique(anchor);
+    }
+    const draftGap = draftGaps.buckets.get(anchor) ?? [];
+    const liveGap = liveGaps.buckets.get(anchor) ?? [];
+    const draftOnlyNew = draftGap.filter((id) => !baseIdx.map.has(id) && !liveIdx.map.has(id));
+    const liveOnlyNew = liveGap.filter((id) => !baseIdx.map.has(id) && !draftIdx.map.has(id));
+    if (draftOnlyNew.length > 0 && liveOnlyNew.length > 0) {
+      hasOrderConflict = true;
+    }
+    for (const id of draftGap) pushUnique(id);
+    for (const id of liveGap) pushUnique(id);
+  }
+
+  if (hasOrderConflict) {
+    const orderConflictPath = getOrderConflictPath(path);
+    if (!conflicts.includes(orderConflictPath)) {
+      conflicts.push(orderConflictPath);
+    }
   }
 
   const out: unknown[] = [];
-  const emitted = new Set<string>();
   for (const id of orderedIds) {
-    if (emitted.has(id) || !mergedMap.has(id)) continue;
-    emitted.add(id);
-    out.push(mergedMap.get(id));
+    const item = mergedMap.get(id);
+    if (item !== undefined) {
+      out.push(item);
+    }
   }
   return out;
 }
@@ -414,16 +503,151 @@ function findInsertIndexFromSource(
   return targetArr.length;
 }
 
+function reorderMergedArrayToLiveOrder(
+  draftArr: unknown[],
+  liveArr: unknown[],
+  baseArr?: unknown[]
+): unknown[] | null {
+  const idKey = findUniqueArrayIdKey(draftArr, liveArr, baseArr ?? []);
+  if (!idKey) return null;
+
+  const draftIdx = indexById(draftArr, idKey);
+  const liveIdx = indexById(liveArr, idKey);
+
+  if (baseArr) {
+    const baseIdx = indexById(baseArr, idKey);
+    const commonIds = new Set(
+      baseIdx.ids.filter((id) => draftIdx.map.has(id) && liveIdx.map.has(id))
+    );
+    const backbone = liveIdx.ids.filter((id) => commonIds.has(id));
+    const draftIdSet = new Set(draftIdx.ids);
+    const liveGaps = collectAnchoredGapItems(liveIdx.ids, commonIds, draftIdSet);
+    const draftGaps = collectAnchoredGapItems(draftIdx.ids, commonIds, draftIdSet);
+
+    const out: unknown[] = [];
+    const emitted = new Set<string>();
+    const pushUnique = (id: string) => {
+      if (emitted.has(id)) return;
+      const item = draftIdx.map.get(id);
+      if (item === undefined) return;
+      emitted.add(id);
+      out.push(item);
+    };
+
+    const anchors: GapAnchor[] = [START_ANCHOR, ...backbone];
+    for (const anchor of anchors) {
+      if (anchor !== START_ANCHOR) {
+        pushUnique(anchor);
+      }
+      // Prefer live ordering inside each gap while retaining all merged draft items.
+      for (const id of liveGaps.buckets.get(anchor) ?? []) pushUnique(id);
+      for (const id of draftGaps.buckets.get(anchor) ?? []) pushUnique(id);
+    }
+    for (const id of draftIdx.ids) pushUnique(id);
+    return out;
+  }
+
+  // Fallback without base snapshot: emit live-ordered items using merged draft objects,
+  // then retain any draft-only items at their relative gap positions (after preceding
+  // live items when followed by one, or at the end when appended).
+  const liveIdSet = new Set(liveIdx.ids);
+  const liveOrderedDraftIds = liveIdx.ids.filter((id) => draftIdx.map.has(id));
+  const outIds: string[] = [...liveOrderedDraftIds];
+
+  // Collect runs of draft-only items anchored to the next following live item (or end)
+  let pendingLocal: string[] = [];
+  for (const id of draftIdx.ids) {
+    if (liveIdSet.has(id)) {
+      if (pendingLocal.length > 0) {
+        const insertPos = outIds.indexOf(id);
+        if (insertPos >= 0) {
+          outIds.splice(insertPos, 0, ...pendingLocal);
+        } else {
+          outIds.push(...pendingLocal);
+        }
+        pendingLocal = [];
+      }
+    } else {
+      pendingLocal.push(id);
+    }
+  }
+  if (pendingLocal.length > 0) {
+    outIds.push(...pendingLocal);
+  }
+
+  const out: unknown[] = [];
+  const emitted = new Set<string>();
+  for (const id of outIds) {
+    if (emitted.has(id)) continue;
+    const item = draftIdx.map.get(id);
+    if (item === undefined) continue;
+    emitted.add(id);
+    out.push(item);
+  }
+  return out;
+}
+
 /**
  * Applies the live value at the specified rebase conflict path onto a draft config.
  * Supports dot-separated object keys, `[idKey=value]` keyed array items, item
- * restoration/removal, and whole-array replacements.
+ * restoration/removal, order-only `.__order__` resolutions (reordering merged items
+ * without discarding unrelated local item edits), and whole-array replacements.
  */
 export function applyRebaseChoiceAtPath(
   draft: ConfigPayload,
   live: ConfigPayload,
-  path: string
+  path: string,
+  base?: ConfigPayload
 ): ConfigPayload {
+  if (isOrderConflictPath(path)) {
+    const arrayPath = stripOrderConflictSuffix(path);
+    const tokens = parseConflictPath(arrayPath);
+    if (tokens.length === 0) return draft;
+    const liveNorm = normalizeConfigForDiff(live);
+    const baseNorm = base ? normalizeConfigForDiff(base) : undefined;
+    const next = structuredClone(normalizeConfigForDiff(draft));
+
+    const draftArr = getValueAtTokens(next, tokens);
+    const liveArr = getValueAtTokens(liveNorm, tokens);
+    const baseArr = baseNorm ? getValueAtTokens(baseNorm, tokens) : undefined;
+    if (!Array.isArray(draftArr) || !Array.isArray(liveArr)) {
+      return draft;
+    }
+
+    const reordered = reorderMergedArrayToLiveOrder(
+      draftArr,
+      liveArr,
+      Array.isArray(baseArr) ? baseArr : undefined
+    );
+    if (!reordered) return draft;
+
+    let parent: unknown = next;
+    for (let i = 0; i < tokens.length - 1; i += 1) {
+      const token = tokens[i];
+      if (token.type === "key") {
+        if (!isPlainRecord(parent) || !Object.prototype.hasOwnProperty.call(parent, token.key)) {
+          return draft;
+        }
+        parent = parent[token.key];
+      } else {
+        if (!Array.isArray(parent)) return draft;
+        const found = parent.find(
+          (entry) => isPlainRecord(entry) && entry[token.idKey] === token.idValue
+        );
+        if (!found) return draft;
+        parent = found;
+      }
+    }
+
+    const last = tokens[tokens.length - 1];
+    if (last.type === "key") {
+      if (!isPlainRecord(parent)) return draft;
+      parent[last.key] = reordered;
+      return next;
+    }
+    return draft;
+  }
+
   const tokens = parseConflictPath(path);
   if (tokens.length === 0) return draft;
   const liveNorm = normalizeConfigForDiff(live);
@@ -502,6 +726,21 @@ export function formatConflictValuePreview(
   path: string
 ): string {
   if (!config) return "(unavailable)";
+  if (isOrderConflictPath(path)) {
+    const arrayPath = stripOrderConflictSuffix(path);
+    const val = getValueAtTokens(normalizeConfigForDiff(config), parseConflictPath(arrayPath));
+    if (val === MISSING || val === undefined) return "(removed)";
+    if (!Array.isArray(val)) return "(invalid)";
+    if (val.length === 0) return "(empty order)";
+    const idKey = findUniqueArrayIdKey(val, [], []);
+    if (!idKey) {
+      return `${val.length} item${val.length === 1 ? "" : "s"}`;
+    }
+    const orderText = val
+      .map((entry) => String((entry as Record<string, unknown>)[idKey]))
+      .join(" → ");
+    return orderText.length > 80 ? `${orderText.slice(0, 77)}…` : orderText;
+  }
   const val = getValueAtTokens(normalizeConfigForDiff(config), parseConflictPath(path));
   if (val === MISSING || val === undefined) return "(removed)";
   if (val === null) return "null";

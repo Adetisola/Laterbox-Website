@@ -83,11 +83,13 @@ import {
   areConfigsEqual,
   formatConflictValuePreview,
   getDirtySections,
+  isOrderConflictPath,
   rebaseConfigDraft,
   resolveDiscardBackDelta,
   resolvePublishExpectedBaseRevision,
   shouldApplyValidationCatchOutcome,
   shouldReplaceDraftOnWorkspaceLoad,
+  stripOrderConflictSuffix,
 } from "@/lib/control-centre/editing-state";
 import {
   buildPublishSafeConfigPayload,
@@ -285,6 +287,26 @@ class AdminApiError extends Error {
   }
 }
 
+function createLinkedAbortController(parentSignal?: AbortSignal | null): {
+  controller: AbortController;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  if (!parentSignal) {
+    return { controller, cleanup: () => {} };
+  }
+  if (parentSignal.aborted) {
+    controller.abort(parentSignal.reason);
+    return { controller, cleanup: () => {} };
+  }
+  const onAbort = () => controller.abort(parentSignal.reason);
+  parentSignal.addEventListener("abort", onAbort, { once: true });
+  return {
+    controller,
+    cleanup: () => parentSignal.removeEventListener("abort", onAbort),
+  };
+}
+
 async function adminFetch<T>(
   path: string,
   init?: RequestInit & { allowEmpty?: boolean }
@@ -449,8 +471,19 @@ export function ControlCentreShell({
   const draftConfigRef = useRef<ConfigPayload | null>(null);
   const draftBaseRevisionRef = useRef<number | null>(null);
   const draftBaseConfigRef = useRef<ConfigPayload | null>(null);
+  const unresolvedRebaseConflictsRef = useRef<string[]>([]);
+  const rebaseLiveSnapshotRef = useRef<ConfigPayload | null>(null);
+  const rebaseBaseSnapshotRef = useRef<ConfigPayload | null>(null);
   const sessionGenerationRef = useRef<number>(0);
+  const sessionAbortRef = useRef<AbortController | null>(null);
   const validationReqSeqRef = useRef<number>(0);
+
+  const getSessionAbortSignal = useCallback((): AbortSignal => {
+    if (!sessionAbortRef.current || sessionAbortRef.current.signal.aborted) {
+      sessionAbortRef.current = new AbortController();
+    }
+    return sessionAbortRef.current.signal;
+  }, []);
 
   useEffect(() => {
     publishedRef.current = published;
@@ -503,6 +536,8 @@ export function ControlCentreShell({
 
   const clearSessionAndWorkspace = useCallback((message: string | null = null) => {
     sessionGenerationRef.current += 1;
+    sessionAbortRef.current?.abort();
+    sessionAbortRef.current = new AbortController();
     workspaceReqSeqRef.current += 1;
     workspaceAbortRef.current?.abort();
     workspaceAbortRef.current = null;
@@ -538,6 +573,9 @@ export function ControlCentreShell({
     draftConfigRef.current = null;
     draftBaseRevisionRef.current = null;
     draftBaseConfigRef.current = null;
+    unresolvedRebaseConflictsRef.current = [];
+    rebaseLiveSnapshotRef.current = null;
+    rebaseBaseSnapshotRef.current = null;
     pollBackoffRef.current = {};
     lastAnalyticsFetchAtRef.current = 0;
     lastTrafficFetchAtRef.current = 0;
@@ -614,6 +652,8 @@ export function ControlCentreShell({
   const triggerStatusRefresh = useCallback(
     async (range: StatusRange, force = false, silent = false) => {
       if (!principalUid || statusAutoRefreshInFlightRef.current) return;
+      const reqSessionGen = sessionGenerationRef.current;
+      const sessionSignal = getSessionAbortSignal();
       statusAutoRefreshInFlightRef.current = true;
       if (!silent) {
         setStatusRefreshing(true);
@@ -622,8 +662,9 @@ export function ControlCentreShell({
       try {
         const res = await adminFetch<StatusRefreshResponse>(
           `status/refresh?range=${encodeURIComponent(range)}&force=${force ? "true" : "false"}`,
-          { method: "POST", body: JSON.stringify({}) }
+          { method: "POST", body: JSON.stringify({}), signal: sessionSignal }
         );
+        if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
         lastStatusFetchAtRef.current = Date.now();
         if (res.overview) {
           setStatusData(res.overview);
@@ -635,6 +676,8 @@ export function ControlCentreShell({
           setStatusRefreshNote("Another monitoring check is already in progress.");
         }
       } catch (err) {
+        if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
+        if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed refreshing system status.");
         if (normalized.isAuthError) {
           clearSessionAndWorkspace(normalized.message);
@@ -642,24 +685,32 @@ export function ControlCentreShell({
           setStatusError(normalized.message);
         }
       } finally {
-        statusAutoRefreshInFlightRef.current = false;
-        if (!silent) setStatusRefreshing(false);
+        if (sessionGenerationRef.current === reqSessionGen) {
+          statusAutoRefreshInFlightRef.current = false;
+          if (!silent) setStatusRefreshing(false);
+        }
       }
     },
-    [principalUid, clearSessionAndWorkspace]
+    [principalUid, clearSessionAndWorkspace, getSessionAbortSignal]
   );
 
   const handleSendTestWhatsAppAlert = useCallback(async () => {
     if (!principalUid || sendingTestAlert) return;
+    const reqSessionGen = sessionGenerationRef.current;
+    const sessionSignal = getSessionAbortSignal();
     setSendingTestAlert(true);
     setTestAlertResult(null);
     try {
       const res = await adminFetch<StatusTestAlertResponse>("status/test-alert", {
         method: "POST",
         body: JSON.stringify({}),
+        signal: sessionSignal,
       });
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       setTestAlertResult({ ok: Boolean(res.sent), message: res.message });
     } catch (err) {
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
+      if (err instanceof Error && err.name === "AbortError") return;
       const normalized = normalizeThrownError(err, "Failed sending test WhatsApp alert.");
       if (normalized.isAuthError) {
         clearSessionAndWorkspace(normalized.message);
@@ -667,9 +718,11 @@ export function ControlCentreShell({
         setTestAlertResult({ ok: false, message: normalized.message });
       }
     } finally {
-      setSendingTestAlert(false);
+      if (sessionGenerationRef.current === reqSessionGen) {
+        setSendingTestAlert(false);
+      }
     }
-  }, [principalUid, sendingTestAlert, clearSessionAndWorkspace]);
+  }, [principalUid, sendingTestAlert, clearSessionAndWorkspace, getSessionAbortSignal]);
 
   const loadSystemStatus = useCallback(
     async (
@@ -683,8 +736,9 @@ export function ControlCentreShell({
       if (statusAbortRef.current) {
         statusAbortRef.current.abort();
       }
+      const reqSessionGen = sessionGenerationRef.current;
       const seq = ++statusReqSeqRef.current;
-      const controller = new AbortController();
+      const { controller, cleanup } = createLinkedAbortController(getSessionAbortSignal());
       statusAbortRef.current = controller;
       if (!silent) setStatusLoading(true);
       try {
@@ -692,7 +746,13 @@ export function ControlCentreShell({
           `status/overview?range=${encodeURIComponent(range)}`,
           { signal: controller.signal }
         );
-        if (seq !== statusReqSeqRef.current || controller.signal.aborted) return;
+        if (
+          seq !== statusReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         recordPollSuccess("status");
         setStatusData(res);
         setStatusError(null);
@@ -700,7 +760,12 @@ export function ControlCentreShell({
           void triggerStatusRefresh(range, false, true);
         }
       } catch (err) {
-        if (seq !== statusReqSeqRef.current) return;
+        if (
+          seq !== statusReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen
+        ) {
+          return;
+        }
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading system status.");
         if (normalized.isAuthError) {
@@ -710,7 +775,11 @@ export function ControlCentreShell({
           setStatusError(normalized.message);
         }
       } finally {
-        if (seq === statusReqSeqRef.current) {
+        cleanup();
+        if (
+          seq === statusReqSeqRef.current &&
+          sessionGenerationRef.current === reqSessionGen
+        ) {
           if (statusAbortRef.current === controller) {
             statusAbortRef.current = null;
           }
@@ -721,7 +790,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, triggerStatusRefresh, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
+    [principalUid, triggerStatusRefresh, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadAnalytics = useCallback(
@@ -731,8 +800,9 @@ export function ControlCentreShell({
       if (analyticsAbortRef.current) {
         analyticsAbortRef.current.abort();
       }
+      const reqSessionGen = sessionGenerationRef.current;
       const seq = ++analyticsReqSeqRef.current;
-      const controller = new AbortController();
+      const { controller, cleanup } = createLinkedAbortController(getSessionAbortSignal());
       analyticsAbortRef.current = controller;
       if (!silent) setAnalyticsLoading(true);
       try {
@@ -741,12 +811,23 @@ export function ControlCentreShell({
           `analytics/overview?range=${encodeURIComponent(range)}${refreshParam}`,
           { signal: controller.signal }
         );
-        if (seq !== analyticsReqSeqRef.current || controller.signal.aborted) return;
+        if (
+          seq !== analyticsReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         recordPollSuccess("analytics");
         setAnalyticsData(res);
         setAnalyticsError(null);
       } catch (err) {
-        if (seq !== analyticsReqSeqRef.current) return;
+        if (
+          seq !== analyticsReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen
+        ) {
+          return;
+        }
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading analytics overview.");
         if (normalized.isAuthError) {
@@ -756,7 +837,11 @@ export function ControlCentreShell({
           setAnalyticsError(normalized.message);
         }
       } finally {
-        if (seq === analyticsReqSeqRef.current) {
+        cleanup();
+        if (
+          seq === analyticsReqSeqRef.current &&
+          sessionGenerationRef.current === reqSessionGen
+        ) {
           if (analyticsAbortRef.current === controller) {
             analyticsAbortRef.current = null;
           }
@@ -767,7 +852,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadAnalyticsInstalls = useCallback(
@@ -781,8 +866,9 @@ export function ControlCentreShell({
       if (installsAbortRef.current) {
         installsAbortRef.current.abort();
       }
+      const reqSessionGen = sessionGenerationRef.current;
       const seq = ++installsReqSeqRef.current;
-      const controller = new AbortController();
+      const { controller, cleanup } = createLinkedAbortController(getSessionAbortSignal());
       installsAbortRef.current = controller;
       if (!silent) setInstallsLoading(true);
       try {
@@ -791,12 +877,23 @@ export function ControlCentreShell({
           `analytics/installs?range=${encodeURIComponent(range)}${refreshParam}`,
           { signal: controller.signal }
         );
-        if (seq !== installsReqSeqRef.current || controller.signal.aborted) return;
+        if (
+          seq !== installsReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         recordPollSuccess("installs");
         setInstallsData(res);
         setInstallsError(null);
       } catch (err) {
-        if (seq !== installsReqSeqRef.current) return;
+        if (
+          seq !== installsReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen
+        ) {
+          return;
+        }
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading daily installation history.");
         if (normalized.isAuthError) {
@@ -806,7 +903,11 @@ export function ControlCentreShell({
           setInstallsError(normalized.message);
         }
       } finally {
-        if (seq === installsReqSeqRef.current) {
+        cleanup();
+        if (
+          seq === installsReqSeqRef.current &&
+          sessionGenerationRef.current === reqSessionGen
+        ) {
           if (installsAbortRef.current === controller) {
             installsAbortRef.current = null;
           }
@@ -814,7 +915,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadTraffic = useCallback(
@@ -830,8 +931,9 @@ export function ControlCentreShell({
       if (force && trafficAbortRef.current) {
         trafficAbortRef.current.abort();
       }
+      const reqSessionGen = sessionGenerationRef.current;
       const seq = ++trafficReqSeqRef.current;
-      const controller = new AbortController();
+      const { controller, cleanup } = createLinkedAbortController(getSessionAbortSignal());
       trafficAbortRef.current = controller;
       trafficInFlightRef.current = true;
       if (!silent) setTrafficLoading(true);
@@ -840,12 +942,23 @@ export function ControlCentreShell({
           buildTrafficOverviewPath(range, environment, refresh),
           { signal: controller.signal }
         );
-        if (seq !== trafficReqSeqRef.current || controller.signal.aborted) return;
+        if (
+          seq !== trafficReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         recordPollSuccess("traffic");
         setTrafficData(res);
         setTrafficError(null);
       } catch (err) {
-        if (seq !== trafficReqSeqRef.current) return;
+        if (
+          seq !== trafficReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen
+        ) {
+          return;
+        }
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading backend traffic overview.");
         if (normalized.isAuthError) {
@@ -855,7 +968,11 @@ export function ControlCentreShell({
           setTrafficError(normalized.message);
         }
       } finally {
-        if (seq === trafficReqSeqRef.current) {
+        cleanup();
+        if (
+          seq === trafficReqSeqRef.current &&
+          sessionGenerationRef.current === reqSessionGen
+        ) {
           if (trafficAbortRef.current === controller) {
             trafficAbortRef.current = null;
           }
@@ -867,7 +984,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadNotifications = useCallback(
@@ -877,8 +994,9 @@ export function ControlCentreShell({
       if (notifAbortRef.current) {
         notifAbortRef.current.abort();
       }
+      const reqSessionGen = sessionGenerationRef.current;
       const seq = ++notifReqSeqRef.current;
-      const controller = new AbortController();
+      const { controller, cleanup } = createLinkedAbortController(getSessionAbortSignal());
       notifAbortRef.current = controller;
       if (!silent) setNotifLoading(true);
       try {
@@ -887,12 +1005,23 @@ export function ControlCentreShell({
           `notifications/overview?range=${encodeURIComponent(range)}${refreshParam}`,
           { signal: controller.signal }
         );
-        if (seq !== notifReqSeqRef.current || controller.signal.aborted) return;
+        if (
+          seq !== notifReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         recordPollSuccess("notifications");
         setNotifData(res);
         setNotifError(null);
       } catch (err) {
-        if (seq !== notifReqSeqRef.current) return;
+        if (
+          seq !== notifReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen
+        ) {
+          return;
+        }
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading notification metrics.");
         if (normalized.isAuthError) {
@@ -902,7 +1031,11 @@ export function ControlCentreShell({
           setNotifError(normalized.message);
         }
       } finally {
-        if (seq === notifReqSeqRef.current) {
+        cleanup();
+        if (
+          seq === notifReqSeqRef.current &&
+          sessionGenerationRef.current === reqSessionGen
+        ) {
           if (notifAbortRef.current === controller) {
             notifAbortRef.current = null;
           }
@@ -910,7 +1043,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadWatchRetention = useCallback(
@@ -920,8 +1053,9 @@ export function ControlCentreShell({
       if (isPollBackedOff("watch-retention", silent, forceRefresh)
           && isPollBackedOff("experiments", silent, forceRefresh)) return;
       watchRetentionAbortRef.current?.abort();
+      const reqSessionGen = sessionGenerationRef.current;
       const seq = ++watchRetentionReqSeqRef.current;
-      const controller = new AbortController();
+      const { controller, cleanup } = createLinkedAbortController(getSessionAbortSignal());
       watchRetentionAbortRef.current = controller;
       if (!silent) setWatchRetentionLoading(true);
       try {
@@ -933,7 +1067,13 @@ export function ControlCentreShell({
           signal: controller.signal,
           fetchMetric: (path) => adminFetch<unknown>(path, { signal: controller.signal }),
         });
-        if (seq !== watchRetentionReqSeqRef.current || controller.signal.aborted) return;
+        if (
+          seq !== watchRetentionReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         const overviewError = overview && "error" in overview ? overview.error : null;
         const experimentsError = experiments && "error" in experiments ? experiments.error : null;
         const authError = overviewError?.isAuthError ? overviewError : experimentsError;
@@ -967,7 +1107,11 @@ export function ControlCentreShell({
           }));
         }
       } finally {
-        if (seq === watchRetentionReqSeqRef.current) {
+        cleanup();
+        if (
+          seq === watchRetentionReqSeqRef.current &&
+          sessionGenerationRef.current === reqSessionGen
+        ) {
           if (watchRetentionAbortRef.current === controller) {
             watchRetentionAbortRef.current = null;
           }
@@ -978,7 +1122,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff, getSessionAbortSignal]
   );
 
   const loadEiOverview = useCallback(
@@ -989,8 +1133,9 @@ export function ControlCentreShell({
       if (eiAbortRef.current) {
         eiAbortRef.current.abort();
       }
+      const reqSessionGen = sessionGenerationRef.current;
       const seq = ++eiReqSeqRef.current;
-      const controller = new AbortController();
+      const { controller, cleanup } = createLinkedAbortController(getSessionAbortSignal());
       eiAbortRef.current = controller;
       if (!silent) setEiLoading(true);
       try {
@@ -998,7 +1143,13 @@ export function ControlCentreShell({
         const ovRes = await adminFetch<EiAdminOverview>(`ei/overview${refreshParam}`, {
           signal: controller.signal,
         });
-        if (seq !== eiReqSeqRef.current || controller.signal.aborted) return;
+        if (
+          seq !== eiReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         recordPollSuccess("ei");
         lastEiFetchAtRef.current = Date.now();
         setEiData(ovRes);
@@ -1020,10 +1171,18 @@ export function ControlCentreShell({
             if (catErr instanceof Error && catErr.name === "AbortError") throw catErr;
             const norm = normalizeThrownError(catErr, "Failed loading catalog status.");
             if (norm.isAuthError) throw catErr;
-            recordPollFailure("eiCatalogStatus", norm);
+            if (sessionGenerationRef.current === reqSessionGen) {
+              recordPollFailure("eiCatalogStatus", norm);
+            }
             return null;
           });
-          if (seq !== eiReqSeqRef.current || controller.signal.aborted) return;
+          if (
+            seq !== eiReqSeqRef.current ||
+            sessionGenerationRef.current !== reqSessionGen ||
+            controller.signal.aborted
+          ) {
+            return;
+          }
           if (catRes) {
             recordPollSuccess("eiCatalogStatus");
             setEiCatalogStatus(catRes);
@@ -1036,7 +1195,12 @@ export function ControlCentreShell({
         }
         setEiError(null);
       } catch (err) {
-        if (seq !== eiReqSeqRef.current) return;
+        if (
+          seq !== eiReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen
+        ) {
+          return;
+        }
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading EI 3.0 & Model Gateway metrics.");
         if (normalized.isAuthError) {
@@ -1046,7 +1210,11 @@ export function ControlCentreShell({
           setEiError(normalized.message);
         }
       } finally {
-        if (seq === eiReqSeqRef.current) {
+        cleanup();
+        if (
+          seq === eiReqSeqRef.current &&
+          sessionGenerationRef.current === reqSessionGen
+        ) {
           if (eiAbortRef.current === controller) {
             eiAbortRef.current = null;
           }
@@ -1054,21 +1222,26 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure]
+    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const handleTriggerCatalogSync = useCallback(async () => {
     if (!principalUid || catalogSyncing) return;
+    const reqSessionGen = sessionGenerationRef.current;
+    const sessionSignal = getSessionAbortSignal();
     setCatalogSyncing(true);
     setCatalogActionMessage(null);
     try {
       const res = await adminFetch<Record<string, unknown>>(
         "ei/catalog/sync",
-        { method: "POST", body: JSON.stringify({}) }
+        { method: "POST", body: JSON.stringify({}), signal: sessionSignal }
       );
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       setCatalogActionMessage(formatCatalogSyncActionMessage(res));
       await loadEiOverview(true, true);
     } catch (err) {
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
+      if (err instanceof Error && err.name === "AbortError") return;
       const normalized = normalizeThrownError(err, "Catalog sync failed.");
       if (normalized.isAuthError) {
         clearSessionAndWorkspace(normalized.message);
@@ -1076,24 +1249,31 @@ export function ControlCentreShell({
       }
       setCatalogActionMessage(normalized.message);
     } finally {
-      setCatalogSyncing(false);
+      if (sessionGenerationRef.current === reqSessionGen) {
+        setCatalogSyncing(false);
+      }
     }
-  }, [principalUid, catalogSyncing, loadEiOverview, clearSessionAndWorkspace]);
+  }, [principalUid, catalogSyncing, loadEiOverview, clearSessionAndWorkspace, getSessionAbortSignal]);
 
   const handleMigrateCatalog = useCallback(async () => {
     if (!principalUid || catalogSyncing) return;
+    const reqSessionGen = sessionGenerationRef.current;
+    const sessionSignal = getSessionAbortSignal();
     setCatalogSyncing(true);
     setCatalogActionMessage(null);
     try {
       const res = await adminFetch<{ migratedShards?: number; migratedRecords?: number }>(
         "ei/catalog/migrate",
-        { method: "POST" }
+        { method: "POST", signal: sessionSignal }
       );
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       setCatalogActionMessage(
         `Catalog migration completed: ${res.migratedShards ?? 0} shards, ${res.migratedRecords ?? 0} per-title records migrated.`
       );
       await loadEiOverview(true, true);
     } catch (err) {
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
+      if (err instanceof Error && err.name === "AbortError") return;
       const normalized = normalizeThrownError(err, "Catalog shard migration failed.");
       if (normalized.isAuthError) {
         clearSessionAndWorkspace(normalized.message);
@@ -1101,9 +1281,11 @@ export function ControlCentreShell({
       }
       setCatalogActionMessage(normalized.message);
     } finally {
-      setCatalogSyncing(false);
+      if (sessionGenerationRef.current === reqSessionGen) {
+        setCatalogSyncing(false);
+      }
     }
-  }, [principalUid, catalogSyncing, loadEiOverview, clearSessionAndWorkspace]);
+  }, [principalUid, catalogSyncing, loadEiOverview, clearSessionAndWorkspace, getSessionAbortSignal]);
 
   const loadWorkspace = useCallback(
     async (
@@ -1111,6 +1293,7 @@ export function ControlCentreShell({
       options?: { silentAuthProbe?: boolean; discardLocalDraft?: boolean }
     ) => {
       workspaceAbortRef.current?.abort();
+      const reqSessionGen = sessionGenerationRef.current;
       const seq = ++workspaceReqSeqRef.current;
       const startDraftVersion = draftVersionRef.current;
       const startDraft = draftConfigRef.current;
@@ -1118,8 +1301,9 @@ export function ControlCentreShell({
       const wasDirtyAtStart = Boolean(
         startPublished && startDraft && !areConfigsEqual(startPublished.config, startDraft)
       );
+      const hasPendingConflictsAtStart = unresolvedRebaseConflictsRef.current.length > 0;
       const discardLocalDraft = Boolean(options?.discardLocalDraft);
-      const controller = new AbortController();
+      const { controller, cleanup } = createLinkedAbortController(getSessionAbortSignal());
       workspaceAbortRef.current = controller;
       const signal = controller.signal;
 
@@ -1127,7 +1311,13 @@ export function ControlCentreShell({
       setReleasesLoading(true);
       try {
         const me = await adminFetch<AdminPrincipal>("me", { signal });
-        if (seq !== workspaceReqSeqRef.current || signal.aborted) return;
+        if (
+          seq !== workspaceReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen ||
+          signal.aborted
+        ) {
+          return;
+        }
 
         const staleKey = `laterbox-cc-stale-workspace-v1:${me.uid}`;
         staleWorkspaceKeyRef.current = staleKey;
@@ -1139,7 +1329,13 @@ export function ControlCentreShell({
           adminFetch<CapabilitiesCatalog>("capabilities", { signal }),
           adminFetch<PublishedConfigRecord>("published", { signal }),
         ]);
-        if (seq !== workspaceReqSeqRef.current || signal.aborted) return;
+        if (
+          seq !== workspaceReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen ||
+          signal.aborted
+        ) {
+          return;
+        }
 
         const wave1Settled = [ovRes, catRes, pubRes];
         const wave1AuthFailure = wave1Settled.find(
@@ -1198,12 +1394,15 @@ export function ControlCentreShell({
           }
         }
 
+        const hasPendingConflicts =
+          hasPendingConflictsAtStart || unresolvedRebaseConflictsRef.current.length > 0;
         const shouldReplaceDraft = shouldReplaceDraftOnWorkspaceLoad({
           startDraftVersion,
           currentDraftVersion: draftVersionRef.current,
           hasExistingDraft: Boolean(draftConfigRef.current),
           wasDirtyAtStart,
           discardLocalDraft,
+          hasPendingConflicts,
         });
         const prevPublished = publishedRef.current;
         const preserveDraftConflict =
@@ -1225,6 +1424,9 @@ export function ControlCentreShell({
             setDraftBaseRevision(pubValue.revision);
             draftBaseRevisionRef.current = pubValue.revision;
             draftBaseConfigRef.current = structuredClone(pubValue.config);
+            rebaseLiveSnapshotRef.current = null;
+            rebaseBaseSnapshotRef.current = null;
+            unresolvedRebaseConflictsRef.current = [];
             setRebaseLiveSnapshot(null);
             setUnresolvedRebaseConflicts([]);
           } else if (
@@ -1246,7 +1448,13 @@ export function ControlCentreShell({
           adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50", { signal }),
           adminFetch<ReleaseCatalogueResponse>("releases", { signal }),
         ]);
-        if (seq !== workspaceReqSeqRef.current || signal.aborted) return;
+        if (
+          seq !== workspaceReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen ||
+          signal.aborted
+        ) {
+          return;
+        }
 
         const wave2AuthFailure =
           [revRes, audRes].find(
@@ -1296,10 +1504,13 @@ export function ControlCentreShell({
             draftBaseRevisionRef.current !== null &&
             draftBaseRevisionRef.current !== pubValue.revision)
         ) {
+          const pendingConflictsNow = unresolvedRebaseConflictsRef.current.length > 0;
           setBannerMessage({
             kind: "warning",
             title: "Live settings changed while you were editing",
-            text: `Another administrator (${pubValue?.publishedByEmail || "team member"}) published newer settings while you were editing. Your local edits were preserved — rebase onto the latest revision or discard and reload before publishing.`,
+            text: pendingConflictsNow
+              ? `Another administrator (${pubValue?.publishedByEmail || "team member"}) published newer settings while you were editing. Finish resolving your current rebase conflicts or discard and reload before rebasing or publishing.`
+              : `Another administrator (${pubValue?.publishedByEmail || "team member"}) published newer settings while you were editing. Your local edits were preserved — rebase onto the latest revision or discard and reload before publishing.`,
             showReload: true,
           });
         } else if (shouldReplaceDraft) {
@@ -1313,7 +1524,13 @@ export function ControlCentreShell({
         }
         setAuthError(null);
       } catch (err) {
-        if (seq !== workspaceReqSeqRef.current || signal.aborted) return;
+        if (
+          seq !== workspaceReqSeqRef.current ||
+          sessionGenerationRef.current !== reqSessionGen ||
+          signal.aborted
+        ) {
+          return;
+        }
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
         if (normalized.isAuthError) {
@@ -1328,7 +1545,11 @@ export function ControlCentreShell({
           });
         }
       } finally {
-        if (seq === workspaceReqSeqRef.current) {
+        cleanup();
+        if (
+          seq === workspaceReqSeqRef.current &&
+          sessionGenerationRef.current === reqSessionGen
+        ) {
           if (workspaceAbortRef.current === controller) {
             workspaceAbortRef.current = null;
           }
@@ -1338,7 +1559,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [clearSessionAndWorkspace]
+    [clearSessionAndWorkspace, getSessionAbortSignal]
   );
 
   useEffect(() => {
@@ -1662,6 +1883,14 @@ export function ControlCentreShell({
   }
 
   function handleRebaseDraftOntoLive() {
+    if (unresolvedRebaseConflictsRef.current.length > 0) {
+      setBannerMessage({
+        kind: "warning",
+        title: "Resolve current rebase conflicts first",
+        text: "Finish resolving the pending rebase conflicts below (or click Discard Local Edits & Reload Latest) before rebasing onto a newer revision.",
+      });
+      return;
+    }
     const livePub = publishedRef.current;
     const currentDraft = draftConfigRef.current;
     if (!livePub || !currentDraft) return;
@@ -1678,7 +1907,12 @@ export function ControlCentreShell({
     setDraftBaseRevision(livePub.revision);
     draftBaseRevisionRef.current = livePub.revision;
     draftBaseConfigRef.current = structuredClone(livePub.config);
-    setRebaseLiveSnapshot(conflicts.length > 0 ? structuredClone(livePub.config) : null);
+    const liveSnap = conflicts.length > 0 ? structuredClone(livePub.config) : null;
+    const baseSnap = conflicts.length > 0 ? structuredClone(baseConfig) : null;
+    rebaseLiveSnapshotRef.current = liveSnap;
+    rebaseBaseSnapshotRef.current = baseSnap;
+    unresolvedRebaseConflictsRef.current = conflicts;
+    setRebaseLiveSnapshot(liveSnap);
     setUnresolvedRebaseConflicts(conflicts);
     setValidationErrors([]);
     setValidationResult(null);
@@ -1699,9 +1933,11 @@ export function ControlCentreShell({
 
   function handleResolveRebaseConflict(path: string, choice: "mine" | "live") {
     const currentDraft = draftConfigRef.current;
-    const liveSnapshot = rebaseLiveSnapshot ?? publishedRef.current?.config ?? null;
+    const liveSnapshot =
+      rebaseLiveSnapshotRef.current ?? rebaseLiveSnapshot ?? publishedRef.current?.config ?? null;
+    const baseSnapshot = rebaseBaseSnapshotRef.current ?? undefined;
     if (choice === "live" && currentDraft && liveSnapshot) {
-      const updated = applyRebaseChoiceAtPath(currentDraft, liveSnapshot, path);
+      const updated = applyRebaseChoiceAtPath(currentDraft, liveSnapshot, path, baseSnapshot);
       pendingBackBypassRef.current = null;
       draftVersionRef.current += 1;
       setDraftConfig(updated);
@@ -1709,7 +1945,7 @@ export function ControlCentreShell({
       setValidationErrors([]);
       setValidationResult(null);
     }
-    const nextConflicts = unresolvedRebaseConflicts.filter((entry) => {
+    const nextConflicts = unresolvedRebaseConflictsRef.current.filter((entry) => {
       if (entry === path) return false;
       if (choice === "live") {
         if (entry.startsWith(`${path}.`) || entry.startsWith(`${path}[`)) {
@@ -1718,13 +1954,25 @@ export function ControlCentreShell({
       }
       return true;
     });
+    unresolvedRebaseConflictsRef.current = nextConflicts;
     setUnresolvedRebaseConflicts(nextConflicts);
     if (nextConflicts.length === 0) {
+      rebaseLiveSnapshotRef.current = null;
+      rebaseBaseSnapshotRef.current = null;
       setRebaseLiveSnapshot(null);
+      const stillBehindLive =
+        publishedRef.current !== null &&
+        draftBaseRevisionRef.current !== null &&
+        draftBaseRevisionRef.current !== publishedRef.current.revision;
       setBannerMessage({
-        kind: "info",
-        title: "All rebase conflicts resolved",
-        text: "Review your merged settings and publish when ready.",
+        kind: stillBehindLive ? "warning" : "info",
+        title: stillBehindLive
+          ? "Current conflicts resolved — newer live revision available"
+          : "All rebase conflicts resolved",
+        text: stillBehindLive
+          ? "Another administrator published newer settings while you were resolving conflicts. Rebase onto the latest revision or discard and reload before publishing."
+          : "Review your merged settings and publish when ready.",
+        showReload: stillBehindLive,
       });
     }
   }
@@ -1740,6 +1988,9 @@ export function ControlCentreShell({
       draftBaseRevisionRef.current = published.revision;
       draftBaseConfigRef.current = structuredClone(published.config);
     }
+    rebaseLiveSnapshotRef.current = null;
+    rebaseBaseSnapshotRef.current = null;
+    unresolvedRebaseConflictsRef.current = [];
     setRebaseLiveSnapshot(null);
     setUnresolvedRebaseConflicts([]);
     setValidationErrors([]);
@@ -1917,6 +2168,7 @@ export function ControlCentreShell({
     if (!draftConfig) return null;
     const valSeq = ++validationReqSeqRef.current;
     const startSessionGeneration = sessionGenerationRef.current;
+    const sessionSignal = getSessionAbortSignal();
     const startDraftVersion = draftVersionRef.current;
     const startWorkspaceSeq = workspaceReqSeqRef.current;
     setValidating(true);
@@ -1926,8 +2178,11 @@ export function ControlCentreShell({
       const result = await adminFetch<DraftValidationResult>("draft/validate", {
         method: "POST",
         body: JSON.stringify({ config: safeConfig }),
+        signal: sessionSignal,
       });
       if (
+        sessionGenerationRef.current !== startSessionGeneration ||
+        sessionSignal.aborted ||
         draftVersionRef.current !== startDraftVersion ||
         workspaceReqSeqRef.current !== startWorkspaceSeq
       ) {
@@ -1960,6 +2215,9 @@ export function ControlCentreShell({
       }
       return result;
     } catch (err) {
+      if (sessionSignal.aborted || (err instanceof Error && err.name === "AbortError")) {
+        return null;
+      }
       const normalized = normalizeThrownError(err, "Could not validate changes before publishing.");
       const outcome = shouldApplyValidationCatchOutcome({
         startSessionGeneration,
@@ -1984,7 +2242,10 @@ export function ControlCentreShell({
       });
       return null;
     } finally {
-      if (valSeq === validationReqSeqRef.current) {
+      if (
+        valSeq === validationReqSeqRef.current &&
+        sessionGenerationRef.current === startSessionGeneration
+      ) {
         setValidating(false);
       }
     }
@@ -1997,11 +2258,13 @@ export function ControlCentreShell({
       !dirty ||
       usingStaleWorkspace ||
       validating ||
-      unresolvedRebaseConflicts.length > 0
+      unresolvedRebaseConflictsRef.current.length > 0
     ) {
       setPendingSectionAfterPublish(null);
       return;
     }
+    const reqSessionGen = sessionGenerationRef.current;
+    const sessionSignal = getSessionAbortSignal();
     const startDraftVersion = draftVersionRef.current;
     const startWorkspaceSeq = workspaceReqSeqRef.current;
     openPublishInFlightRef.current = true;
@@ -2009,10 +2272,12 @@ export function ControlCentreShell({
     try {
       const [val, latestPub, latestOv] = await Promise.all([
         handleValidateDraft(true),
-        adminFetch<PublishedConfigRecord>("published").catch(() => null),
-        adminFetch<AdminOverview>("overview").catch(() => null),
+        adminFetch<PublishedConfigRecord>("published", { signal: sessionSignal }).catch(() => null),
+        adminFetch<AdminOverview>("overview", { signal: sessionSignal }).catch(() => null),
       ]);
       if (
+        sessionGenerationRef.current !== reqSessionGen ||
+        sessionSignal.aborted ||
         draftVersionRef.current !== startDraftVersion ||
         workspaceReqSeqRef.current !== startWorkspaceSeq
       ) {
@@ -2048,15 +2313,19 @@ export function ControlCentreShell({
         setPublishModalOpen(true);
       }
     } finally {
-      openPublishInFlightRef.current = false;
-      if (!opened) {
-        setPendingSectionAfterPublish(null);
+      if (sessionGenerationRef.current === reqSessionGen) {
+        openPublishInFlightRef.current = false;
+        if (!opened) {
+          setPendingSectionAfterPublish(null);
+        }
       }
     }
   }
 
   async function handleConfirmPublish(summary: string) {
-    if (!published || !draftConfig || publishing || unresolvedRebaseConflicts.length > 0) return;
+    if (!published || !draftConfig || publishing || unresolvedRebaseConflictsRef.current.length > 0) return;
+    const reqSessionGen = sessionGenerationRef.current;
+    const sessionSignal = getSessionAbortSignal();
     const expectedBaseRevision = resolvePublishExpectedBaseRevision({
       draftBaseRevision: draftBaseRevisionRef.current,
       publishedRevision: published.revision,
@@ -2065,18 +2334,23 @@ export function ControlCentreShell({
     const startWorkspaceSeq = workspaceReqSeqRef.current;
     setPublishing(true);
     try {
-      const latestPubBeforePublish = await adminFetch<PublishedConfigRecord>("published").catch(
-        () => published
-      );
-      if (latestPubBeforePublish.revision !== expectedBaseRevision) {
+      const latestPubBeforePublish = await adminFetch<PublishedConfigRecord>("published", {
+        signal: sessionSignal,
+      }).catch(() => null);
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
+      const effectiveLatestPub = latestPubBeforePublish ?? published;
+      if (effectiveLatestPub.revision !== expectedBaseRevision) {
         if (draftBaseRevisionRef.current === null) {
           setDraftBaseRevision(published.revision);
           draftBaseRevisionRef.current = published.revision;
           draftBaseConfigRef.current = structuredClone(published.config);
         }
-        setPublished(latestPubBeforePublish);
-        publishedRef.current = latestPubBeforePublish;
-        const latestOv = await adminFetch<AdminOverview>("overview").catch(() => null);
+        setPublished(effectiveLatestPub);
+        publishedRef.current = effectiveLatestPub;
+        const latestOv = await adminFetch<AdminOverview>("overview", {
+          signal: sessionSignal,
+        }).catch(() => null);
+        if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
         if (latestOv) setOverview(latestOv);
         throw new AdminApiError({
           status: 409,
@@ -2089,9 +2363,11 @@ export function ControlCentreShell({
         });
       }
 
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       const safeConfig = buildPublishSafeConfigPayload(draftConfig, backendSupportsFestive);
       const nextPub = await adminFetch<PublishedConfigRecord>("publish", {
         method: "POST",
+        signal: sessionSignal,
         body: JSON.stringify({
           expectedBaseRevision,
           summary,
@@ -2099,6 +2375,7 @@ export function ControlCentreShell({
           config: safeConfig,
         }),
       });
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       setPublishModalOpen(false);
       const nextTarget = pendingSectionAfterPublish;
       setPendingSectionAfterPublish(null);
@@ -2113,13 +2390,17 @@ export function ControlCentreShell({
       setDraftBaseRevision(nextPub.revision);
       draftBaseRevisionRef.current = nextPub.revision;
       draftBaseConfigRef.current = structuredClone(nextPub.config);
+      rebaseLiveSnapshotRef.current = null;
+      rebaseBaseSnapshotRef.current = null;
+      unresolvedRebaseConflictsRef.current = [];
       setRebaseLiveSnapshot(null);
       setUnresolvedRebaseConflicts([]);
       const [ov, revRes, audRes] = await Promise.all([
-        adminFetch<AdminOverview>("overview").catch(() => null),
-        adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
-        adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
+        adminFetch<AdminOverview>("overview", { signal: sessionSignal }).catch(() => null),
+        adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30", { signal: sessionSignal }).catch(() => null),
+        adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50", { signal: sessionSignal }).catch(() => null),
       ]);
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       if (ov) setOverview(ov);
       if (revRes) setRevisions(revRes.revisions || []);
       if (audRes) setAuditEvents(audRes.events || []);
@@ -2153,6 +2434,8 @@ export function ControlCentreShell({
         text: "Your updates are now live in Laterbox.",
       });
     } catch (err) {
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
+      if (err instanceof Error && err.name === "AbortError") return;
       const normalized = normalizeThrownError(err, "Could not publish your changes.");
       if (normalized.isAuthError) {
         clearSessionAndWorkspace(normalized.message);
@@ -2160,11 +2443,12 @@ export function ControlCentreShell({
       }
       if (normalized.isConflict) {
         const [latestPub, latestOv, revRes, audRes] = await Promise.all([
-          adminFetch<PublishedConfigRecord>("published").catch(() => null),
-          adminFetch<AdminOverview>("overview").catch(() => null),
-          adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30").catch(() => null),
-          adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50").catch(() => null),
+          adminFetch<PublishedConfigRecord>("published", { signal: sessionSignal }).catch(() => null),
+          adminFetch<AdminOverview>("overview", { signal: sessionSignal }).catch(() => null),
+          adminFetch<{ revisions: RevisionRecord[] }>("revisions?limit=30", { signal: sessionSignal }).catch(() => null),
+          adminFetch<{ events: AuditEventRecord[] }>("audit?limit=50", { signal: sessionSignal }).catch(() => null),
         ]);
+        if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
         if (draftBaseRevisionRef.current === null) {
           setDraftBaseRevision(expectedBaseRevision);
           draftBaseRevisionRef.current = expectedBaseRevision;
@@ -2200,8 +2484,10 @@ export function ControlCentreShell({
           const safeConfig = buildPublishSafeConfigPayload(draftConfig, backendSupportsFestive);
           const reval = await adminFetch<DraftValidationResult>("draft/validate", {
             method: "POST",
+            signal: sessionSignal,
             body: JSON.stringify({ config: safeConfig }),
           }).catch(() => null);
+          if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
           if (
             reval &&
             draftVersionRef.current === startDraftVersion &&
@@ -2223,7 +2509,9 @@ export function ControlCentreShell({
       }
       throw err;
     } finally {
-      setPublishing(false);
+      if (sessionGenerationRef.current === reqSessionGen) {
+        setPublishing(false);
+      }
     }
   }
 
@@ -2234,18 +2522,23 @@ export function ControlCentreShell({
     );
     if (!confirmed) return;
 
+    const reqSessionGen = sessionGenerationRef.current;
+    const sessionSignal = getSessionAbortSignal();
     setRollingBackRev(targetRevision);
     setBannerMessage(null);
     try {
       await adminFetch<PublishedConfigRecord>("rollback", {
         method: "POST",
+        signal: sessionSignal,
         body: JSON.stringify({
           targetRevision,
           expectedCurrentRevision: published.revision,
           summary: "Restored earlier published settings",
         }),
       });
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       await loadWorkspace(false, { discardLocalDraft: true });
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
       lastAnalyticsFetchAtRef.current = 0;
       lastStatusFetchAtRef.current = 0;
       lastEiFetchAtRef.current = 0;
@@ -2271,6 +2564,8 @@ export function ControlCentreShell({
         text: "The selected settings have been published back to live Laterbox.",
       });
     } catch (err) {
+      if (sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted) return;
+      if (err instanceof Error && err.name === "AbortError") return;
       const normalized = normalizeThrownError(err, "Could not restore those settings.");
       if (normalized.isAuthError) {
         clearSessionAndWorkspace(normalized.message);
@@ -2283,21 +2578,26 @@ export function ControlCentreShell({
         showReload: normalized.isConflict,
       });
     } finally {
-      setRollingBackRev(null);
+      if (sessionGenerationRef.current === reqSessionGen) {
+        setRollingBackRev(null);
+      }
     }
   }
 
   async function handleSignOut(revokeTokens: boolean) {
+    const reqSessionGen = sessionGenerationRef.current;
     setSigningOut(true);
     try {
       const resp = await fetch(`/api/auth/session${revokeTokens ? "?revoke=1" : ""}`, {
         method: "DELETE",
       });
+      if (sessionGenerationRef.current !== reqSessionGen) return;
       const body = (await resp.json().catch(() => ({}))) as {
         detail?: unknown;
         revoked?: boolean;
         warning?: string;
       };
+      if (sessionGenerationRef.current !== reqSessionGen) return;
       if (!resp.ok) {
         const normalized = normalizeAdminApiError(
           resp.status,
@@ -2312,12 +2612,14 @@ export function ControlCentreShell({
         return;
       }
       await signOutFirebaseClient().catch(() => {});
+      if (sessionGenerationRef.current !== reqSessionGen) return;
       const message =
         revokeTokens && body.revoked === false
           ? body.warning || "Signed out locally, but global session revocation did not complete on the backend."
           : null;
       clearSessionAndWorkspace(message);
     } catch (err) {
+      if (sessionGenerationRef.current !== reqSessionGen) return;
       const normalized = normalizeThrownError(
         err,
         "Network error while signing out. Please try again."
@@ -2328,7 +2630,9 @@ export function ControlCentreShell({
         text: normalized.message,
       });
     } finally {
-      setSigningOut(false);
+      if (sessionGenerationRef.current === reqSessionGen) {
+        setSigningOut(false);
+      }
     }
   }
 
@@ -2392,6 +2696,8 @@ export function ControlCentreShell({
         externalError={authError}
         onAuthenticated={async () => {
           sessionGenerationRef.current += 1;
+          sessionAbortRef.current?.abort();
+          sessionAbortRef.current = new AbortController();
           setCheckingAuth(true);
           await loadWorkspace(false);
         }}
@@ -2675,7 +2981,13 @@ export function ControlCentreShell({
                       <button
                         type="button"
                         onClick={handleRebaseDraftOntoLive}
-                        className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-3 py-1 text-xs font-medium text-[var(--accent-on)] cursor-pointer"
+                        disabled={unresolvedRebaseConflicts.length > 0}
+                        title={
+                          unresolvedRebaseConflicts.length > 0
+                            ? "Resolve current rebase conflicts or discard local edits before rebasing again."
+                            : undefined
+                        }
+                        className="rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] px-3 py-1 text-xs font-medium text-[var(--accent-on)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                       >
                         Rebase onto Latest (Keep My Edits)
                       </button>
@@ -2725,7 +3037,9 @@ export function ControlCentreShell({
                   >
                     <div className="min-w-0 space-y-1">
                       <p className="font-mono-meta text-[11px] font-semibold break-all text-[var(--text-primary)]">
-                        {conflictPath}
+                        {isOrderConflictPath(conflictPath)
+                          ? `${stripOrderConflictSuffix(conflictPath)} (order)`
+                          : conflictPath}
                       </p>
                       <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-[var(--text-secondary)]">
                         <span>

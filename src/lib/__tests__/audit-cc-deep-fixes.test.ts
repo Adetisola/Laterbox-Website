@@ -12,11 +12,13 @@ import {
 import {
   applyRebaseChoiceAtPath,
   formatConflictValuePreview,
+  isOrderConflictPath,
   rebaseConfigDraft,
   resolveDiscardBackDelta,
   resolvePublishExpectedBaseRevision,
   shouldApplyValidationCatchOutcome,
   shouldReplaceDraftOnWorkspaceLoad,
+  stripOrderConflictSuffix,
 } from "../control-centre/editing-state.ts";
 import { resolveActiveTimelineSegment } from "../control-centre/system-status.ts";
 import { resolveEffectiveFocusedServiceId } from "../control-centre/traffic.ts";
@@ -706,7 +708,13 @@ describe("Control Centre deep audit regressions", () => {
       },
     });
     const reorderResult = rebaseConfigDraft(baseThree, draftOrder, liveOrder);
-    assert.ok(reorderResult.conflicts.includes("ui.components[id=movies_hero_carousel].slides"));
+    assert.ok(
+      reorderResult.conflicts.includes("ui.components[id=movies_hero_carousel].slides.__order__")
+    );
+    assert.equal(
+      reorderResult.conflicts.includes("ui.components[id=movies_hero_carousel].slides"),
+      false
+    );
 
     // Duplicate IDs fall back to whole-array conflict
     const dupLive = makeConfig({
@@ -832,11 +840,16 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(shellSrc.includes("parseAdminClientJsonResponse"));
     assert.ok(shellSrc.includes("resolveDiscardBackDelta"));
     assert.ok(shellSrc.includes("shouldApplyValidationCatchOutcome"));
-    // Confirm loadWorkspace never bumps sessionGenerationRef
+    // Confirm loadWorkspace reads (never bumps/mutates) sessionGenerationRef
     const lwStart = shellSrc.indexOf("const loadWorkspace = useCallback(");
-    const lwEnd = shellSrc.indexOf("[clearSessionAndWorkspace]", lwStart);
+    const lwEnd = shellSrc.indexOf("[clearSessionAndWorkspace, getSessionAbortSignal]", lwStart);
     assert.ok(lwStart >= 0 && lwEnd > lwStart);
-    assert.equal(shellSrc.slice(lwStart, lwEnd).includes("sessionGenerationRef"), false);
+    const lwBody = shellSrc.slice(lwStart, lwEnd);
+    assert.ok(lwBody.includes("const reqSessionGen = sessionGenerationRef.current;"));
+    assert.equal(
+      /sessionGenerationRef\.current\s*(\+=|-=|\+\+|--|=(?!=))/.test(lwBody),
+      false
+    );
     // Confirm auth gate sign-in bumps sessionGenerationRef
     const onAuthIdx = shellSrc.indexOf("onAuthenticated={async () => {");
     assert.ok(onAuthIdx >= 0);
@@ -855,5 +868,359 @@ describe("Control Centre deep audit regressions", () => {
       rebaseFnSlice.indexOf("} else {")
     );
     assert.equal(conflictBranch.includes("Unrelated live changes were preserved"), false);
+  });
+
+  // Pass 3 Finding 1: Second rebase blocked while conflicts remain & refresh preserves pending conflicts
+  it("blocks a second rebase while unresolved conflicts remain and preserves pending conflicts on refresh", () => {
+    assert.equal(
+      shouldReplaceDraftOnWorkspaceLoad({
+        startDraftVersion: 2,
+        currentDraftVersion: 2,
+        hasExistingDraft: true,
+        wasDirtyAtStart: false,
+        discardLocalDraft: false,
+        hasPendingConflicts: true,
+      }),
+      false
+    );
+    assert.equal(
+      shouldReplaceDraftOnWorkspaceLoad({
+        startDraftVersion: 2,
+        currentDraftVersion: 2,
+        hasExistingDraft: true,
+        wasDirtyAtStart: false,
+        discardLocalDraft: true,
+        hasPendingConflicts: true,
+      }),
+      true
+    );
+
+    const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+    const rebaseFnStart = shellSrc.indexOf("function handleRebaseDraftOntoLive()");
+    const rebaseFnEnd = shellSrc.indexOf("function handleResolveRebaseConflict", rebaseFnStart);
+    assert.ok(rebaseFnStart >= 0 && rebaseFnEnd > rebaseFnStart);
+    const rebaseFnSlice = shellSrc.slice(rebaseFnStart, rebaseFnEnd);
+    assert.ok(rebaseFnSlice.includes("if (unresolvedRebaseConflictsRef.current.length > 0)"));
+
+    const rebaseBtnIdx = shellSrc.indexOf("onClick={handleRebaseDraftOntoLive}");
+    assert.ok(rebaseBtnIdx >= 0);
+    const rebaseBtnSlice = shellSrc.slice(rebaseBtnIdx, rebaseBtnIdx + 400);
+    assert.ok(rebaseBtnSlice.includes("disabled={unresolvedRebaseConflicts.length > 0}"));
+
+    const lwStart = shellSrc.indexOf("const loadWorkspace = useCallback(");
+    const lwEnd = shellSrc.indexOf("[clearSessionAndWorkspace, getSessionAbortSignal]", lwStart);
+    assert.ok(lwStart >= 0 && lwEnd > lwStart);
+    const lwBody = shellSrc.slice(lwStart, lwEnd);
+    assert.ok(lwBody.includes("hasPendingConflicts"));
+    assert.ok(lwBody.includes("unresolvedRebaseConflictsRef.current.length > 0"));
+  });
+
+  // Pass 3 Finding 2: Order-only live resolution preserves unrelated local edits and additions
+  it("resolves keyed-array order conflicts with live ordering without discarding local item edits", () => {
+    const makeSlide = (id: string, heading: string, order: number, subtitle = "") => ({
+      id,
+      imageUrl: "",
+      heading,
+      subtitle,
+      actionLabel: "Open",
+      actionDestination: "movies",
+      enabled: true,
+      order,
+    });
+    const makeHero = (slides: ReturnType<typeof makeSlide>[]) => ({
+      id: "movies_hero_carousel",
+      type: "hero_carousel" as const,
+      surface: "movies" as const,
+      visible: true,
+      order: 10,
+      minVersionCode: 62,
+      maxVersionCode: 0,
+      railId: null,
+      title: "",
+      subtitle: "",
+      severity: "info" as const,
+      dismissible: false,
+      maxItems: 8,
+      autoAdvanceMs: 6000,
+      actionLabel: "",
+      actionDestination: "",
+      slides,
+    });
+
+    const base = makeConfig({
+      ui: {
+        components: [
+          makeHero([
+            makeSlide("s1", "One", 10, "Sub 1"),
+            makeSlide("s2", "Two", 20, "Sub 2"),
+            makeSlide("s3", "Three", 30, "Sub 3"),
+          ]),
+        ],
+      },
+    });
+    // Draft reorders [s2, s1, s3], edits s1 heading (non-conflicting), and adds s4
+    const draft = makeConfig({
+      ui: {
+        components: [
+          makeHero([
+            makeSlide("s2", "Two", 20, "Sub 2"),
+            makeSlide("s1", "One Local Heading", 10, "Sub 1"),
+            makeSlide("s3", "Three", 30, "Sub 3"),
+            makeSlide("s4", "Draft Added", 40, "Sub 4"),
+          ]),
+        ],
+      },
+    });
+    // Live reorders [s3, s2, s1] and edits s3 subtitle (non-conflicting)
+    const live = makeConfig({
+      ui: {
+        components: [
+          makeHero([
+            makeSlide("s3", "Three", 30, "Sub 3 Live"),
+            makeSlide("s2", "Two", 20, "Sub 2"),
+            makeSlide("s1", "One", 10, "Sub 1"),
+          ]),
+        ],
+      },
+    });
+
+    const orderPath = "ui.components[id=movies_hero_carousel].slides.__order__";
+    assert.equal(isOrderConflictPath(orderPath), true);
+    assert.equal(
+      stripOrderConflictSuffix(orderPath),
+      "ui.components[id=movies_hero_carousel].slides"
+    );
+
+    const { rebased, conflicts } = rebaseConfigDraft(base, draft, live);
+    assert.deepEqual(conflicts, [orderPath]);
+    assert.equal(formatConflictValuePreview(draft, orderPath), "s2 → s1 → s3 → s4");
+    assert.equal(formatConflictValuePreview(live, orderPath), "s3 → s2 → s1");
+
+    // Apply live ordering WITHOUT discarding s1's local heading edit, s3's live subtitle edit, or s4.
+    // With base snapshot, s4 stays anchored in its preceding base anchor's gap (after s3).
+    const resolvedWithBase = applyRebaseChoiceAtPath(rebased, live, orderPath, base);
+    const slidesWithBase = resolvedWithBase.ui.components[0].slides!;
+    assert.deepEqual(
+      slidesWithBase.map((s) => s.id),
+      ["s3", "s4", "s2", "s1"]
+    );
+    assert.equal(slidesWithBase.find((s) => s.id === "s1")?.heading, "One Local Heading");
+    assert.equal(slidesWithBase.find((s) => s.id === "s3")?.subtitle, "Sub 3 Live");
+    assert.equal(slidesWithBase.find((s) => s.id === "s4")?.heading, "Draft Added");
+
+    // Also works without optional base snapshot
+    const resolvedNoBase = applyRebaseChoiceAtPath(rebased, live, orderPath);
+    const slidesNoBase = resolvedNoBase.ui.components[0].slides!;
+    assert.deepEqual(
+      slidesNoBase.map((s) => s.id),
+      ["s3", "s2", "s1", "s4"]
+    );
+    assert.equal(slidesNoBase.find((s) => s.id === "s1")?.heading, "One Local Heading");
+    assert.equal(slidesNoBase.find((s) => s.id === "s3")?.subtitle, "Sub 3 Live");
+    assert.equal(slidesNoBase.find((s) => s.id === "s4")?.heading, "Draft Added");
+
+    const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+    assert.ok(shellSrc.includes("isOrderConflictPath(conflictPath)"));
+    assert.ok(shellSrc.includes("stripOrderConflictSuffix(conflictPath)"));
+    assert.ok(shellSrc.includes("rebaseBaseSnapshotRef.current"));
+  });
+
+  // Pass 3 Finding 3: Stale-session guards & AbortController across async handlers
+  it("guards async handlers and aborts sessionAbortRef on clearSessionAndWorkspace", () => {
+    const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+
+    // clearSessionAndWorkspace aborts sessionAbortRef and resets conflict refs
+    const clearStart = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback");
+    const clearEnd = shellSrc.indexOf("}, []);", clearStart);
+    assert.ok(clearStart >= 0 && clearEnd > clearStart);
+    const clearBlock = shellSrc.slice(clearStart, clearEnd);
+    assert.ok(clearBlock.includes("sessionAbortRef.current?.abort();"));
+    assert.ok(clearBlock.includes("sessionAbortRef.current = new AbortController();"));
+    assert.ok(clearBlock.includes("unresolvedRebaseConflictsRef.current = [];"));
+    assert.ok(clearBlock.includes("rebaseLiveSnapshotRef.current = null;"));
+    assert.ok(clearBlock.includes("rebaseBaseSnapshotRef.current = null;"));
+
+    // handleConfirmPublish gates pre-publish -> POST -> response writes -> catch -> finally
+    const pubStart = shellSrc.indexOf("async function handleConfirmPublish(");
+    const pubEnd = shellSrc.indexOf("async function handleRollback(", pubStart);
+    assert.ok(pubStart >= 0 && pubEnd > pubStart);
+    const pubSlice = shellSrc.slice(pubStart, pubEnd);
+    assert.ok(pubSlice.includes("const reqSessionGen = sessionGenerationRef.current;"));
+    assert.ok(pubSlice.includes("const sessionSignal = getSessionAbortSignal();"));
+    const publishPostIdx = pubSlice.indexOf('adminFetch<PublishedConfigRecord>("publish"');
+    assert.ok(publishPostIdx > 0);
+    const beforePost = pubSlice.slice(0, publishPostIdx);
+    const afterPost = pubSlice.slice(publishPostIdx);
+    assert.ok(
+      beforePost.includes("sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted")
+    );
+    assert.ok(
+      afterPost.includes("sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted")
+    );
+    const pubCatchIdx = pubSlice.indexOf("} catch (err) {");
+    const pubFinallyIdx = pubSlice.indexOf("} finally {");
+    assert.ok(pubCatchIdx > 0 && pubFinallyIdx > pubCatchIdx);
+    const pubCatchSlice = pubSlice.slice(pubCatchIdx, pubFinallyIdx);
+    assert.ok(
+      pubCatchSlice.includes("sessionGenerationRef.current !== reqSessionGen || sessionSignal.aborted")
+    );
+    assert.ok(
+      pubCatchSlice.indexOf("sessionGenerationRef.current !== reqSessionGen") <
+        pubCatchSlice.indexOf("clearSessionAndWorkspace")
+    );
+    const pubFinallySlice = pubSlice.slice(pubFinallyIdx);
+    assert.ok(pubFinallySlice.includes("if (sessionGenerationRef.current === reqSessionGen)"));
+    assert.ok(pubFinallySlice.includes("setPublishing(false);"));
+
+    // Status refresh auth error cannot clear a newer session
+    const srStart = shellSrc.indexOf("const triggerStatusRefresh = useCallback(");
+    const srEnd = shellSrc.indexOf("const handleSendTestWhatsAppAlert = useCallback(", srStart);
+    assert.ok(srStart >= 0 && srEnd > srStart);
+    const srSlice = shellSrc.slice(srStart, srEnd);
+    assert.ok(srSlice.includes("const reqSessionGen = sessionGenerationRef.current;"));
+    assert.ok(srSlice.includes("const sessionSignal = getSessionAbortSignal();"));
+    const srCatchIdx = srSlice.indexOf("} catch (err) {");
+    assert.ok(
+      srSlice.slice(srCatchIdx).includes("sessionGenerationRef.current !== reqSessionGen")
+    );
+    assert.ok(
+      srSlice.slice(srCatchIdx).indexOf("sessionGenerationRef.current !== reqSessionGen") <
+        srSlice.slice(srCatchIdx).indexOf("clearSessionAndWorkspace")
+    );
+    assert.ok(
+      srSlice.slice(srSlice.indexOf("} finally {")).includes(
+        "if (sessionGenerationRef.current === reqSessionGen)"
+      )
+    );
+
+    // Other async handlers capture reqSessionGen
+    for (const fnMarker of [
+      "const handleSendTestWhatsAppAlert = useCallback(",
+      "const loadSystemStatus = useCallback(",
+      "const loadAnalytics = useCallback(",
+      "const loadAnalyticsInstalls = useCallback(",
+      "const loadTraffic = useCallback(",
+      "const loadNotifications = useCallback(",
+      "const loadWatchRetention = useCallback(",
+      "const loadEiOverview = useCallback(",
+      "const handleTriggerCatalogSync = useCallback(",
+      "const handleMigrateCatalog = useCallback(",
+      "async function handleOpenPublishModal(",
+      "async function handleRollback(",
+      "async function handleSignOut(",
+    ]) {
+      const idx = shellSrc.indexOf(fnMarker);
+      assert.ok(idx >= 0, `Missing ${fnMarker}`);
+      assert.ok(
+        shellSrc.slice(idx, idx + 700).includes("const reqSessionGen = sessionGenerationRef.current;"),
+        `${fnMarker} must capture reqSessionGen`
+      );
+    }
+  });
+
+  // Pass 3 Finding 4: Anchored gap insertions
+  it("anchors concurrent keyed-array insertions to neighbor gaps instead of concatenating sides", () => {
+    const ann = (id: string, title = id) => ({
+      id,
+      title,
+      message: `${title} msg`,
+      severity: "info" as const,
+      surface: "movies" as const,
+      dismissible: true,
+      actionLabel: "",
+      actionDestination: "",
+      minVersionCode: 0,
+      maxVersionCode: 0,
+      enabled: true,
+    });
+
+    // Non-overlapping gaps: base [A, B], draft [A, X, B], live [A, B, Y] -> [A, X, B, Y], no conflict
+    const baseAB = makeConfig({ announcements: [ann("A"), ann("B")] });
+    const diffGapDraft = makeConfig({ announcements: [ann("A"), ann("X"), ann("B")] });
+    const diffGapLive = makeConfig({ announcements: [ann("A"), ann("B"), ann("Y")] });
+    const diffGapMerged = rebaseConfigDraft(baseAB, diffGapDraft, diffGapLive);
+    assert.deepEqual(diffGapMerged.conflicts, []);
+    assert.deepEqual(
+      diffGapMerged.rebased.announcements.map((a) => a.id),
+      ["A", "X", "B", "Y"]
+    );
+
+    // Non-overlapping start & end gaps: draft [X, A, B], live [A, B, Y] -> [X, A, B, Y], no conflict
+    const startEndMerged = rebaseConfigDraft(
+      baseAB,
+      makeConfig({ announcements: [ann("X"), ann("A"), ann("B")] }),
+      makeConfig({ announcements: [ann("A"), ann("B"), ann("Y")] })
+    );
+    assert.deepEqual(startEndMerged.conflicts, []);
+    assert.deepEqual(
+      startEndMerged.rebased.announcements.map((a) => a.id),
+      ["X", "A", "B", "Y"]
+    );
+
+    // Same-gap concurrent insert: base [A, B], draft [A, X, B], live [A, Y, B]
+    // Must keep BOTH X and Y between A and B AND record announcements.__order__ conflict
+    const sameGapDraft = makeConfig({ announcements: [ann("A"), ann("X", "X local"), ann("B")] });
+    const sameGapLive = makeConfig({ announcements: [ann("A"), ann("Y", "Y live"), ann("B")] });
+    const sameGapMerged = rebaseConfigDraft(baseAB, sameGapDraft, sameGapLive);
+    assert.deepEqual(sameGapMerged.conflicts, ["announcements.__order__"]);
+    assert.deepEqual(
+      sameGapMerged.rebased.announcements.map((a) => a.id),
+      ["A", "X", "Y", "B"]
+    );
+    // Resolving with live prefers live order inside the gap while preserving both items & edits
+    const sameGapResolvedLive = applyRebaseChoiceAtPath(
+      sameGapMerged.rebased,
+      sameGapLive,
+      "announcements.__order__",
+      baseAB
+    );
+    assert.deepEqual(
+      sameGapResolvedLive.announcements.map((a) => a.id),
+      ["A", "Y", "X", "B"]
+    );
+    assert.equal(
+      sameGapResolvedLive.announcements.find((a) => a.id === "X")?.title,
+      "X local"
+    );
+    assert.equal(
+      sameGapResolvedLive.announcements.find((a) => a.id === "Y")?.title,
+      "Y live"
+    );
+
+    // Same-gap concurrent prepend before A: base [A, B], draft [X, A, B], live [Y, A, B]
+    const prependMerged = rebaseConfigDraft(
+      baseAB,
+      makeConfig({ announcements: [ann("X"), ann("A"), ann("B")] }),
+      makeConfig({ announcements: [ann("Y"), ann("A"), ann("B")] })
+    );
+    assert.deepEqual(prependMerged.conflicts, ["announcements.__order__"]);
+    assert.deepEqual(
+      prependMerged.rebased.announcements.map((a) => a.id),
+      ["X", "Y", "A", "B"]
+    );
+
+    // Concurrent inserts into empty array: base [], draft [X], live [Y]
+    const emptyMerged = rebaseConfigDraft(
+      makeConfig({ announcements: [] }),
+      makeConfig({ announcements: [ann("X")] }),
+      makeConfig({ announcements: [ann("Y")] })
+    );
+    assert.deepEqual(emptyMerged.conflicts, ["announcements.__order__"]);
+    assert.deepEqual(
+      emptyMerged.rebased.announcements.map((a) => a.id),
+      ["X", "Y"]
+    );
+
+    // Same new ID inserted in different gaps: flags order conflict without duplication
+    const sameNewDiffGap = rebaseConfigDraft(
+      baseAB,
+      makeConfig({ announcements: [ann("A"), ann("X"), ann("B")] }),
+      makeConfig({ announcements: [ann("A"), ann("B"), ann("X")] })
+    );
+    assert.deepEqual(sameNewDiffGap.conflicts, ["announcements.__order__"]);
+    assert.deepEqual(
+      sameNewDiffGap.rebased.announcements.map((a) => a.id),
+      ["A", "X", "B"]
+    );
   });
 });
