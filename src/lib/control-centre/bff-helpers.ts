@@ -1,4 +1,54 @@
 export const ADMIN_SESSION_COOKIE_NAME = "laterbox_cc_session";
+export const ADMIN_SESSION_VERSION_COOKIE_PREFIX = "laterbox_cc_session_v_";
+export const ADMIN_SIGNOUT_VERSION_COOKIE_PREFIX = "laterbox_cc_signout_v_";
+export const ADMIN_AUTH_FENCE_HEADER = "x-laterbox-auth-fence";
+export const ADMIN_SIGNOUT_TOMBSTONE_MAX_AGE_SECONDS = 48 * 3600;
+
+const VERSIONED_AUTH_COOKIE_NAME_RE = /^laterbox_cc_(session|signout)_v_([1-9]\d*)$/;
+const POSITIVE_INT_RE = /^[1-9]\d*$/;
+let lastServerAuthVersion = 0;
+
+export interface VersionedAuthCookieEntry {
+  name: string;
+  version: number;
+  kind: "session" | "signout";
+}
+
+export interface SessionCookieState {
+  sessionCookie: string | null;
+  activeVersion: number | null;
+  highestObservedVersion: number;
+  maxSignoutVersion: number;
+  hasLegacySession: boolean;
+  allVersionedCookieNames: VersionedAuthCookieEntry[];
+}
+
+export function parseAuthFenceHeader(value: string | null): number | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (!POSITIVE_INT_RE.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return null;
+  return parsed;
+}
+
+export function allocateFallbackAuthVersion(
+  highestCookieVersion: number,
+  nowMs?: number
+): number {
+  const safeHighest =
+    Number.isSafeInteger(highestCookieVersion) && highestCookieVersion > 0
+      ? highestCookieVersion
+      : 0;
+  const clockFloor = Math.floor((nowMs ?? Date.now()) * 100);
+  const candidate = Math.max(
+    safeHighest + 1,
+    lastServerAuthVersion + 1,
+    Number.isSafeInteger(clockFloor) && clockFloor > 0 ? clockFloor : 1
+  );
+  lastServerAuthVersion = candidate;
+  return candidate;
+}
 
 const ALLOWED_PROXY_PATHS: ReadonlyArray<RegExp> = [
   /^me$/,
@@ -160,24 +210,187 @@ export function buildClearSessionCookieHeader(isProductionOrHttps: boolean): str
   return parts.join("; ");
 }
 
-export function extractSessionCookie(cookieHeader: string | null): string | null {
-  if (!cookieHeader) return null;
+export function buildVersionedSessionCookieHeader(
+  version: number,
+  sessionCookie: string,
+  maxAgeSeconds: number,
+  isProductionOrHttps: boolean
+): string {
+  if (!Number.isSafeInteger(version) || version < 1) {
+    throw new Error("Session cookie version must be a positive safe integer.");
+  }
+  const safeMaxAge =
+    Number.isFinite(maxAgeSeconds) && maxAgeSeconds > 0
+      ? Math.max(60, Math.floor(maxAgeSeconds))
+      : 60;
+  const parts = [
+    `${ADMIN_SESSION_VERSION_COOKIE_PREFIX}${version}=${encodeURIComponent(sessionCookie)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${safeMaxAge}`,
+  ];
+  if (isProductionOrHttps) {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
+}
+
+export function buildSignOutTombstoneCookieHeader(
+  version: number,
+  isProductionOrHttps: boolean
+): string {
+  if (!Number.isSafeInteger(version) || version < 1) {
+    throw new Error("Sign-out tombstone cookie version must be a positive safe integer.");
+  }
+  const parts = [
+    `${ADMIN_SIGNOUT_VERSION_COOKIE_PREFIX}${version}=1`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${ADMIN_SIGNOUT_TOMBSTONE_MAX_AGE_SECONDS}`,
+  ];
+  if (isProductionOrHttps) {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
+}
+
+export function buildClearNamedCookieHeader(
+  name: string,
+  isProductionOrHttps: boolean
+): string {
+  if (
+    name !== ADMIN_SESSION_COOKIE_NAME &&
+    !VERSIONED_AUTH_COOKIE_NAME_RE.test(name)
+  ) {
+    throw new Error("Refusing to emit Set-Cookie header for invalid auth cookie name.");
+  }
+  const parts = [
+    `${name}=`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    "Max-Age=0",
+  ];
+  if (isProductionOrHttps) {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
+}
+
+export function parseSessionCookieState(cookieHeader: string | null): SessionCookieState {
+  if (!cookieHeader) {
+    return {
+      sessionCookie: null,
+      activeVersion: null,
+      highestObservedVersion: 0,
+      maxSignoutVersion: 0,
+      hasLegacySession: false,
+      allVersionedCookieNames: [],
+    };
+  }
+
+  let legacySession: string | null = null;
+  let hasLegacySession = false;
+  let bestSession: { version: number; value: string } | null = null;
+  let maxSignoutVersion = 0;
+  const allVersionedCookieNames: VersionedAuthCookieEntry[] = [];
+
   const pairs = cookieHeader.split(";");
   for (const pair of pairs) {
     const eqIndex = pair.indexOf("=");
     if (eqIndex <= 0) continue;
     const key = pair.slice(0, eqIndex).trim();
+    const rawValue = pair.slice(eqIndex + 1).trim();
+    if (!rawValue) continue;
+
     if (key === ADMIN_SESSION_COOKIE_NAME) {
-      const value = pair.slice(eqIndex + 1).trim();
-      if (!value) return null;
-      try {
-        return decodeURIComponent(value);
-      } catch {
-        return value;
+      hasLegacySession = true;
+      if (legacySession === null) {
+        try {
+          legacySession = decodeURIComponent(rawValue);
+        } catch {
+          legacySession = rawValue;
+        }
+      }
+      continue;
+    }
+
+    const match = VERSIONED_AUTH_COOKIE_NAME_RE.exec(key);
+    if (!match) continue;
+    const kind = match[1] as "session" | "signout";
+    const version = Number(match[2]);
+    if (!Number.isSafeInteger(version) || version < 1) continue;
+
+    allVersionedCookieNames.push({ name: key, version, kind });
+
+    if (kind === "session") {
+      if (!bestSession || version > bestSession.version) {
+        let decodedValue: string;
+        try {
+          decodedValue = decodeURIComponent(rawValue);
+        } catch {
+          decodedValue = rawValue;
+        }
+        if (decodedValue) {
+          bestSession = { version, value: decodedValue };
+        }
+      }
+    } else if (kind === "signout") {
+      if (version > maxSignoutVersion) {
+        maxSignoutVersion = version;
       }
     }
   }
-  return null;
+
+  const highestObservedVersion = Math.max(bestSession?.version ?? 0, maxSignoutVersion);
+
+  if (bestSession && bestSession.version > maxSignoutVersion) {
+    return {
+      sessionCookie: bestSession.value,
+      activeVersion: bestSession.version,
+      highestObservedVersion,
+      maxSignoutVersion,
+      hasLegacySession,
+      allVersionedCookieNames,
+    };
+  }
+
+  if (maxSignoutVersion > 0) {
+    return {
+      sessionCookie: null,
+      activeVersion: null,
+      highestObservedVersion,
+      maxSignoutVersion,
+      hasLegacySession,
+      allVersionedCookieNames,
+    };
+  }
+
+  if (legacySession !== null) {
+    return {
+      sessionCookie: legacySession,
+      activeVersion: 0,
+      highestObservedVersion,
+      maxSignoutVersion,
+      hasLegacySession,
+      allVersionedCookieNames,
+    };
+  }
+
+  return {
+    sessionCookie: null,
+    activeVersion: null,
+    highestObservedVersion,
+    maxSignoutVersion,
+    hasLegacySession,
+    allVersionedCookieNames,
+  };
+}
+
+export function extractSessionCookie(cookieHeader: string | null): string | null {
+  return parseSessionCookieState(cookieHeader).sessionCookie;
 }
 
 export function formatUtcTimestamp(iso: string | null | undefined): string {

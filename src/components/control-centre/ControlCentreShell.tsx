@@ -97,8 +97,13 @@ import {
 } from "@/lib/control-centre/festive-state";
 import { signOutFirebaseClient } from "@/lib/control-centre/firebase-client";
 import {
+  advanceAuthFenceFloor,
+  getCrossTabSessionEpoch,
+  notifyCrossTabSessionChanged,
   performSignOutRequest,
+  SessionAuthCoordinationUnavailableError,
   SIGN_OUT_REQUEST_TIMEOUT_MS,
+  subscribeCrossTabSessionEvents,
 } from "@/lib/control-centre/session-barrier";
 import type {
   AdminOverview,
@@ -471,6 +476,8 @@ export function ControlCentreShell({
       draftBaseRevision !== published.revision
   );
 
+  const principalRef = useRef<AdminPrincipal | null>(null);
+  const authVerifyInFlightRef = useRef<Promise<void> | null>(null);
   const publishedRef = useRef<PublishedConfigRecord | null>(null);
   const draftConfigRef = useRef<ConfigPayload | null>(null);
   const draftBaseRevisionRef = useRef<number | null>(null);
@@ -488,6 +495,10 @@ export function ControlCentreShell({
     }
     return sessionAbortRef.current.signal;
   }, []);
+
+  useEffect(() => {
+    principalRef.current = principal;
+  }, [principal]);
 
   useEffect(() => {
     publishedRef.current = published;
@@ -538,12 +549,7 @@ export function ControlCentreShell({
     updatePollFailure(pollBackoffRef.current, key, normalized);
   }, []);
 
-  const clearSessionAndWorkspace = useCallback((message: string | null = null) => {
-    sessionGenerationRef.current += 1;
-    sessionAbortRef.current?.abort();
-    sessionAbortRef.current = new AbortController();
-    // Do NOT abort or forget in-flight sign-out DELETE requests here; session-barrier.ts
-    // keeps tracking them until settlement so a subsequent sign-in waits before setting a new cookie.
+  const resetInFlightOperationState = useCallback(() => {
     workspaceReqSeqRef.current += 1;
     workspaceAbortRef.current?.abort();
     workspaceAbortRef.current = null;
@@ -566,15 +572,53 @@ export function ControlCentreShell({
     watchRetentionReqSeqRef.current += 1;
     watchRetentionAbortRef.current?.abort();
     watchRetentionAbortRef.current = null;
-    watchRetentionMinCohortRef.current = undefined;
     eiReqSeqRef.current += 1;
     eiAbortRef.current?.abort();
     eiAbortRef.current = null;
     validationReqSeqRef.current += 1;
     openPublishInFlightRef.current = false;
     statusAutoRefreshInFlightRef.current = false;
+    setAnalyticsLoading(false);
+    setInstallsLoading(false);
+    setTrafficLoading(false);
+    setStatusLoading(false);
+    setNotifLoading(false);
+    setWatchRetentionLoading(false);
+    setEiLoading(false);
+    setLoadingWorkspace(false);
+    setReleasesLoading(false);
+    setValidating(false);
+    setPublishing(false);
+    setRollingBackRev(null);
+    setStatusRefreshing(false);
+    setSendingTestAlert(false);
+    setCatalogSyncing(false);
+    setSigningOut(false);
+    setCheckingAuth(false);
+  }, []);
+
+  useEffect(() => {
+    return subscribeCrossTabSessionEvents((event) => {
+      if (event.kind === "signed_in" && principalRef.current) {
+        sessionGenerationRef.current += 1;
+        sessionAbortRef.current?.abort();
+        sessionAbortRef.current = new AbortController();
+        resetInFlightOperationState();
+      }
+    });
+  }, [resetInFlightOperationState]);
+
+  const clearSessionAndWorkspace = useCallback((message: string | null = null) => {
+    sessionGenerationRef.current += 1;
+    sessionAbortRef.current?.abort();
+    sessionAbortRef.current = new AbortController();
+    // Do NOT abort or forget in-flight sign-out DELETE requests here; session-barrier.ts
+    // keeps tracking them until settlement so a subsequent sign-in waits before setting a new cookie.
+    resetInFlightOperationState();
+    watchRetentionMinCohortRef.current = undefined;
     pendingBackBypassRef.current = null;
     backGuardActiveRef.current = false;
+    principalRef.current = null;
     publishedRef.current = null;
     draftConfigRef.current = null;
     draftBaseRevisionRef.current = null;
@@ -632,28 +676,133 @@ export function ControlCentreShell({
     setEiError(null);
     setCatalogActionMessage(null);
     setReleasesError(null);
-    setAnalyticsLoading(false);
-    setInstallsLoading(false);
-    setTrafficLoading(false);
-    setStatusLoading(false);
-    setNotifLoading(false);
-    setWatchRetentionLoading(false);
-    setEiLoading(false);
-    setLoadingWorkspace(false);
-    setReleasesLoading(false);
-    setValidating(false);
-    setPublishing(false);
-    setRollingBackRev(null);
-    setStatusRefreshing(false);
-    setSendingTestAlert(false);
-    setCatalogSyncing(false);
-    setSigningOut(false);
-    setCheckingAuth(false);
     setUsingStaleWorkspace(false);
     setWorkspaceReadyUid(null);
     setAuthError(message);
     setPrincipal(null);
-  }, []);
+  }, [resetInFlightOperationState]);
+
+  const handleVerifiedAuthError = useCallback(
+    async (
+      message: string,
+      reqSessionGen: number,
+      options?: { source?: "user" | "background" }
+    ): Promise<void> => {
+      if (sessionGenerationRef.current !== reqSessionGen) {
+        return;
+      }
+      if (authVerifyInFlightRef.current) {
+        await authVerifyInFlightRef.current;
+        return;
+      }
+
+      const probePromise = (async () => {
+        const MAX_ATTEMPTS = 2;
+        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+          const epochBefore = getCrossTabSessionEpoch();
+          const controller = new AbortController();
+          const timer = window.setTimeout(() => {
+            controller.abort(new DOMException("Session verification timed out.", "TimeoutError"));
+          }, 10_000);
+          try {
+            const res = await fetch("/api/admin/me", {
+              method: "GET",
+              cache: "no-store",
+              signal: controller.signal,
+            });
+            window.clearTimeout(timer);
+            if (sessionGenerationRef.current !== reqSessionGen) {
+              return;
+            }
+            if (res.ok) {
+              const text = await res.text();
+              const parsed = parseAdminClientJsonResponse(res.status, text);
+              if (
+                !parsed.ok ||
+                !isPlainJsonRecord(parsed.data) ||
+                typeof parsed.data.uid !== "string"
+              ) {
+                if (principalRef.current) {
+                  setBannerMessage({
+                    kind: "warning",
+                    title: "Could not verify session status",
+                    text: "A request returned an authentication error, and the session check returned an unexpected response. Your local edits were kept — retry in a moment.",
+                  });
+                  return;
+                }
+                clearSessionAndWorkspace(message);
+                return;
+              }
+              const livePrincipal = parsed.data as unknown as AdminPrincipal;
+              const currentPrincipal = principalRef.current;
+              if (currentPrincipal && currentPrincipal.uid !== livePrincipal.uid) {
+                clearSessionAndWorkspace(
+                  "Signed in as a different administrator in another tab."
+                );
+                return;
+              }
+              sessionGenerationRef.current += 1;
+              sessionAbortRef.current?.abort();
+              sessionAbortRef.current = new AbortController();
+              resetInFlightOperationState();
+              setPrincipal(livePrincipal);
+              if (options?.source === "user") {
+                setBannerMessage({
+                  kind: "warning",
+                  title: "Session refreshed in another tab",
+                  text: "Your administrator session was refreshed in another tab. Your local edits were kept — please retry your action.",
+                });
+              }
+              return;
+            }
+            if (res.status === 401 || res.status === 403) {
+              const epochAfter = getCrossTabSessionEpoch();
+              if (attempt === 0 && epochAfter > epochBefore) {
+                continue;
+              }
+              clearSessionAndWorkspace(message);
+              return;
+            }
+            if (principalRef.current) {
+              setBannerMessage({
+                kind: "warning",
+                title: "Session verification temporarily unavailable",
+                text: "A request returned an authentication error, and we could not confirm your session right now. Your local edits were kept — please retry in a moment.",
+              });
+              return;
+            }
+            clearSessionAndWorkspace(message);
+            return;
+          } catch {
+            window.clearTimeout(timer);
+            if (sessionGenerationRef.current !== reqSessionGen) {
+              return;
+            }
+            if (principalRef.current) {
+              setBannerMessage({
+                kind: "warning",
+                title: "Session verification interrupted",
+                text: "We could not verify your session due to a network issue or timeout. Your local edits were kept — please retry in a moment.",
+              });
+              return;
+            }
+            clearSessionAndWorkspace(message);
+            return;
+          }
+        }
+      })();
+
+      authVerifyInFlightRef.current = probePromise;
+      try {
+        await probePromise;
+      } finally {
+        if (authVerifyInFlightRef.current === probePromise) {
+          authVerifyInFlightRef.current = null;
+        }
+      }
+    },
+    [clearSessionAndWorkspace, resetInFlightOperationState]
+  );
 
   const triggerStatusRefresh = useCallback(
     async (range: StatusRange, force = false, silent = false) => {
@@ -686,7 +835,9 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed refreshing system status.");
         if (normalized.isAuthError) {
-          clearSessionAndWorkspace(normalized.message);
+          void handleVerifiedAuthError(normalized.message, reqSessionGen, {
+            source: silent ? "background" : "user",
+          });
         } else if (!silent) {
           setStatusError(normalized.message);
         }
@@ -697,7 +848,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, getSessionAbortSignal]
+    [principalUid, handleVerifiedAuthError, getSessionAbortSignal]
   );
 
   const handleSendTestWhatsAppAlert = useCallback(async () => {
@@ -719,7 +870,7 @@ export function ControlCentreShell({
       if (err instanceof Error && err.name === "AbortError") return;
       const normalized = normalizeThrownError(err, "Failed sending test WhatsApp alert.");
       if (normalized.isAuthError) {
-        clearSessionAndWorkspace(normalized.message);
+        void handleVerifiedAuthError(normalized.message, reqSessionGen, { source: "user" });
       } else {
         setTestAlertResult({ ok: false, message: normalized.message });
       }
@@ -728,7 +879,7 @@ export function ControlCentreShell({
         setSendingTestAlert(false);
       }
     }
-  }, [principalUid, sendingTestAlert, clearSessionAndWorkspace, getSessionAbortSignal]);
+  }, [principalUid, sendingTestAlert, handleVerifiedAuthError, getSessionAbortSignal]);
 
   const loadSystemStatus = useCallback(
     async (
@@ -775,7 +926,9 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading system status.");
         if (normalized.isAuthError) {
-          clearSessionAndWorkspace(normalized.message);
+          void handleVerifiedAuthError(normalized.message, reqSessionGen, {
+            source: "background",
+          });
         } else {
           recordPollFailure("status", normalized);
           setStatusError(normalized.message);
@@ -796,7 +949,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, triggerStatusRefresh, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, triggerStatusRefresh, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadAnalytics = useCallback(
@@ -837,7 +990,9 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading analytics overview.");
         if (normalized.isAuthError) {
-          clearSessionAndWorkspace(normalized.message);
+          void handleVerifiedAuthError(normalized.message, reqSessionGen, {
+            source: "background",
+          });
         } else {
           recordPollFailure("analytics", normalized);
           setAnalyticsError(normalized.message);
@@ -858,7 +1013,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadAnalyticsInstalls = useCallback(
@@ -903,7 +1058,9 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading daily installation history.");
         if (normalized.isAuthError) {
-          clearSessionAndWorkspace(normalized.message);
+          void handleVerifiedAuthError(normalized.message, reqSessionGen, {
+            source: "background",
+          });
         } else {
           recordPollFailure("installs", normalized);
           setInstallsError(normalized.message);
@@ -921,7 +1078,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadTraffic = useCallback(
@@ -968,7 +1125,9 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading backend traffic overview.");
         if (normalized.isAuthError) {
-          clearSessionAndWorkspace(normalized.message);
+          void handleVerifiedAuthError(normalized.message, reqSessionGen, {
+            source: "background",
+          });
         } else {
           recordPollFailure("traffic", normalized);
           setTrafficError(normalized.message);
@@ -990,7 +1149,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadNotifications = useCallback(
@@ -1031,7 +1190,9 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading notification metrics.");
         if (normalized.isAuthError) {
-          clearSessionAndWorkspace(normalized.message);
+          void handleVerifiedAuthError(normalized.message, reqSessionGen, {
+            source: "background",
+          });
         } else {
           recordPollFailure("notifications", normalized);
           setNotifError(normalized.message);
@@ -1049,7 +1210,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const loadWatchRetention = useCallback(
@@ -1084,7 +1245,9 @@ export function ControlCentreShell({
         const experimentsError = experiments && "error" in experiments ? experiments.error : null;
         const authError = overviewError?.isAuthError ? overviewError : experimentsError;
         if (authError?.isAuthError) {
-          clearSessionAndWorkspace(authError.message);
+          void handleVerifiedAuthError(authError.message, reqSessionGen, {
+            source: "background",
+          });
           return;
         }
 
@@ -1128,7 +1291,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff, getSessionAbortSignal]
+    [principalUid, handleVerifiedAuthError, isPollBackedOff, getSessionAbortSignal]
   );
 
   const loadEiOverview = useCallback(
@@ -1210,7 +1373,9 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading EI 3.0 & Model Gateway metrics.");
         if (normalized.isAuthError) {
-          clearSessionAndWorkspace(normalized.message);
+          void handleVerifiedAuthError(normalized.message, reqSessionGen, {
+            source: "background",
+          });
         } else {
           recordPollFailure("ei", normalized);
           setEiError(normalized.message);
@@ -1228,7 +1393,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [principalUid, clearSessionAndWorkspace, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
+    [principalUid, handleVerifiedAuthError, isPollBackedOff, recordPollSuccess, recordPollFailure, getSessionAbortSignal]
   );
 
   const handleTriggerCatalogSync = useCallback(async () => {
@@ -1250,7 +1415,7 @@ export function ControlCentreShell({
       if (err instanceof Error && err.name === "AbortError") return;
       const normalized = normalizeThrownError(err, "Catalog sync failed.");
       if (normalized.isAuthError) {
-        clearSessionAndWorkspace(normalized.message);
+        void handleVerifiedAuthError(normalized.message, reqSessionGen, { source: "user" });
         return;
       }
       setCatalogActionMessage(normalized.message);
@@ -1259,7 +1424,7 @@ export function ControlCentreShell({
         setCatalogSyncing(false);
       }
     }
-  }, [principalUid, catalogSyncing, loadEiOverview, clearSessionAndWorkspace, getSessionAbortSignal]);
+  }, [principalUid, catalogSyncing, loadEiOverview, handleVerifiedAuthError, getSessionAbortSignal]);
 
   const handleMigrateCatalog = useCallback(async () => {
     if (!principalUid || catalogSyncing) return;
@@ -1282,7 +1447,7 @@ export function ControlCentreShell({
       if (err instanceof Error && err.name === "AbortError") return;
       const normalized = normalizeThrownError(err, "Catalog shard migration failed.");
       if (normalized.isAuthError) {
-        clearSessionAndWorkspace(normalized.message);
+        void handleVerifiedAuthError(normalized.message, reqSessionGen, { source: "user" });
         return;
       }
       setCatalogActionMessage(normalized.message);
@@ -1291,7 +1456,7 @@ export function ControlCentreShell({
         setCatalogSyncing(false);
       }
     }
-  }, [principalUid, catalogSyncing, loadEiOverview, clearSessionAndWorkspace, getSessionAbortSignal]);
+  }, [principalUid, catalogSyncing, loadEiOverview, handleVerifiedAuthError, getSessionAbortSignal]);
 
   const loadWorkspace = useCallback(
     async (
@@ -1349,7 +1514,11 @@ export function ControlCentreShell({
             r.status === "rejected" && normalizeThrownError(r.reason).isAuthError
         );
         if (wave1AuthFailure) {
-          clearSessionAndWorkspace(normalizeThrownError(wave1AuthFailure.reason).message);
+          void handleVerifiedAuthError(
+            normalizeThrownError(wave1AuthFailure.reason).message,
+            reqSessionGen,
+            { source: "background" }
+          );
           return;
         }
 
@@ -1471,7 +1640,11 @@ export function ControlCentreShell({
             ? relRes
             : undefined);
         if (wave2AuthFailure) {
-          clearSessionAndWorkspace(normalizeThrownError(wave2AuthFailure.reason).message);
+          void handleVerifiedAuthError(
+            normalizeThrownError(wave2AuthFailure.reason).message,
+            reqSessionGen,
+            { source: "background" }
+          );
           return;
         }
 
@@ -1540,9 +1713,15 @@ export function ControlCentreShell({
         if (err instanceof Error && err.name === "AbortError") return;
         const normalized = normalizeThrownError(err, "Failed loading Control Centre data.");
         if (normalized.isAuthError) {
-          // Only the initial unauthenticated mount probe suppresses the 401 banner;
-          // post-login verification and mid-session reloads always surface auth errors.
-          clearSessionAndWorkspace(options?.silentAuthProbe ? null : normalized.message);
+          // Only the initial unauthenticated mount probe clears directly without re-probing /api/admin/me;
+          // post-login verification and mid-session reloads verify the live session first.
+          if (options?.silentAuthProbe && !principalRef.current) {
+            clearSessionAndWorkspace(null);
+          } else {
+            void handleVerifiedAuthError(normalized.message, reqSessionGen, {
+              source: withSpinner ? "user" : "background",
+            });
+          }
         } else {
           setBannerMessage({
             kind: normalized.isQuotaError ? "warning" : "danger",
@@ -1565,7 +1744,7 @@ export function ControlCentreShell({
         }
       }
     },
-    [clearSessionAndWorkspace, getSessionAbortSignal]
+    [clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal]
   );
 
   useEffect(() => {
@@ -2238,7 +2417,9 @@ export function ControlCentreShell({
         return null;
       }
       if (outcome === "auth_clear") {
-        clearSessionAndWorkspace(normalized.message);
+        void handleVerifiedAuthError(normalized.message, startSessionGeneration, {
+          source: "user",
+        });
         return null;
       }
       setBannerMessage({
@@ -2444,7 +2625,9 @@ export function ControlCentreShell({
       if (err instanceof Error && err.name === "AbortError") return;
       const normalized = normalizeThrownError(err, "Could not publish your changes.");
       if (normalized.isAuthError) {
-        clearSessionAndWorkspace(normalized.message);
+        void handleVerifiedAuthError(normalized.message, reqSessionGen, {
+          source: "user",
+        });
         return;
       }
       if (normalized.isConflict) {
@@ -2574,7 +2757,9 @@ export function ControlCentreShell({
       if (err instanceof Error && err.name === "AbortError") return;
       const normalized = normalizeThrownError(err, "Could not restore those settings.");
       if (normalized.isAuthError) {
-        clearSessionAndWorkspace(normalized.message);
+        void handleVerifiedAuthError(normalized.message, reqSessionGen, {
+          source: "user",
+        });
         return;
       }
       setBannerMessage({
@@ -2594,25 +2779,48 @@ export function ControlCentreShell({
     const reqSessionGen = sessionGenerationRef.current;
     setSigningOut(true);
     // Do NOT abort on shell unmount: performSignOutRequest enforces a bounded timeout
-    // while holding the cross-tab session-auth lock so Set-Cookie settles cleanly.
+    // (including response body reading) while holding the cross-tab session-auth lock.
     const { promise } = performSignOutRequest(
       `/api/auth/session${revokeTokens ? "?revoke=1" : ""}`,
       { timeoutMs: SIGN_OUT_REQUEST_TIMEOUT_MS }
     );
     try {
-      const resp = await promise;
+      const { response: resp, body, bodyReadInterrupted, authFence } = await promise;
       if (sessionGenerationRef.current !== reqSessionGen) return;
-      const body = (await resp.json().catch(() => ({}))) as {
-        detail?: unknown;
-        revoked?: boolean;
-        warning?: string;
-      };
-      if (sessionGenerationRef.current !== reqSessionGen) return;
+      if (resp.status === 409 && body.code === "stale_auth_fence") {
+        const currentVersion =
+          typeof body.currentVersion === "number" &&
+          Number.isSafeInteger(body.currentVersion) &&
+          body.currentVersion > 0
+            ? body.currentVersion
+            : null;
+        if (currentVersion !== null) {
+          advanceAuthFenceFloor(currentVersion);
+        }
+        setBannerMessage({
+          kind: "warning",
+          title: "Session changed in another tab",
+          text: "A newer sign-in or sign-out took effect in another tab. Refresh the page or retry sign-out if you still want to end the current session.",
+          showReload: true,
+        });
+        return;
+      }
+      if (resp.ok && bodyReadInterrupted) {
+        await signOutFirebaseClient().catch(() => {});
+        notifyCrossTabSessionChanged("signed_out", authFence);
+        if (sessionGenerationRef.current !== reqSessionGen) return;
+        clearSessionAndWorkspace(
+          "Signed out of this browser, but the server confirmation was interrupted before completing."
+        );
+        return;
+      }
       if (!resp.ok) {
         const normalized = normalizeAdminApiError(
           resp.status,
           body,
-          "Could not sign out cleanly. Your session may still be active."
+          bodyReadInterrupted
+            ? "Sign-out response was interrupted. Please try again."
+            : "Could not sign out cleanly. Your session may still be active."
         );
         setBannerMessage({
           kind: "danger",
@@ -2622,14 +2830,30 @@ export function ControlCentreShell({
         return;
       }
       await signOutFirebaseClient().catch(() => {});
+      const sessionVersion =
+        typeof body.sessionVersion === "number" &&
+        Number.isSafeInteger(body.sessionVersion) &&
+        body.sessionVersion > 0
+          ? body.sessionVersion
+          : authFence;
+      notifyCrossTabSessionChanged("signed_out", sessionVersion);
       if (sessionGenerationRef.current !== reqSessionGen) return;
       const message =
         revokeTokens && body.revoked === false
-          ? body.warning || "Signed out locally, but global session revocation did not complete on the backend."
+          ? (typeof body.warning === "string" && body.warning) ||
+            "Signed out locally, but global session revocation did not complete on the backend."
           : null;
       clearSessionAndWorkspace(message);
     } catch (err) {
       if (sessionGenerationRef.current !== reqSessionGen) return;
+      if (err instanceof SessionAuthCoordinationUnavailableError) {
+        setBannerMessage({
+          kind: "danger",
+          title: "Sign-out failed",
+          text: err.message,
+        });
+        return;
+      }
       const normalized = normalizeThrownError(
         err,
         err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")

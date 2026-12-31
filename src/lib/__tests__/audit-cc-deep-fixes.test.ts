@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import module from "node:module";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
 import { resolveInitialChartPageIndex } from "../control-centre/analytics-status.ts";
 import {
+  ADMIN_AUTH_FENCE_HEADER,
+  ADMIN_SESSION_COOKIE_NAME,
+  ADMIN_SESSION_VERSION_COOKIE_PREFIX,
+  ADMIN_SIGNOUT_TOMBSTONE_MAX_AGE_SECONDS,
+  ADMIN_SIGNOUT_VERSION_COOKIE_PREFIX,
+  allocateFallbackAuthVersion,
+  buildClearNamedCookieHeader,
+  extractSessionCookie,
   isPlainJsonRecord,
   parseAdminClientJsonResponse,
+  parseAuthFenceHeader,
+  parseSessionCookieState,
   parseUpstreamAdminJsonResponse,
   readStreamBytesWithLimit,
 } from "../control-centre/bff-helpers.ts";
@@ -22,17 +34,23 @@ import {
 } from "../control-centre/editing-state.ts";
 import {
   IDB_OPEN_TIMEOUT_MS,
+  IDB_TX_TIMEOUT_MS,
   SESSION_AUTH_LOCK_DB_NAME,
   SESSION_AUTH_LOCK_KEY,
   SESSION_AUTH_LOCK_NAME,
   SESSION_AUTH_LOCK_STORE_NAME,
   SIGN_IN_REQUEST_TIMEOUT_MS,
+  SessionAuthCoordinationUnavailableError,
+  advanceAuthFenceFloor,
+  getCrossTabSessionEpoch,
   hasPendingSignOut,
+  notifyCrossTabSessionChanged,
   openSessionAuthLeaseDb,
   performSignOutRequest,
   readJsonWithAbortSignal,
   linkAbortSignals,
   runSignInWithSessionBarrier,
+  subscribeCrossTabSessionEvents,
   trackPendingSignOut,
   waitForPendingSignOut,
   withSessionAuthLock,
@@ -767,21 +785,30 @@ describe("Control Centre deep audit regressions", () => {
   // Pass 2 Finding 2: Session clearing resets in-flight flags including validating
   it("clearSessionAndWorkspace resets validating and other in-flight flags", () => {
     const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+    const resetStart = shellSrc.indexOf("const resetInFlightOperationState = useCallback");
+    assert.ok(resetStart >= 0);
+    const resetEnd = shellSrc.indexOf("}, []);", resetStart);
+    assert.ok(resetEnd > resetStart);
+    const resetBlock = shellSrc.slice(resetStart, resetEnd);
+
+    assert.ok(resetBlock.includes("statusAutoRefreshInFlightRef.current = false;"));
+    assert.ok(resetBlock.includes("setValidating(false);"));
+    assert.ok(resetBlock.includes("setPublishing(false);"));
+    assert.ok(resetBlock.includes("setRollingBackRev(null);"));
+    assert.ok(resetBlock.includes("setStatusRefreshing(false);"));
+    assert.ok(resetBlock.includes("setSendingTestAlert(false);"));
+    assert.ok(resetBlock.includes("setCatalogSyncing(false);"));
+    assert.ok(resetBlock.includes("setSigningOut(false);"));
+    assert.ok(resetBlock.includes("setCheckingAuth(false);"));
+
     const start = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback");
     assert.ok(start >= 0);
-    const end = shellSrc.indexOf("}, []);", start);
+    const end = shellSrc.indexOf("}, [resetInFlightOperationState]);", start);
     assert.ok(end > start);
     const clearBlock = shellSrc.slice(start, end);
 
     assert.ok(clearBlock.includes("sessionGenerationRef.current += 1;"));
-    assert.ok(clearBlock.includes("statusAutoRefreshInFlightRef.current = false;"));
-    assert.ok(clearBlock.includes("setValidating(false);"));
-    assert.ok(clearBlock.includes("setPublishing(false);"));
-    assert.ok(clearBlock.includes("setRollingBackRev(null);"));
-    assert.ok(clearBlock.includes("setStatusRefreshing(false);"));
-    assert.ok(clearBlock.includes("setSendingTestAlert(false);"));
-    assert.ok(clearBlock.includes("setCatalogSyncing(false);"));
-    assert.ok(clearBlock.includes("setSigningOut(false);"));
+    assert.ok(clearBlock.includes("resetInFlightOperationState();"));
     assert.ok(clearBlock.includes("setUnresolvedRebaseConflicts([]);"));
   });
 
@@ -862,7 +889,10 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(shellSrc.includes("shouldApplyValidationCatchOutcome"));
     // Confirm loadWorkspace reads (never bumps/mutates) sessionGenerationRef
     const lwStart = shellSrc.indexOf("const loadWorkspace = useCallback(");
-    const lwEnd = shellSrc.indexOf("[clearSessionAndWorkspace, getSessionAbortSignal]", lwStart);
+    const lwEnd = shellSrc.indexOf(
+      "[clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal]",
+      lwStart
+    );
     assert.ok(lwStart >= 0 && lwEnd > lwStart);
     const lwBody = shellSrc.slice(lwStart, lwEnd);
     assert.ok(lwBody.includes("const reqSessionGen = sessionGenerationRef.current;"));
@@ -928,7 +958,10 @@ describe("Control Centre deep audit regressions", () => {
     assert.ok(rebaseBtnSlice.includes("disabled={unresolvedRebaseConflicts.length > 0}"));
 
     const lwStart = shellSrc.indexOf("const loadWorkspace = useCallback(");
-    const lwEnd = shellSrc.indexOf("[clearSessionAndWorkspace, getSessionAbortSignal]", lwStart);
+    const lwEnd = shellSrc.indexOf(
+      "[clearSessionAndWorkspace, handleVerifiedAuthError, getSessionAbortSignal]",
+      lwStart
+    );
     assert.ok(lwStart >= 0 && lwEnd > lwStart);
     const lwBody = shellSrc.slice(lwStart, lwEnd);
     assert.ok(lwBody.includes("hasPendingConflicts"));
@@ -1051,7 +1084,7 @@ describe("Control Centre deep audit regressions", () => {
 
     // clearSessionAndWorkspace aborts sessionAbortRef and resets conflict refs
     const clearStart = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback");
-    const clearEnd = shellSrc.indexOf("}, []);", clearStart);
+    const clearEnd = shellSrc.indexOf("}, [resetInFlightOperationState]);", clearStart);
     assert.ok(clearStart >= 0 && clearEnd > clearStart);
     const clearBlock = shellSrc.slice(clearStart, clearEnd);
     assert.ok(clearBlock.includes("sessionAbortRef.current?.abort();"));
@@ -1086,13 +1119,14 @@ describe("Control Centre deep audit regressions", () => {
     );
     assert.ok(
       pubCatchSlice.indexOf("sessionGenerationRef.current !== reqSessionGen") <
-        pubCatchSlice.indexOf("clearSessionAndWorkspace")
+        pubCatchSlice.indexOf("handleVerifiedAuthError")
     );
+    assert.ok(pubCatchSlice.includes("handleVerifiedAuthError(normalized.message, reqSessionGen"));
     const pubFinallySlice = pubSlice.slice(pubFinallyIdx);
     assert.ok(pubFinallySlice.includes("if (sessionGenerationRef.current === reqSessionGen)"));
     assert.ok(pubFinallySlice.includes("setPublishing(false);"));
 
-    // Status refresh auth error cannot clear a newer session
+    // Status refresh auth error verifies live session and cannot clear a newer session
     const srStart = shellSrc.indexOf("const triggerStatusRefresh = useCallback(");
     const srEnd = shellSrc.indexOf("const handleSendTestWhatsAppAlert = useCallback(", srStart);
     assert.ok(srStart >= 0 && srEnd > srStart);
@@ -1105,7 +1139,10 @@ describe("Control Centre deep audit regressions", () => {
     );
     assert.ok(
       srSlice.slice(srCatchIdx).indexOf("sessionGenerationRef.current !== reqSessionGen") <
-        srSlice.slice(srCatchIdx).indexOf("clearSessionAndWorkspace")
+        srSlice.slice(srCatchIdx).indexOf("handleVerifiedAuthError")
+    );
+    assert.ok(
+      srSlice.slice(srCatchIdx).includes("handleVerifiedAuthError(normalized.message, reqSessionGen")
     );
     assert.ok(
       srSlice.slice(srSlice.indexOf("} finally {")).includes(
@@ -1419,9 +1456,34 @@ describe("Control Centre deep audit regressions", () => {
       "sign-in-post-sent",
     ]);
 
+    const makeInProcessLocks = (): SessionAuthLockManager => {
+      let queue: Promise<void> = Promise.resolve();
+      return {
+        async request<T>(
+          _name: string,
+          _options: { mode: "exclusive" },
+          callback: () => Promise<T> | T
+        ): Promise<T> {
+          const prev = queue;
+          let release!: () => void;
+          queue = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          await prev;
+          try {
+            return await callback();
+          } finally {
+            release();
+          }
+        },
+      };
+    };
+    const inProcessLocks = makeInProcessLocks();
+
     // Bounded timeout aborts a hung sign-out DELETE and releases the barrier
     let capturedSignal: AbortSignal | undefined;
     const timedOut = performSignOutRequest("/api/auth/session?revoke=1", {
+      locks: inProcessLocks,
       timeoutMs: 25,
       fetchImpl: (_input, init) =>
         new Promise<Response>((_resolve, reject) => {
@@ -1444,6 +1506,7 @@ describe("Control Centre deep audit regressions", () => {
       markFetchStarted = resolve;
     });
     const manualAbort = performSignOutRequest("/api/auth/session", {
+      locks: inProcessLocks,
       timeoutMs: 10_000,
       fetchImpl: (_input, init) =>
         new Promise<Response>((_resolve, reject) => {
@@ -1470,6 +1533,7 @@ describe("Control Centre deep audit regressions", () => {
       markBlockerStarted = resolve;
     });
     const blockerSignOut = performSignOutRequest("/api/auth/session?revoke=1", {
+      locks: inProcessLocks,
       timeoutMs: 10_000,
       fetchImpl: () =>
         new Promise<Response>((resolve) => {
@@ -1479,6 +1543,7 @@ describe("Control Centre deep audit regressions", () => {
     });
     await blockerStarted;
     const queuedSignOut = performSignOutRequest("/api/auth/session", {
+      locks: inProcessLocks,
       timeoutMs: 10_000,
       fetchImpl: async () => {
         skippedFetchCalled = true;
@@ -1505,7 +1570,7 @@ describe("Control Centre deep audit regressions", () => {
     assert.equal(soSlice.includes("abort("), false);
 
     const clearStart = shellSrc.indexOf("const clearSessionAndWorkspace = useCallback");
-    const clearEnd = shellSrc.indexOf("}, []);", clearStart);
+    const clearEnd = shellSrc.indexOf("}, [resetInFlightOperationState]);", clearStart);
     assert.ok(clearStart >= 0 && clearEnd > clearStart);
     const clearBlock = shellSrc.slice(clearStart, clearEnd);
     assert.equal(clearBlock.includes("signOutAbortsRef"), false);
@@ -1842,6 +1907,30 @@ describe("Control Centre deep audit regressions", () => {
       }
     };
 
+    const makeFifoLocks = (): SessionAuthLockManager => {
+      let q: Promise<void> = Promise.resolve();
+      return {
+        async request<T>(
+          _name: string,
+          _options: { mode: "exclusive" },
+          callback: () => Promise<T> | T
+        ): Promise<T> {
+          const prev = q;
+          let unlock!: () => void;
+          q = new Promise<void>((resolve) => {
+            unlock = resolve;
+          });
+          await prev;
+          try {
+            return await callback();
+          } finally {
+            unlock();
+          }
+        },
+      };
+    };
+    const fifoLocks = makeFifoLocks();
+
     // Order 1: sign-in queued FIRST, then performSignOutRequest called before sign-in runs
     const order1Events: string[] = [];
     let releaseBlocker1!: () => void;
@@ -1859,7 +1948,7 @@ describe("Control Centre deep audit regressions", () => {
             resolve();
           };
         }),
-      { locks: null, leaseStore: null }
+      { locks: fifoLocks }
     );
     await blocker1Started;
 
@@ -1867,11 +1956,10 @@ describe("Control Centre deep audit regressions", () => {
       async () => {
         order1Events.push("sign-in-1");
       },
-      { locks: null, leaseStore: null }
+      { locks: fifoLocks }
     );
     const signOutSecond = performSignOutRequest("/api/auth/session", {
-      locks: null,
-      leaseStore: null,
+      locks: fifoLocks,
       timeoutMs: 2_000,
       fetchImpl: async () => {
         order1Events.push("sign-out-2");
@@ -1910,13 +1998,12 @@ describe("Control Centre deep audit regressions", () => {
             resolve();
           };
         }),
-      { locks: null, leaseStore: null }
+      { locks: fifoLocks }
     );
     await blocker2Started;
 
     const signOutFirst = performSignOutRequest("/api/auth/session?revoke=1", {
-      locks: null,
-      leaseStore: null,
+      locks: fifoLocks,
       timeoutMs: 2_000,
       fetchImpl: async () => {
         order2Events.push("sign-out-1");
@@ -1927,7 +2014,7 @@ describe("Control Centre deep audit regressions", () => {
       async () => {
         order2Events.push("sign-in-2");
       },
-      { locks: null, leaseStore: null }
+      { locks: fifoLocks }
     );
 
     releaseBlocker2();
@@ -1954,7 +2041,7 @@ describe("Control Centre deep audit regressions", () => {
       async () => {
         extEvents.push("sign-in-after-ext");
       },
-      { locks: null, leaseStore: null }
+      { locks: fifoLocks }
     );
     await Promise.resolve();
     await Promise.resolve();
@@ -2070,9 +2157,14 @@ describe("Control Centre deep audit regressions", () => {
     await sharedStore.release(SESSION_AUTH_LOCK_KEY, "owner-stale");
     assert.equal(records.get(SESSION_AUTH_LOCK_KEY)?.owner, "owner-new");
 
-    // Confirm localStorage fallback was removed and IndexedDB readwrite store is wired
+    // Confirm IndexedDB readwrite store (not localStorage) is used for the lock fallback
     const barrierSrc = readRepoFile("src/lib/control-centre/session-barrier.ts");
-    assert.equal(barrierSrc.includes("localStorage"), false);
+    const idbStoreStart = barrierSrc.indexOf("function getDefaultIndexedDbLeaseStore()");
+    const idbStoreEnd = barrierSrc.indexOf("function resolveLeaseStore(", idbStoreStart);
+    assert.ok(idbStoreStart >= 0 && idbStoreEnd > idbStoreStart);
+    const idbStoreSlice = barrierSrc.slice(idbStoreStart, idbStoreEnd);
+    assert.equal(idbStoreSlice.includes("localStorage"), false);
+    assert.ok(idbStoreSlice.includes("SESSION_AUTH_FENCE_KEY"));
     assert.ok(barrierSrc.includes(SESSION_AUTH_LOCK_DB_NAME));
     assert.ok(barrierSrc.includes(`"${SESSION_AUTH_LOCK_STORE_NAME}"`));
     assert.ok(barrierSrc.includes('"readwrite"'));
@@ -2642,5 +2734,617 @@ describe("Control Centre deep audit regressions", () => {
         `${label} must link timeout and leaseSignal`
       );
     }
+  });
+
+  // Pass 8 Finding 1: Server-side session fencing & versioned cookies across suspended tabs
+  it("fences stale sign-out and sign-in requests and resolves versioned cookies with tombstones", async () => {
+    // Unit checks on helpers & cookie-name injection defense
+    assert.equal(ADMIN_SIGNOUT_TOMBSTONE_MAX_AGE_SECONDS, 48 * 3600);
+    assert.ok(ADMIN_SIGNOUT_TOMBSTONE_MAX_AGE_SECONDS > 24 * 3600);
+    assert.equal(parseAuthFenceHeader("1"), 1);
+    assert.equal(parseAuthFenceHeader(" 999 "), 999);
+    assert.equal(parseAuthFenceHeader("0"), null);
+    assert.equal(parseAuthFenceHeader("-5"), null);
+    assert.equal(parseAuthFenceHeader("12abc"), null);
+    assert.equal(parseAuthFenceHeader(""), null);
+    assert.equal(parseAuthFenceHeader(null), null);
+    assert.throws(() => buildClearNamedCookieHeader("evil; Path=/", true));
+    assert.throws(() => buildClearNamedCookieHeader("laterbox_cc_session_v_0", true));
+    assert.throws(() => buildClearNamedCookieHeader("other_cookie", true));
+
+    const v1 = allocateFallbackAuthVersion(0, 1_700_000_000_000);
+    const v2 = allocateFallbackAuthVersion(v1, 1_700_000_000_000);
+    assert.ok(v2 > v1);
+
+    const injectedState = parseSessionCookieState(
+      "laterbox_cc_session_v_5=tok5; laterbox_cc_session_v_99;x=evil; laterbox_cc_signout_v_3=1; laterbox_cc_session=legacyTok"
+    );
+    assert.equal(injectedState.sessionCookie, "tok5");
+    assert.equal(injectedState.activeVersion, 5);
+    assert.equal(injectedState.highestObservedVersion, 5);
+    assert.equal(injectedState.maxSignoutVersion, 3);
+    assert.equal(injectedState.hasLegacySession, true);
+    assert.deepEqual(
+      injectedState.allVersionedCookieNames.map((e) => e.name),
+      ["laterbox_cc_session_v_5", "laterbox_cc_signout_v_3"]
+    );
+    assert.equal(
+      extractSessionCookie(
+        "laterbox_cc_session_v_5=tok5; laterbox_cc_signout_v_5=1; laterbox_cc_session=legacyTok"
+      ),
+      null
+    );
+    assert.equal(
+      extractSessionCookie("laterbox_cc_session=legacyTok"),
+      "legacyTok"
+    );
+
+    // Register Node module hook to import the real Next.js App Router route handlers
+    type ResolveContext = Record<string, unknown>;
+    type NextResolve = (specifier: string, context: ResolveContext) => unknown;
+    const moduleWithRegisterHooks = module as unknown as {
+      registerHooks: (hooks: {
+        resolve: (specifier: string, context: ResolveContext, nextResolve: NextResolve) => unknown;
+      }) => { deregister(): void };
+    };
+    const hooks = moduleWithRegisterHooks.registerHooks({
+      resolve(specifier, context, nextResolve) {
+        if (specifier === "next/server") {
+          return nextResolve(
+            pathToFileURL(path.join(REPO_ROOT, "node_modules/next/server.js")).href,
+            context
+          );
+        }
+        if (specifier.startsWith("@/")) {
+          const targetBase = path.join(REPO_ROOT, "src", specifier.slice(2));
+          for (const candidate of [targetBase, `${targetBase}.ts`, path.join(targetBase, "index.ts")]) {
+            if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+              return nextResolve(pathToFileURL(candidate).href, context);
+            }
+          }
+        }
+        return nextResolve(specifier, context);
+      },
+    });
+
+    const origFetch = globalThis.fetch;
+    const origApiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
+    const revokedTokens: string[] = [];
+    let sessionMintSeq = 0;
+
+    // Tiny browser cookie jar applying Set-Cookie headers in arrival order
+    const createCookieJar = () => {
+      const jar = new Map<string, string>();
+      return {
+        apply(headers: Headers) {
+          const setCookies =
+            typeof headers.getSetCookie === "function"
+              ? headers.getSetCookie()
+              : headers.get("set-cookie")
+                ? [headers.get("set-cookie")!]
+                : [];
+          for (const raw of setCookies) {
+            const [nameVal, ...attrs] = raw.split(";").map((s) => s.trim());
+            const eq = nameVal.indexOf("=");
+            if (eq <= 0) continue;
+            const name = nameVal.slice(0, eq);
+            const val = nameVal.slice(eq + 1);
+            const maxAgeAttr = attrs.find((a) => a.toLowerCase().startsWith("max-age="));
+            const maxAge = maxAgeAttr ? Number(maxAgeAttr.slice("max-age=".length)) : null;
+            if (maxAge !== null && maxAge <= 0) {
+              jar.delete(name);
+            } else {
+              jar.set(name, val);
+            }
+          }
+        },
+        header() {
+          return Array.from(jar.entries())
+            .map(([k, v]) => `${k}=${v}`)
+            .join("; ");
+        },
+        get(name: string) {
+          return jar.get(name);
+        },
+      };
+    };
+
+    try {
+      process.env.NEXT_PUBLIC_FIREBASE_API_KEY = "test-firebase-api-key";
+      const { NextRequest } = await import(
+        pathToFileURL(path.join(REPO_ROOT, "node_modules/next/server.js")).href
+      );
+      const sessionRoute = (await import(
+        pathToFileURL(path.join(REPO_ROOT, "src/app/api/auth/session/route.ts")).href
+      )) as typeof import("../../app/api/auth/session/route.ts");
+      const loginRoute = (await import(
+        pathToFileURL(path.join(REPO_ROOT, "src/app/api/auth/login/route.ts")).href
+      )) as typeof import("../../app/api/auth/login/route.ts");
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("identitytoolkit.googleapis.com")) {
+          return new Response(JSON.stringify({ idToken: "fake-firebase-id-token-1234567890" }), {
+            status: 200,
+          });
+        }
+        if (url.endsWith("/config/v1/admin/session")) {
+          sessionMintSeq += 1;
+          return new Response(
+            JSON.stringify({
+              sessionCookie: `session_tok_${sessionMintSeq}`,
+              expiresInSeconds: 3600,
+              admin: { uid: `admin_${sessionMintSeq}`, email: `admin${sessionMintSeq}@laterbox.xyz` },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith("/config/v1/admin/session/revoke")) {
+          const headers = new Headers(init?.headers);
+          const tok = headers.get("X-Firebase-Session");
+          if (tok) revokedTokens.push(tok);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected upstream fetch in test: ${url}`);
+      }) as typeof fetch;
+
+      const makeReq = (
+        url: string,
+        method: string,
+        opts: { cookie?: string; fence?: string; body?: unknown }
+      ) => {
+        const headers = new Headers({
+          origin: "https://admin.laterbox.xyz",
+          host: "admin.laterbox.xyz",
+          "x-forwarded-proto": "https",
+        });
+        if (opts.cookie) headers.set("cookie", opts.cookie);
+        if (opts.fence !== undefined) headers.set(ADMIN_AUTH_FENCE_HEADER, opts.fence);
+        if (opts.body !== undefined) headers.set("content-type", "application/json");
+        return new NextRequest(url, {
+          method,
+          headers,
+          body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        });
+      };
+
+      // Invalid fence header returns 400 on POST and DELETE
+      const badPost = await sessionRoute.POST(
+        makeReq("https://admin.laterbox.xyz/api/auth/session", "POST", {
+          fence: "0",
+          body: { idToken: "x".repeat(30), expiresHours: 8 },
+        })
+      );
+      assert.equal(badPost.status, 400);
+      const badLogin = await loginRoute.POST(
+        makeReq("https://admin.laterbox.xyz/api/auth/login", "POST", {
+          fence: "abc",
+          body: { email: "a@b.com", password: "secret" },
+        })
+      );
+      assert.equal(badLogin.status, 400);
+      const badDelete = await sessionRoute.DELETE(
+        makeReq("https://admin.laterbox.xyz/api/auth/session?revoke=1", "DELETE", {
+          fence: "",
+        })
+      );
+      assert.equal(badDelete.status, 400);
+
+      // (a) Suspended Tab A sign-out (fence 100) leaves server BEFORE Tab B signs in (fence 200),
+      //     and Tab A's Set-Cookie arrives in browser AFTER Tab B's Set-Cookie.
+      const jarA = createCookieJar();
+      const seedRes = await sessionRoute.POST(
+        makeReq("https://admin.laterbox.xyz/api/auth/session", "POST", {
+          fence: "50",
+          body: { idToken: "x".repeat(30), expiresHours: 8 },
+        })
+      );
+      assert.equal(seedRes.status, 200);
+      jarA.apply(seedRes.headers);
+      assert.equal(extractSessionCookie(jarA.header()), "session_tok_1");
+
+      // Server computes Tab A's sign-out response first (headers held in transit)
+      const tabASignOutRes = await sessionRoute.DELETE(
+        makeReq("https://admin.laterbox.xyz/api/auth/session?revoke=1", "DELETE", {
+          cookie: jarA.header(),
+          fence: "100",
+        })
+      );
+      assert.equal(tabASignOutRes.status, 200);
+      const tabASignOutJson = (await tabASignOutRes.json()) as { sessionVersion: number };
+      assert.equal(tabASignOutJson.sessionVersion, 100);
+      assert.deepEqual(revokedTokens, ["session_tok_1"]);
+      const tabATombstoneCookie = tabASignOutRes.headers
+        .getSetCookie()
+        .find((c) => c.startsWith(`${ADMIN_SIGNOUT_VERSION_COOKIE_PREFIX}100=1`));
+      assert.ok(tabATombstoneCookie?.includes(`Max-Age=${ADMIN_SIGNOUT_TOMBSTONE_MAX_AGE_SECONDS}`));
+
+      // Tab B signs in via POST /api/auth/login with fence 200 and applies its cookie FIRST
+      const tabBLoginRes = await loginRoute.POST(
+        makeReq("https://admin.laterbox.xyz/api/auth/login", "POST", {
+          cookie: jarA.header(),
+          fence: "200",
+          body: { email: "admin2@laterbox.xyz", password: "secret" },
+        })
+      );
+      assert.equal(tabBLoginRes.status, 200);
+      const tabBLoginJson = (await tabBLoginRes.json()) as { sessionVersion: number };
+      assert.equal(tabBLoginJson.sessionVersion, 200);
+      jarA.apply(tabBLoginRes.headers);
+      assert.equal(extractSessionCookie(jarA.header()), "session_tok_2");
+
+      // Now Tab A's delayed sign-out Set-Cookie arrives AFTER Tab B's sign-in!
+      jarA.apply(tabASignOutRes.headers);
+      assert.equal(extractSessionCookie(jarA.header()), "session_tok_2");
+      assert.equal(jarA.get(`${ADMIN_SESSION_VERSION_COOKIE_PREFIX}200`), "session_tok_2");
+      assert.equal(jarA.get(ADMIN_SESSION_COOKIE_NAME), undefined);
+
+      // (b) Suspended Tab A sign-out (fence 150) arrives at server AFTER Tab B signed in (v_200)
+      revokedTokens.length = 0;
+      const staleSignOutRes = await sessionRoute.DELETE(
+        makeReq("https://admin.laterbox.xyz/api/auth/session?revoke=1", "DELETE", {
+          cookie: jarA.header(),
+          fence: "150",
+        })
+      );
+      assert.equal(staleSignOutRes.status, 409);
+      const staleSignOutJson = (await staleSignOutRes.json()) as {
+        code: string;
+        currentVersion: number;
+      };
+      assert.equal(staleSignOutJson.code, "stale_auth_fence");
+      assert.equal(staleSignOutJson.currentVersion, 200);
+      assert.equal(staleSignOutRes.headers.getSetCookie().length, 0);
+      assert.deepEqual(revokedTokens, []);
+      assert.equal(extractSessionCookie(jarA.header()), "session_tok_2");
+
+      // (c1) Delayed Tab A sign-in (fence 180) arriving at server AFTER Tab B signed in (v_200) -> 409
+      const staleLoginRes = await loginRoute.POST(
+        makeReq("https://admin.laterbox.xyz/api/auth/login", "POST", {
+          cookie: jarA.header(),
+          fence: "180",
+          body: { email: "admin1@laterbox.xyz", password: "secret" },
+        })
+      );
+      assert.equal(staleLoginRes.status, 409);
+      assert.equal(staleLoginRes.headers.getSetCookie().length, 0);
+
+      // (c2) Delayed Tab A sign-in (fence 220) whose Set-Cookie arrives AFTER Tab B signs out (fence 300)
+      const tabASlowSignInRes = await sessionRoute.POST(
+        makeReq("https://admin.laterbox.xyz/api/auth/session", "POST", {
+          cookie: jarA.header(),
+          fence: "220",
+          body: { idToken: "x".repeat(30), expiresHours: 8 },
+        })
+      );
+      assert.equal(tabASlowSignInRes.status, 200);
+
+      const tabBSignOutRes = await sessionRoute.DELETE(
+        makeReq("https://admin.laterbox.xyz/api/auth/session?revoke=1", "DELETE", {
+          cookie: jarA.header(),
+          fence: "300",
+        })
+      );
+      assert.equal(tabBSignOutRes.status, 200);
+      jarA.apply(tabBSignOutRes.headers);
+      assert.equal(extractSessionCookie(jarA.header()), null);
+
+      // Delayed lower-version sign-in cookie arrives AFTER tombstone 300 -> stays signed out!
+      jarA.apply(tabASlowSignInRes.headers);
+      assert.equal(extractSessionCookie(jarA.header()), null);
+      const afterLateSignIn = parseSessionCookieState(jarA.header());
+      assert.equal(afterLateSignIn.maxSignoutVersion, 300);
+      assert.equal(afterLateSignIn.sessionCookie, null);
+    } finally {
+      globalThis.fetch = origFetch;
+      if (origApiKey === undefined) {
+        delete process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
+      } else {
+        process.env.NEXT_PUBLIC_FIREBASE_API_KEY = origApiKey;
+      }
+      hooks.deregister();
+    }
+  });
+
+  // Pass 8 Finding 2: Fail closed when no cross-tab coordination mechanism is available
+  it("fails closed with SessionAuthCoordinationUnavailableError when Web Locks and IndexedDB are unavailable", async () => {
+    let callbackRan = false;
+    let fetchRan = false;
+
+    // 1. Missing both Web Locks and leaseStore
+    await assert.rejects(
+      () =>
+        withSessionAuthLock(
+          async () => {
+            callbackRan = true;
+            return "nope";
+          },
+          { locks: null, leaseStore: null }
+        ),
+      (err: unknown) => err instanceof SessionAuthCoordinationUnavailableError
+    );
+    assert.equal(callbackRan, false);
+
+    const signOutRes = performSignOutRequest("/api/auth/session", {
+      locks: null,
+      leaseStore: null,
+      fetchImpl: async () => {
+        fetchRan = true;
+        return new Response("{}", { status: 200 });
+      },
+    });
+    await assert.rejects(
+      () => signOutRes.promise,
+      (err: unknown) => err instanceof SessionAuthCoordinationUnavailableError
+    );
+    assert.equal(fetchRan, false);
+
+    // 2. IndexedDB exists on globalThis but is blocked/errored/timed out
+    const globalWithIdb = globalThis as unknown as { indexedDB?: IDBFactory };
+    const prevIdb = globalWithIdb.indexedDB;
+    try {
+      globalWithIdb.indexedDB = {
+        open: () => {
+          const req = {
+            result: undefined,
+            onupgradeneeded: null as (() => void) | null,
+            onsuccess: null as (() => void) | null,
+            onerror: null as (() => void) | null,
+            onblocked: null as (() => void) | null,
+          };
+          queueMicrotask(() => req.onblocked?.());
+          return req as unknown as IDBOpenDBRequest;
+        },
+      } as unknown as IDBFactory;
+
+      // Fresh module instance so default cache starts clean
+      const blockedTab = (await import(
+        new URL("../control-centre/session-barrier.ts?pass8-blocked=1", import.meta.url).href
+      )) as typeof import("../control-centre/session-barrier.ts");
+
+      let blockedCallbackRan = false;
+      await assert.rejects(
+        () =>
+          blockedTab.withSessionAuthLock(
+            async () => {
+              blockedCallbackRan = true;
+            },
+            { locks: null }
+          ),
+        (err: unknown) => err instanceof blockedTab.SessionAuthCoordinationUnavailableError
+      );
+      assert.equal(blockedCallbackRan, false);
+    } finally {
+      if (prevIdb === undefined) {
+        delete globalWithIdb.indexedDB;
+      } else {
+        globalWithIdb.indexedDB = prevIdb;
+      }
+    }
+  });
+
+  // Pass 8 Finding 3: Synchronous factory.open() throw avoids TDZ and cache poisoning
+  it("handles synchronous factory.open() throw cleanly without poisoning cache and retries successfully", async () => {
+    const freshMod = (await import(
+      new URL("../control-centre/session-barrier.ts?pass8-tdz=1", import.meta.url).href
+    )) as typeof import("../control-centre/session-barrier.ts");
+
+    const globalWithIdb = globalThis as unknown as { indexedDB?: IDBFactory };
+    const prevIdb = globalWithIdb.indexedDB;
+    let shouldThrow = true;
+    let openCalls = 0;
+
+    try {
+      globalWithIdb.indexedDB = {
+        open: () => {
+          openCalls += 1;
+          if (shouldThrow) {
+            throw new DOMException("SecurityError: IndexedDB denied", "SecurityError");
+          }
+          const fakeDb = {
+            onversionchange: null as ((ev: unknown) => void) | null,
+            onclose: null as ((ev: unknown) => void) | null,
+            close: () => {},
+            objectStoreNames: { contains: () => true },
+            createObjectStore: () => {},
+          };
+          const req = {
+            result: fakeDb,
+            onupgradeneeded: null as (() => void) | null,
+            onsuccess: null as (() => void) | null,
+            onerror: null as (() => void) | null,
+            onblocked: null as (() => void) | null,
+          };
+          queueMicrotask(() => req.onsuccess?.());
+          return req as unknown as IDBOpenDBRequest;
+        },
+      } as unknown as IDBFactory;
+
+      // Default cached options: must resolve to null (NOT reject with ReferenceError)
+      const first = await freshMod.openSessionAuthLeaseDb();
+      assert.equal(first, null);
+      assert.equal(openCalls, 1);
+
+      // Recovery: next call must retry instead of returning a poisoned cached null promise
+      shouldThrow = false;
+      const second = await freshMod.openSessionAuthLeaseDb();
+      assert.ok(second !== null);
+      assert.equal(openCalls, 2);
+    } finally {
+      if (prevIdb === undefined) {
+        delete globalWithIdb.indexedDB;
+      } else {
+        globalWithIdb.indexedDB = prevIdb;
+      }
+    }
+  });
+
+  // Pass 8 Finding 4: Bound stalled tryAcquire, renew (without blocking expiry), and cleanup release
+  it("enforces expiry during stalled renewals and bounds acquisition and cleanup waits", async () => {
+    assert.equal(IDB_TX_TIMEOUT_MS, 3_000);
+
+    // 1. Stalled tryAcquire times out within txTimeoutMs
+    const startAcq = Date.now();
+    await assert.rejects(
+      () =>
+        withSessionAuthLock(async () => "never", {
+          locks: null,
+          txTimeoutMs: 50,
+          maxWaitMs: 5_000,
+          leaseStore: {
+            tryAcquire: () => new Promise(() => {}),
+            renew: async () => true,
+            release: async () => {},
+          },
+        }),
+      (err: unknown) => err instanceof DOMException && err.name === "TimeoutError"
+    );
+    assert.ok(Date.now() - startAcq < 1_000);
+
+    // 2. Stalled renew does NOT suppress lease expiry or hang the in-tab FIFO queue on cleanup
+    let renewStarted = false;
+    let clock = 10_000;
+    let leaseSignalRef: AbortSignal | undefined;
+    const stallStart = Date.now();
+
+    await assert.rejects(
+      () =>
+        withSessionAuthLock(
+          async (leaseSignal) => {
+            leaseSignalRef = leaseSignal;
+            await new Promise<void>((_resolve, reject) => {
+              leaseSignal.addEventListener("abort", () => reject(leaseSignal.reason), {
+                once: true,
+              });
+              // Jump clock past TTL shortly after first renew starts hanging
+              setTimeout(() => {
+                clock += 500;
+              }, 130);
+            });
+          },
+          {
+            locks: null,
+            lockTtlMs: 240,
+            txTimeoutMs: 2_000,
+            pollIntervalMs: 10,
+            now: () => clock,
+            leaseStore: {
+              tryAcquire: async () => ({ acquired: true, fence: 500 }),
+              renew: () => {
+                renewStarted = true;
+                return new Promise(() => {}); // hangs forever
+              },
+              release: () => new Promise(() => {}), // hangs forever
+            },
+          }
+        ),
+      (err: unknown) => err instanceof DOMException && err.name === "AbortError"
+    );
+    const stallElapsed = Date.now() - stallStart;
+    assert.equal(renewStarted, true);
+    assert.equal(leaseSignalRef?.aborted, true);
+    assert.ok(stallElapsed < 1_500, `Expected bounded exit & cleanup, took ${stallElapsed}ms`);
+
+    // Next item in the in-tab FIFO queue must execute immediately (queue not wedged)
+    let queuedRan = false;
+    await withSessionAuthLock(
+      async () => {
+        queuedRan = true;
+      },
+      {
+        locks: null,
+        leaseStore: {
+          tryAcquire: async () => ({ acquired: true, fence: 501 }),
+          renew: async () => true,
+          release: async () => {},
+        },
+      }
+    );
+    assert.equal(queuedRan, true);
+  });
+
+  // Pass 8 Finding 5: Sign-out body read stall stays bounded and cancels stream
+  it("bounds sign-out response body reading and reports interrupted 2xx cleanly", async () => {
+    let bodyCancelled = false;
+    const stalledBody = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel() {
+        bodyCancelled = true;
+      },
+    });
+    const fakeLocks: SessionAuthLockManager = {
+      request: async (_name, _opts, cb) => cb(),
+    };
+
+    const start = Date.now();
+    const { promise } = performSignOutRequest("/api/auth/session", {
+      locks: fakeLocks,
+      timeoutMs: 40,
+      fetchImpl: async (_input, init) => {
+        const hdrs = new Headers(init?.headers);
+        assert.ok(parseAuthFenceHeader(hdrs.get(ADMIN_AUTH_FENCE_HEADER)) !== null);
+        return new Response(stalledBody, { status: 200 });
+      },
+    });
+    const result = await promise;
+    const elapsed = Date.now() - start;
+    assert.equal(result.response.status, 200);
+    assert.equal(result.bodyReadInterrupted, true);
+    assert.ok(result.authFence > 0);
+    assert.equal(bodyCancelled, true);
+    assert.ok(elapsed < 1_000, `Expected bounded body timeout, took ${elapsed}ms`);
+
+    const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+    const soStart = shellSrc.indexOf("async function handleSignOut(");
+    const soEnd = shellSrc.indexOf("const effectiveLatestAndroidRelease", soStart);
+    assert.ok(soStart >= 0 && soEnd > soStart);
+    const soSlice = shellSrc.slice(soStart, soEnd);
+    assert.equal(soSlice.includes(".json("), false);
+    assert.ok(soSlice.includes("bodyReadInterrupted"));
+    assert.ok(soSlice.includes('body.code === "stale_auth_fence"'));
+    assert.ok(soSlice.includes("advanceAuthFenceFloor"));
+    assert.ok(soSlice.includes("SessionAuthCoordinationUnavailableError"));
+    assert.ok(soSlice.includes('notifyCrossTabSessionChanged("signed_out"'));
+  });
+
+  // Pass 8 Finding 6: Cross-tab session events & verified auth error handling
+  it("coordinates cross-tab session events and verifies /api/admin/me before clearing workspace", () => {
+    const received: Array<{ kind: string; version: number }> = [];
+    const unsubscribe = subscribeCrossTabSessionEvents((event) => {
+      received.push({ kind: event.kind, version: event.version });
+    });
+
+    const baseEpoch = getCrossTabSessionEpoch();
+    const vNew1 = Math.max(baseEpoch + 10, Date.now() * 100 + 10);
+    const vNew2 = vNew1 + 5;
+
+    // Older versions ignored, duplicate versions delivered only once, newer advances epoch
+    notifyCrossTabSessionChanged("signed_in", vNew1);
+    assert.equal(getCrossTabSessionEpoch(), vNew1);
+    notifyCrossTabSessionChanged("signed_out", vNew1); // same version
+    notifyCrossTabSessionChanged("signed_out", vNew2);
+    assert.equal(getCrossTabSessionEpoch(), vNew2);
+    advanceAuthFenceFloor(vNew2 + 100);
+    unsubscribe();
+
+    const shellSrc = readRepoFile("src/components/control-centre/ControlCentreShell.tsx");
+    assert.ok(shellSrc.includes("subscribeCrossTabSessionEvents"));
+    assert.ok(shellSrc.includes('event.kind === "signed_in" && principalRef.current'));
+    assert.ok(shellSrc.includes("const handleVerifiedAuthError = useCallback("));
+    assert.ok(shellSrc.includes('fetch("/api/admin/me"'));
+    assert.ok(shellSrc.includes("authVerifyInFlightRef"));
+    assert.ok(shellSrc.includes("currentPrincipal.uid !== livePrincipal.uid"));
+    assert.ok(shellSrc.includes("Signed in as a different administrator in another tab."));
+    assert.ok(shellSrc.includes("Session refreshed in another tab"));
+    assert.ok(shellSrc.includes("epochAfter > epochBefore"));
+    assert.ok(shellSrc.includes("options?.silentAuthProbe && !principalRef.current"));
+
+    // Verify AuthGate sends X-Laterbox-Auth-Fence, handles 409 stale_auth_fence, and notifies signed_in
+    const authGateSrc = readRepoFile("src/components/control-centre/ControlCentreAuthGate.tsx");
+    assert.ok(authGateSrc.includes("ADMIN_AUTH_FENCE_HEADER"));
+    assert.ok(authGateSrc.includes("handleStaleAuthFenceResponse"));
+    assert.ok(authGateSrc.includes("advanceAuthFenceFloor"));
+    assert.ok(authGateSrc.includes('notifyCrossTabSessionChanged("signed_in"'));
+    assert.ok(authGateSrc.includes("SessionAuthCoordinationUnavailableError"));
   });
 });

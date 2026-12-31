@@ -4,7 +4,11 @@ import React, { useState } from "react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { LaterboxBrandMark } from "@/components/control-centre/ui/LaterboxBrandMark";
 import { AlertBanner, FormField, inputClassName } from "@/components/control-centre/ui/AdminPrimitives";
-import { isFirebaseNetworkAuthError } from "@/lib/control-centre/bff-helpers";
+import {
+  ADMIN_AUTH_FENCE_HEADER,
+  isFirebaseNetworkAuthError,
+  isPlainJsonRecord,
+} from "@/lib/control-centre/bff-helpers";
 import { normalizeAdminApiError, normalizeThrownError } from "@/lib/control-centre/error-normalization";
 import {
   getFirebaseWebConfigStatus,
@@ -12,12 +16,18 @@ import {
 } from "@/lib/control-centre/firebase-client";
 import {
   SIGN_IN_REQUEST_TIMEOUT_MS,
+  SessionAuthCoordinationUnavailableError,
+  advanceAuthFenceFloor,
   linkAbortSignals,
+  notifyCrossTabSessionChanged,
   readJsonWithAbortSignal,
   runSignInWithSessionBarrier,
 } from "@/lib/control-centre/session-barrier";
 
 function formatSignInError(err: unknown, fallback: string): string {
+  if (err instanceof SessionAuthCoordinationUnavailableError) {
+    return err.message;
+  }
   if (
     err &&
     typeof err === "object" &&
@@ -29,6 +39,31 @@ function formatSignInError(err: unknown, fallback: string): string {
       : "Sign-in request timed out or was interrupted. Please try again.";
   }
   return normalizeThrownError(err, fallback).message;
+}
+
+function handleStaleAuthFenceResponse(res: Response, data: unknown): void {
+  if (res.status === 409 && isPlainJsonRecord(data) && data.code === "stale_auth_fence") {
+    const currentVersion = data.currentVersion;
+    if (
+      typeof currentVersion === "number" &&
+      Number.isSafeInteger(currentVersion) &&
+      currentVersion > 0
+    ) {
+      advanceAuthFenceFloor(currentVersion);
+    }
+  }
+}
+
+function extractSessionVersion(data: unknown, fallback: number): number {
+  if (
+    isPlainJsonRecord(data) &&
+    typeof data.sessionVersion === "number" &&
+    Number.isSafeInteger(data.sessionVersion) &&
+    data.sessionVersion > 0
+  ) {
+    return data.sessionVersion;
+  }
+  return fallback;
 }
 
 interface ControlCentreAuthGateProps {
@@ -47,7 +82,7 @@ export function ControlCentreAuthGate({
   const firebaseStatus = getFirebaseWebConfigStatus();
 
   async function exchangeTokenForSession(idToken: string) {
-    const { res, data } = await runSignInWithSessionBarrier(async (leaseSignal) => {
+    const { res, data, authFence } = await runSignInWithSessionBarrier(async (leaseSignal, authFence) => {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => {
         controller.abort(
@@ -64,18 +99,22 @@ export function ControlCentreAuthGate({
         }
         const response = await fetch("/api/auth/session", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            [ADMIN_AUTH_FENCE_HEADER]: String(authFence),
+          },
           body: JSON.stringify({ idToken, expiresHours: 8 }),
           signal,
         });
         const payload = await readJsonWithAbortSignal(response, signal);
-        return { res: response, data: payload };
+        return { res: response, data: payload, authFence };
       } finally {
         cleanup();
         clearTimeout(timeoutId);
       }
     });
     if (!res.ok) {
+      handleStaleAuthFenceResponse(res, data);
       const normalized = normalizeAdminApiError(
         res.status,
         data,
@@ -83,6 +122,7 @@ export function ControlCentreAuthGate({
       );
       throw new Error(normalized.message);
     }
+    notifyCrossTabSessionChanged("signed_in", extractSessionVersion(data, authFence));
     await onAuthenticated();
   }
 
@@ -91,7 +131,7 @@ export function ControlCentreAuthGate({
     setError(null);
     setSubmitting(true);
     try {
-      const { res, data } = await runSignInWithSessionBarrier(async (leaseSignal) => {
+      const { res, data, authFence } = await runSignInWithSessionBarrier(async (leaseSignal, authFence) => {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => {
           controller.abort(
@@ -108,7 +148,10 @@ export function ControlCentreAuthGate({
           }
           const response = await fetch("/api/auth/login", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              [ADMIN_AUTH_FENCE_HEADER]: String(authFence),
+            },
             body: JSON.stringify({
               email: email.trim(),
               password,
@@ -117,13 +160,14 @@ export function ControlCentreAuthGate({
             signal,
           });
           const payload = await readJsonWithAbortSignal(response, signal);
-          return { res: response, data: payload };
+          return { res: response, data: payload, authFence };
         } finally {
           cleanup();
           clearTimeout(timeoutId);
         }
       });
       if (!res.ok) {
+        handleStaleAuthFenceResponse(res, data);
         const normalized = normalizeAdminApiError(
           res.status,
           data,
@@ -131,6 +175,7 @@ export function ControlCentreAuthGate({
         );
         throw new Error(normalized.message);
       }
+      notifyCrossTabSessionChanged("signed_in", extractSessionVersion(data, authFence));
       await onAuthenticated();
     } catch (err) {
       setError(formatSignInError(err, "Sign-in failed."));

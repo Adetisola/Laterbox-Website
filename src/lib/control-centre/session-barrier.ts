@@ -6,19 +6,26 @@
  * Uses the Web Locks API (`navigator.locks.request`) when available and falls
  * back to an IndexedDB `readwrite`-transaction atomic lease otherwise,
  * serialized together with an in-tab FIFO queue and pending sign-out tracker.
- * This ensures an in-flight sign-out response (whose `Set-Cookie` header clears
- * the shared session cookie) settles before any new sign-in request is issued
- * in the same tab or another tab.
+ * Every lock acquisition also allocates a strictly monotonic cross-tab auth
+ * fence version sent via `X-Laterbox-Auth-Fence` so the server can reject stale
+ * requests and order versioned session/sign-out cookies independent of tab
+ * suspension.
  */
 
 export const SIGN_OUT_REQUEST_TIMEOUT_MS = 20_000;
 export const SIGN_IN_REQUEST_TIMEOUT_MS = 20_000;
 export const IDB_OPEN_TIMEOUT_MS = 3_000;
+export const IDB_TX_TIMEOUT_MS = 3_000;
 export const SESSION_AUTH_LOCK_NAME = "laterbox_cc_session_auth";
 export const SESSION_AUTH_LOCK_DB_NAME = "laterbox_cc_session_auth_db";
 export const SESSION_AUTH_LOCK_DB_VERSION = 1;
 export const SESSION_AUTH_LOCK_STORE_NAME = "locks";
 export const SESSION_AUTH_LOCK_KEY = "laterbox_cc_session_auth_lock_v1";
+export const SESSION_AUTH_FENCE_KEY = "laterbox_cc_session_auth_fence_v1";
+const SESSION_AUTH_FENCE_STORAGE_KEY = "laterbox-cc-session-auth-fence-v1";
+const SESSION_EVENT_STORAGE_KEY = "laterbox-cc-session-event-v1";
+const SESSION_EVENT_CHANNEL_NAME = "laterbox_cc_session_events";
+const ADMIN_AUTH_FENCE_REQUEST_HEADER = "X-Laterbox-Auth-Fence";
 const SESSION_AUTH_LOCK_TTL_BUFFER_MS = 5_000;
 const SESSION_AUTH_LOCK_DEFAULT_TTL_MS =
   Math.max(SIGN_OUT_REQUEST_TIMEOUT_MS, SIGN_IN_REQUEST_TIMEOUT_MS) +
@@ -26,6 +33,7 @@ const SESSION_AUTH_LOCK_DEFAULT_TTL_MS =
 const SESSION_AUTH_LOCK_POLL_MS = 25;
 const SESSION_AUTH_LOCK_MAX_WAIT_MS =
   Math.max(SIGN_OUT_REQUEST_TIMEOUT_MS, SIGN_IN_REQUEST_TIMEOUT_MS) + 10_000;
+const CLEANUP_TIMEOUT_CAP_MS = 2_000;
 
 export interface SessionAuthLockManager {
   request<T>(
@@ -40,13 +48,22 @@ export interface SessionAuthLeaseRecord {
   expiresAt: number;
 }
 
+export type SessionAuthTryAcquireResult =
+  | boolean
+  | { acquired: boolean; fence?: number };
+
 /**
  * Atomic cross-tab lease store adapter (backed by IndexedDB `readwrite`
  * transactions in browsers without Web Locks, or an injectable serialized store
  * in tests). Every operation must execute atomically against competing callers.
  */
 export interface SessionAuthLeaseStore {
-  tryAcquire(key: string, owner: string, expiresAt: number, now: number): Promise<boolean>;
+  tryAcquire(
+    key: string,
+    owner: string,
+    expiresAt: number,
+    now: number
+  ): Promise<SessionAuthTryAcquireResult>;
   renew(key: string, owner: string, expiresAt: number): Promise<boolean>;
   release(key: string, owner: string): Promise<void>;
 }
@@ -57,7 +74,30 @@ export interface SessionAuthLockOptions {
   lockTtlMs?: number;
   pollIntervalMs?: number;
   maxWaitMs?: number;
+  txTimeoutMs?: number;
   now?: () => number;
+}
+
+export interface CrossTabSessionEvent {
+  kind: "signed_in" | "signed_out";
+  version: number;
+  timestamp: number;
+}
+
+export interface PerformSignOutResult {
+  response: Response;
+  body: Record<string, unknown>;
+  bodyReadInterrupted: boolean;
+  authFence: number;
+}
+
+export class SessionAuthCoordinationUnavailableError extends Error {
+  constructor(
+    message = "Cross-tab session coordination is unavailable in this browser. Enable browser storage or IndexedDB and try again."
+  ) {
+    super(message);
+    this.name = "SessionAuthCoordinationUnavailableError";
+  }
 }
 
 class IndexedDbUnavailableError extends Error {
@@ -71,6 +111,270 @@ const pendingSignOuts = new Set<Promise<void>>();
 let inTabLockQueue: Promise<void> = Promise.resolve();
 let cachedLeaseDbPromise: Promise<IDBDatabase | null> | null = null;
 let defaultIndexedDbLeaseStore: SessionAuthLeaseStore | null = null;
+let inMemoryFenceFloor = 0;
+let latestCrossTabEpoch = 0;
+
+function parsePositiveSafeInt(raw: unknown): number | null {
+  if (typeof raw === "number") {
+    return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!/^[1-9]\d*$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+function getSafeLocalStorage(): Storage | null {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      return window.localStorage;
+    }
+    if (
+      typeof globalThis !== "undefined" &&
+      "localStorage" in globalThis &&
+      globalThis.localStorage
+    ) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function readStoredFenceFloor(): number {
+  const storage = getSafeLocalStorage();
+  if (!storage) return 0;
+  try {
+    return parsePositiveSafeInt(storage.getItem(SESSION_AUTH_FENCE_STORAGE_KEY)) ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeStoredFenceFloor(value: number): void {
+  const parsed = parsePositiveSafeInt(value);
+  if (parsed === null) return;
+  const storage = getSafeLocalStorage();
+  if (!storage) return;
+  try {
+    const current = parsePositiveSafeInt(storage.getItem(SESSION_AUTH_FENCE_STORAGE_KEY)) ?? 0;
+    if (parsed > current) {
+      storage.setItem(SESSION_AUTH_FENCE_STORAGE_KEY, String(parsed));
+    }
+  } catch {
+    // ignore storage quota/access errors
+  }
+}
+
+function allocateLocalFence(nowMs: number = Date.now()): number {
+  const storedFloor = readStoredFenceFloor();
+  const clockFloor = Math.floor(nowMs * 100);
+  const next = Math.max(
+    inMemoryFenceFloor + 1,
+    storedFloor + 1,
+    Number.isSafeInteger(clockFloor) && clockFloor > 0 ? clockFloor : 1
+  );
+  inMemoryFenceFloor = next;
+  writeStoredFenceFloor(next);
+  return next;
+}
+
+function raceWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message: string
+): Promise<T> {
+  const safeTimeoutMs = Math.max(1, Math.floor(timeoutMs));
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new DOMException(message, "TimeoutError"));
+    }, safeTimeoutMs);
+  });
+  promise.catch(() => {});
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  });
+}
+
+/**
+ * Raises the client's monotonic auth fence floor (in-memory, storage floor, and
+ * best-effort IndexedDB fence record) after observing a newer server version,
+ * e.g. from a `409 stale_auth_fence` response.
+ */
+export function advanceAuthFenceFloor(minVersion: number): void {
+  const parsed = parsePositiveSafeInt(minVersion);
+  if (parsed === null) return;
+  if (parsed > inMemoryFenceFloor) {
+    inMemoryFenceFloor = parsed;
+  }
+  writeStoredFenceFloor(parsed);
+  if (!getIndexedDbFactory()) {
+    return;
+  }
+  void runIndexedDbReadWrite<void>(
+    (store) => {
+      const fenceReq = store.get(SESSION_AUTH_FENCE_KEY);
+      fenceReq.onsuccess = () => {
+        const existing = parsePositiveSafeInt(fenceReq.result) ?? 0;
+        const target = Math.max(existing, parsed, inMemoryFenceFloor);
+        if (target > existing) {
+          store.put(target, SESSION_AUTH_FENCE_KEY);
+        }
+      };
+    },
+    undefined,
+    IDB_TX_TIMEOUT_MS
+  ).catch(() => {});
+}
+
+function parseCrossTabSessionEvent(raw: unknown): CrossTabSessionEvent | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as { kind?: unknown; version?: unknown; timestamp?: unknown };
+  if (rec.kind !== "signed_in" && rec.kind !== "signed_out") {
+    return null;
+  }
+  const version = parsePositiveSafeInt(rec.version);
+  if (version === null) {
+    return null;
+  }
+  const timestamp =
+    typeof rec.timestamp === "number" && Number.isFinite(rec.timestamp)
+      ? rec.timestamp
+      : Date.now();
+  return { kind: rec.kind, version, timestamp };
+}
+
+function readStoredSessionEvent(): CrossTabSessionEvent | null {
+  const storage = getSafeLocalStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(SESSION_EVENT_STORAGE_KEY);
+    if (!raw) return null;
+    return parseCrossTabSessionEvent(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function getCrossTabSessionEpoch(): number {
+  const stored = readStoredSessionEvent();
+  if (stored && stored.version > latestCrossTabEpoch) {
+    latestCrossTabEpoch = stored.version;
+  }
+  return latestCrossTabEpoch;
+}
+
+export function notifyCrossTabSessionChanged(
+  kind: "signed_in" | "signed_out",
+  version: number
+): void {
+  const safeVersion = parsePositiveSafeInt(version) ?? allocateLocalFence();
+  if (safeVersion > latestCrossTabEpoch) {
+    latestCrossTabEpoch = safeVersion;
+  }
+  advanceAuthFenceFloor(safeVersion);
+
+  const event: CrossTabSessionEvent = {
+    kind,
+    version: safeVersion,
+    timestamp: Date.now(),
+  };
+
+  const storage = getSafeLocalStorage();
+  if (storage) {
+    try {
+      const existing = readStoredSessionEvent();
+      if (!existing || safeVersion >= existing.version) {
+        storage.setItem(SESSION_EVENT_STORAGE_KEY, JSON.stringify(event));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel(SESSION_EVENT_CHANNEL_NAME);
+      channel.postMessage(event);
+      channel.close();
+    }
+  } catch {
+    // ignore BroadcastChannel errors
+  }
+}
+
+export function subscribeCrossTabSessionEvents(
+  listener: (event: CrossTabSessionEvent) => void
+): () => void {
+  let lastDeliveredVersion = getCrossTabSessionEpoch();
+  const deliver = (event: CrossTabSessionEvent | null) => {
+    if (!event) return;
+    if (event.version > latestCrossTabEpoch) {
+      latestCrossTabEpoch = event.version;
+    }
+    if (event.version <= lastDeliveredVersion) {
+      return;
+    }
+    lastDeliveredVersion = event.version;
+    listener(event);
+  };
+
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== SESSION_EVENT_STORAGE_KEY || !e.newValue) {
+      return;
+    }
+    try {
+      deliver(parseCrossTabSessionEvent(JSON.parse(e.newValue)));
+    } catch {
+      // ignore corrupt storage payload
+    }
+  };
+
+  const hasWindowEvents =
+    typeof window !== "undefined" &&
+    typeof window.addEventListener === "function" &&
+    typeof window.removeEventListener === "function";
+
+  if (hasWindowEvents) {
+    window.addEventListener("storage", onStorage);
+  }
+
+  let channel: BroadcastChannel | null = null;
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel(SESSION_EVENT_CHANNEL_NAME);
+      channel.onmessage = (msg: MessageEvent) => {
+        deliver(parseCrossTabSessionEvent(msg.data));
+      };
+    }
+  } catch {
+    channel = null;
+  }
+
+  return () => {
+    if (hasWindowEvents) {
+      window.removeEventListener("storage", onStorage);
+    }
+    if (channel) {
+      try {
+        channel.close();
+      } catch {
+        // ignore close errors
+      }
+      channel = null;
+    }
+  };
+}
 
 /**
  * Links one or more `AbortSignal` instances into a single derived signal and
@@ -108,37 +412,71 @@ export function linkAbortSignals(signals: AbortSignal[]): {
 
 /**
  * Parses a `Response` JSON body while remaining cancellable by `signal`.
- * Re-throws abort/timeout errors instead of swallowing them into `{}`.
+ * Cancels the underlying response body stream and re-throws abort/timeout
+ * errors instead of swallowing them into `{}`.
  */
 export async function readJsonWithAbortSignal(
   response: Response,
-  signal: AbortSignal
+  signal: AbortSignal,
+  timeoutMessage = "Sign-in request timed out. Please try again."
 ): Promise<unknown> {
   if (signal.aborted) {
-    throw (
-      signal.reason ??
-      new DOMException("Sign-in request timed out. Please try again.", "TimeoutError")
-    );
+    void response.body?.cancel?.().catch(() => {});
+    throw signal.reason ?? new DOMException(timeoutMessage, "TimeoutError");
   }
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   let onAbort: (() => void) | null = null;
   const abortPromise = new Promise<never>((_, reject) => {
     onAbort = () => {
-      reject(
-        signal.reason ??
-          new DOMException("Sign-in request timed out. Please try again.", "TimeoutError")
-      );
+      if (reader) {
+        void reader.cancel().catch(() => {});
+      } else {
+        void response.body?.cancel?.().catch(() => {});
+      }
+      reject(signal.reason ?? new DOMException(timeoutMessage, "TimeoutError"));
     };
     signal.addEventListener("abort", onAbort, { once: true });
   });
   abortPromise.catch(() => {});
 
-  const jsonPromise = response.json().catch((err) => {
+  const jsonPromise = (async () => {
+    if (!response.body) {
+      const text = await response.text();
+      return text.trim() ? JSON.parse(text) : {};
+    }
+    const activeReader = response.body.getReader();
+    reader = activeReader;
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await activeReader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          chunks.push(value);
+          totalBytes += value.byteLength;
+        }
+      }
+    } finally {
+      reader = null;
+      activeReader.releaseLock();
+    }
+    if (totalBytes === 0) return {};
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const text = new TextDecoder().decode(merged);
+    return text.trim() ? JSON.parse(text) : {};
+  })().catch((err) => {
     if (signal.aborted) {
       throw (
         signal.reason ??
         (err instanceof Error
           ? err
-          : new DOMException("Sign-in request timed out. Please try again.", "TimeoutError"))
+          : new DOMException(timeoutMessage, "TimeoutError"))
       );
     }
     return {};
@@ -229,7 +567,12 @@ export function openSessionAuthLeaseDb(options?: {
 
   const timeoutMs = options?.timeoutMs ?? IDB_OPEN_TIMEOUT_MS;
 
-  const openPromise = new Promise<IDBDatabase | null>((resolve) => {
+  // Declare before constructing the Promise so synchronous `factory.open()` throws
+  // cannot hit TDZ or poison `cachedLeaseDbPromise`.
+  let openPromise: Promise<IDBDatabase | null> | null = null;
+  let settledAsNull = false;
+
+  openPromise = new Promise<IDBDatabase | null>((resolve) => {
     let settled = false;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
@@ -245,8 +588,9 @@ export function openSessionAuthLeaseDb(options?: {
         return;
       }
       settled = true;
+      settledAsNull = true;
       clearOpenTimer();
-      if (useCache && cachedLeaseDbPromise === openPromise) {
+      if (useCache && openPromise !== null && cachedLeaseDbPromise === openPromise) {
         cachedLeaseDbPromise = null;
       }
       resolve(null);
@@ -296,12 +640,12 @@ export function openSessionAuthLeaseDb(options?: {
       const db = request.result;
       db.onversionchange = () => {
         db.close();
-        if (useCache && cachedLeaseDbPromise === openPromise) {
+        if (useCache && openPromise !== null && cachedLeaseDbPromise === openPromise) {
           cachedLeaseDbPromise = null;
         }
       };
       db.onclose = () => {
-        if (useCache && cachedLeaseDbPromise === openPromise) {
+        if (useCache && openPromise !== null && cachedLeaseDbPromise === openPromise) {
           cachedLeaseDbPromise = null;
         }
       };
@@ -319,7 +663,7 @@ export function openSessionAuthLeaseDb(options?: {
     };
   });
 
-  if (useCache) {
+  if (useCache && !settledAsNull) {
     cachedLeaseDbPromise = openPromise;
   }
   return openPromise;
@@ -327,57 +671,93 @@ export function openSessionAuthLeaseDb(options?: {
 
 function runIndexedDbReadWrite<T>(
   action: (store: IDBObjectStore, setResult: (value: T) => void) => void,
-  initialResult: T
+  initialResult: T,
+  timeoutMs: number = IDB_TX_TIMEOUT_MS
 ): Promise<T> {
   return openSessionAuthLeaseDb().then((db) => {
     if (!db) {
       throw new IndexedDbUnavailableError("IndexedDB lock database is unavailable.");
     }
     return new Promise<T>((resolve, reject) => {
-        let result = initialResult;
-        let tx: IDBTransaction;
-        try {
-          tx = db.transaction(SESSION_AUTH_LOCK_STORE_NAME, "readwrite");
-        } catch (err) {
-          if (err instanceof DOMException && err.name === "InvalidStateError") {
-            cachedLeaseDbPromise = null;
-          }
-          reject(err);
-          return;
+      let result = initialResult;
+      let settled = false;
+      let tx: IDBTransaction;
+      try {
+        tx = db.transaction(SESSION_AUTH_LOCK_STORE_NAME, "readwrite");
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "InvalidStateError") {
+          cachedLeaseDbPromise = null;
         }
+        reject(err);
+        return;
+      }
 
-        tx.oncomplete = () => {
-          resolve(result);
-        };
-        tx.onerror = () => {
-          const err = tx.error ?? new Error("IndexedDB lock transaction failed.");
-          if (err.name === "InvalidStateError") {
-            cachedLeaseDbPromise = null;
-          }
-          reject(err);
-        };
-        tx.onabort = () => {
-          const err = tx.error ?? new DOMException("IndexedDB lock transaction aborted.", "AbortError");
-          if (err.name === "InvalidStateError") {
-            cachedLeaseDbPromise = null;
-          }
-          reject(err);
-        };
-
-        const store = tx.objectStore(SESSION_AUTH_LOCK_STORE_NAME);
+      const safeTimeoutMs = Math.max(1, Math.floor(timeoutMs));
+      let txTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cachedLeaseDbPromise = null;
         try {
-          action(store, (value) => {
-            result = value;
-          });
-        } catch (err) {
-          try {
-            tx.abort();
-          } catch {
-            // ignore abort errors after callback failure
-          }
-          reject(err);
+          tx.abort();
+        } catch {
+          // ignore abort errors after timeout
         }
-      });
+        reject(new DOMException("IndexedDB lock transaction timed out.", "TimeoutError"));
+      }, safeTimeoutMs);
+
+      const clearTxTimer = () => {
+        if (txTimer !== null) {
+          clearTimeout(txTimer);
+          txTimer = null;
+        }
+      };
+
+      tx.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        clearTxTimer();
+        resolve(result);
+      };
+      tx.onerror = () => {
+        if (settled) return;
+        settled = true;
+        clearTxTimer();
+        const err = tx.error ?? new Error("IndexedDB lock transaction failed.");
+        if (err.name === "InvalidStateError") {
+          cachedLeaseDbPromise = null;
+        }
+        reject(err);
+      };
+      tx.onabort = () => {
+        if (settled) return;
+        settled = true;
+        clearTxTimer();
+        const err =
+          tx.error ?? new DOMException("IndexedDB lock transaction aborted.", "AbortError");
+        if (err.name === "InvalidStateError") {
+          cachedLeaseDbPromise = null;
+        }
+        reject(err);
+      };
+
+      const store = tx.objectStore(SESSION_AUTH_LOCK_STORE_NAME);
+      try {
+        action(store, (value) => {
+          result = value;
+        });
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          clearTxTimer();
+        }
+        try {
+          tx.abort();
+        } catch {
+          // ignore abort errors after callback failure
+        }
+        reject(err);
+      }
+    });
   });
 }
 
@@ -388,18 +768,36 @@ function getDefaultIndexedDbLeaseStore(): SessionAuthLeaseStore {
 
   defaultIndexedDbLeaseStore = {
     tryAcquire(key, owner, expiresAt, now) {
-      return runIndexedDbReadWrite<boolean>((store, setResult) => {
-        const getReq = store.get(key);
-        getReq.onsuccess = () => {
-          const existing = parseLeaseRecord(getReq.result);
-          if (!existing || existing.expiresAt <= now) {
-            store.put({ owner, expiresAt } satisfies SessionAuthLeaseRecord, key);
-            setResult(true);
-          } else {
-            setResult(false);
-          }
-        };
-      }, false);
+      return runIndexedDbReadWrite<SessionAuthTryAcquireResult>(
+        (store, setResult) => {
+          const getReq = store.get(key);
+          getReq.onsuccess = () => {
+            const existing = parseLeaseRecord(getReq.result);
+            if (!existing || existing.expiresAt <= now) {
+              store.put({ owner, expiresAt } satisfies SessionAuthLeaseRecord, key);
+              const fenceReq = store.get(SESSION_AUTH_FENCE_KEY);
+              fenceReq.onsuccess = () => {
+                const prevFence = parsePositiveSafeInt(fenceReq.result) ?? 0;
+                const storedFloor = readStoredFenceFloor();
+                const clockFloor = Math.floor(now * 100);
+                const fence = Math.max(
+                  prevFence + 1,
+                  inMemoryFenceFloor + 1,
+                  storedFloor + 1,
+                  Number.isSafeInteger(clockFloor) && clockFloor > 0 ? clockFloor : 1
+                );
+                inMemoryFenceFloor = fence;
+                writeStoredFenceFloor(fence);
+                store.put(fence, SESSION_AUTH_FENCE_KEY);
+                setResult({ acquired: true, fence });
+              };
+            } else {
+              setResult({ acquired: false });
+            }
+          };
+        },
+        { acquired: false }
+      );
     },
 
     renew(key, owner, expiresAt) {
@@ -465,9 +863,10 @@ async function acquireAtomicLease(
     ttlMs: number;
     pollIntervalMs: number;
     maxWaitMs: number;
+    txTimeoutMs: number;
     now: () => number;
   }
-): Promise<{ owner: string; expiresAt: number } | null> {
+): Promise<{ owner: string; expiresAt: number; authFence: number }> {
   const owner = createLockOwnerId();
   const deadline = options.now() + options.maxWaitMs;
   let currentPollMs = Math.max(1, options.pollIntervalMs);
@@ -476,23 +875,43 @@ async function acquireAtomicLease(
   while (true) {
     const currentNow = options.now();
     const expiresAt = currentNow + options.ttlMs;
-    let acquired: boolean;
+    const attemptBudgetMs = Math.min(
+      options.txTimeoutMs,
+      Math.max(1, deadline - currentNow)
+    );
+    let rawResult: SessionAuthTryAcquireResult;
     try {
-      acquired = await leaseStore.tryAcquire(
-        SESSION_AUTH_LOCK_KEY,
-        owner,
-        expiresAt,
-        currentNow
+      rawResult = await raceWithTimeout(
+        Promise.resolve(
+          leaseStore.tryAcquire(SESSION_AUTH_LOCK_KEY, owner, expiresAt, currentNow)
+        ),
+        attemptBudgetMs,
+        "Timed out acquiring the session authentication lock."
       );
     } catch (err) {
       if (err instanceof IndexedDbUnavailableError) {
-        return null;
+        throw new SessionAuthCoordinationUnavailableError();
       }
       throw err;
     }
 
+    const acquired = typeof rawResult === "boolean" ? rawResult : Boolean(rawResult?.acquired);
     if (acquired) {
-      return { owner, expiresAt };
+      const providedFence =
+        typeof rawResult === "object" && rawResult !== null
+          ? parsePositiveSafeInt(rawResult.fence)
+          : null;
+      let authFence: number;
+      if (providedFence !== null) {
+        authFence = providedFence;
+        if (authFence > inMemoryFenceFloor) {
+          inMemoryFenceFloor = authFence;
+        }
+        writeStoredFenceFloor(authFence);
+      } else {
+        authFence = allocateLocalFence(currentNow);
+      }
+      return { owner, expiresAt, authFence };
     }
 
     if (options.now() >= deadline) {
@@ -515,43 +934,48 @@ async function acquireAtomicLease(
  * Runs an async session authentication operation under a cross-tab exclusive lock
  * (Web Locks API when available, IndexedDB `readwrite`-transaction atomic lease
  * with periodic heartbeat renewal otherwise), serialized with an in-tab FIFO queue.
+ *
+ * Fails closed with `SessionAuthCoordinationUnavailableError` if no cross-tab
+ * coordination mechanism is available.
  */
 export async function withSessionAuthLock<T>(
-  fn: (leaseSignal: AbortSignal) => Promise<T> | T,
+  fn: (leaseSignal: AbortSignal, authFence: number) => Promise<T> | T,
   options?: SessionAuthLockOptions
 ): Promise<T> {
   return runInTabSerialized(async () => {
+    const now = options?.now ?? Date.now;
     const locks = resolveLockManager(options?.locks);
     if (locks) {
       return await locks.request(
         SESSION_AUTH_LOCK_NAME,
         { mode: "exclusive" },
-        () => Promise.resolve(fn(new AbortController().signal))
+        () => {
+          const authFence = allocateLocalFence(now());
+          return Promise.resolve(fn(new AbortController().signal, authFence));
+        }
       );
     }
 
     const leaseStore = resolveLeaseStore(options?.leaseStore);
     if (!leaseStore) {
-      return await fn(new AbortController().signal);
+      throw new SessionAuthCoordinationUnavailableError();
     }
 
     const ttlMs = options?.lockTtlMs ?? SESSION_AUTH_LOCK_DEFAULT_TTL_MS;
     const pollIntervalMs = options?.pollIntervalMs ?? SESSION_AUTH_LOCK_POLL_MS;
     const maxWaitMs =
       options?.maxWaitMs ?? Math.max(SESSION_AUTH_LOCK_MAX_WAIT_MS, ttlMs + 5_000);
-    const now = options?.now ?? Date.now;
+    const txTimeoutMs = options?.txTimeoutMs ?? IDB_TX_TIMEOUT_MS;
 
     const acquired = await acquireAtomicLease(leaseStore, {
       ttlMs,
       pollIntervalMs,
       maxWaitMs,
+      txTimeoutMs,
       now,
     });
-    if (!acquired) {
-      return await fn(new AbortController().signal);
-    }
 
-    const { owner } = acquired;
+    const { owner, authFence } = acquired;
     let leaseExpiresAt = acquired.expiresAt;
     let leaseLost = false;
     let leaseLostError: DOMException | null = null;
@@ -590,17 +1014,24 @@ export async function withSessionAuthLock<T>(
 
     const renewIntervalMs = Math.max(100, Math.floor(ttlMs / 3));
     const renewTimer = setInterval(() => {
-      if (stopped || activeRenew !== null) {
+      if (stopped) {
         return;
       }
+      // Enforce lease expiry even while a previous renewal call is stalled.
       if (checkLeaseExpiry()) {
         return;
       }
+      if (activeRenew !== null) {
+        return;
+      }
       const nextExpiresAt = now() + ttlMs;
+      const renewBudgetMs = Math.min(txTimeoutMs, Math.max(50, leaseExpiresAt - now()));
       let renewCall: Promise<boolean>;
       try {
-        renewCall = Promise.resolve(
-          leaseStore.renew(SESSION_AUTH_LOCK_KEY, owner, nextExpiresAt)
+        renewCall = raceWithTimeout(
+          Promise.resolve(leaseStore.renew(SESSION_AUTH_LOCK_KEY, owner, nextExpiresAt)),
+          renewBudgetMs,
+          "Session auth lock lease renewal timed out."
         );
       } catch {
         markLeaseLost("Session auth lock lease renewal failed.");
@@ -634,7 +1065,7 @@ export async function withSessionAuthLock<T>(
       if (preErr) {
         throw preErr;
       }
-      const callbackPromise = Promise.resolve(fn(leaseAbortController.signal));
+      const callbackPromise = Promise.resolve(fn(leaseAbortController.signal, authFence));
       callbackPromise.catch(() => {});
       const result = await Promise.race([callbackPromise, leaseLostPromise]);
       const postErr = checkLeaseExpiry();
@@ -645,13 +1076,26 @@ export async function withSessionAuthLock<T>(
     } finally {
       stopped = true;
       clearInterval(renewTimer);
+      const cleanupTimeoutMs = Math.min(
+        txTimeoutMs,
+        Math.max(50, ttlMs),
+        CLEANUP_TIMEOUT_CAP_MS
+      );
       if (activeRenew !== null) {
-        await activeRenew;
+        await raceWithTimeout(
+          activeRenew,
+          cleanupTimeoutMs,
+          "Session auth lock renewal cleanup timed out."
+        ).catch(() => {});
       }
       try {
-        await leaseStore.release(SESSION_AUTH_LOCK_KEY, owner);
+        await raceWithTimeout(
+          Promise.resolve(leaseStore.release(SESSION_AUTH_LOCK_KEY, owner)),
+          cleanupTimeoutMs,
+          "Session auth lock release timed out."
+        );
       } catch {
-        // ignore lease cleanup errors
+        // ignore lease cleanup errors/timeouts
       }
     }
   });
@@ -702,7 +1146,7 @@ export function hasPendingSignOut(): boolean {
  * that were already tracked before this call.
  */
 export async function runSignInWithSessionBarrier<T>(
-  fn: (leaseSignal: AbortSignal) => Promise<T> | T,
+  fn: (leaseSignal: AbortSignal, authFence: number) => Promise<T> | T,
   options?: SessionAuthLockOptions
 ): Promise<T> {
   // Snapshot already-tracked sign-outs BEFORE entering `withSessionAuthLock` so
@@ -711,13 +1155,13 @@ export async function runSignInWithSessionBarrier<T>(
   if (priorSignOuts.length > 0) {
     await Promise.all(priorSignOuts);
   }
-  return withSessionAuthLock((leaseSignal) => fn(leaseSignal), options);
+  return withSessionAuthLock((leaseSignal, authFence) => fn(leaseSignal, authFence), options);
 }
 
 /**
  * Executes a sign-out `DELETE` fetch with a bounded timeout `AbortController`,
  * holding the cross-tab exclusive session-auth lock and registering it with the
- * shared in-tab sign-out barrier until settlement.
+ * shared in-tab sign-out barrier until settlement (including JSON body reading).
  */
 export function performSignOutRequest(
   url: string,
@@ -726,7 +1170,7 @@ export function performSignOutRequest(
     fetchImpl?: typeof fetch;
   } & SessionAuthLockOptions
 ): {
-  promise: Promise<Response>;
+  promise: Promise<PerformSignOutResult>;
   abort: () => void;
 } {
   const timeoutMs = options?.timeoutMs ?? SIGN_OUT_REQUEST_TIMEOUT_MS;
@@ -744,7 +1188,7 @@ export function performSignOutRequest(
     options?.maxWaitMs ?? Math.max(SESSION_AUTH_LOCK_MAX_WAIT_MS, lockTtlMs + 5_000);
 
   const rawPromise = withSessionAuthLock(
-    async (leaseSignal) => {
+    async (leaseSignal, authFence): Promise<PerformSignOutResult> => {
       const { signal, cleanup } = linkAbortSignals([controller.signal, leaseSignal]);
       try {
         if (signal.aborted) {
@@ -753,10 +1197,30 @@ export function performSignOutRequest(
             new DOMException("Sign-out request aborted.", "AbortError")
           );
         }
-        return await fetchImpl(url, {
+        const response = await fetchImpl(url, {
           method: "DELETE",
+          headers: {
+            [ADMIN_AUTH_FENCE_REQUEST_HEADER]: String(authFence),
+          },
           signal,
         });
+        let rawBody: unknown;
+        let bodyReadInterrupted = false;
+        try {
+          rawBody = await readJsonWithAbortSignal(
+            response,
+            signal,
+            "Sign-out request timed out."
+          );
+        } catch {
+          bodyReadInterrupted = true;
+          rawBody = {};
+        }
+        const body =
+          rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+            ? (rawBody as Record<string, unknown>)
+            : {};
+        return { response, body, bodyReadInterrupted, authFence };
       } finally {
         cleanup();
       }
@@ -767,6 +1231,7 @@ export function performSignOutRequest(
       lockTtlMs,
       pollIntervalMs: options?.pollIntervalMs,
       maxWaitMs,
+      txTimeoutMs: options?.txTimeoutMs,
       now: options?.now,
     }
   ).finally(() => {

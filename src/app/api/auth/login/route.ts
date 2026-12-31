@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  buildSessionCookieHeader,
+  ADMIN_AUTH_FENCE_HEADER,
+  ADMIN_SESSION_COOKIE_NAME,
+  allocateFallbackAuthVersion,
+  buildClearNamedCookieHeader,
+  buildVersionedSessionCookieHeader,
   getBackendApiBaseUrl,
   isSameOriginMutationAllowed,
   mapFirebaseSignInRestError,
+  parseAuthFenceHeader,
+  parseSessionCookieState,
 } from "@/lib/control-centre/bff-helpers";
 
 function isSecureRequest(req: NextRequest): boolean {
@@ -26,6 +32,28 @@ export async function POST(req: NextRequest) {
       { status: 403 }
     );
   }
+
+  const rawFence = req.headers.get(ADMIN_AUTH_FENCE_HEADER);
+  const clientFence = rawFence !== null ? parseAuthFenceHeader(rawFence) : null;
+  if (rawFence !== null && clientFence === null) {
+    return NextResponse.json(
+      { detail: "Invalid authentication fence header." },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  const cookieState = parseSessionCookieState(req.headers.get("cookie"));
+  if (clientFence !== null && clientFence <= cookieState.highestObservedVersion) {
+    return NextResponse.json(
+      {
+        detail: "A newer authentication change has already taken effect.",
+        code: "stale_auth_fence",
+        currentVersion: cookieState.highestObservedVersion,
+      },
+      { status: 409, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  const authVersion =
+    clientFence ?? allocateFallbackAuthVersion(cookieState.highestObservedVersion);
 
   let body: { email?: string; password?: string; expiresHours?: number };
   try {
@@ -159,6 +187,7 @@ export async function POST(req: NextRequest) {
         status: "ok",
         admin: payload.admin,
         expiresInSeconds,
+        sessionVersion: authVersion,
       },
       {
         status: 200,
@@ -167,10 +196,27 @@ export async function POST(req: NextRequest) {
         },
       }
     );
-    response.headers.set(
+    const secure = isSecureRequest(req);
+    response.headers.append(
       "Set-Cookie",
-      buildSessionCookieHeader(sessionCookie, expiresInSeconds, isSecureRequest(req))
+      buildVersionedSessionCookieHeader(authVersion, sessionCookie, expiresInSeconds, secure)
     );
+    if (cookieState.hasLegacySession) {
+      response.headers.append(
+        "Set-Cookie",
+        buildClearNamedCookieHeader(ADMIN_SESSION_COOKIE_NAME, secure)
+      );
+    }
+    const clearedNames = new Set<string>();
+    for (const entry of cookieState.allVersionedCookieNames) {
+      if (entry.version < authVersion && !clearedNames.has(entry.name)) {
+        clearedNames.add(entry.name);
+        response.headers.append(
+          "Set-Cookie",
+          buildClearNamedCookieHeader(entry.name, secure)
+        );
+      }
+    }
     return response;
   } catch {
     return NextResponse.json(
