@@ -34,6 +34,16 @@ function getReducedMotionServerSnapshot() {
   return false;
 }
 
+function hasFocusVisible(target: EventTarget) {
+  if (!(target instanceof Element)) return false;
+
+  try {
+    return target.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
 interface HeroShowcaseProps {
   downloadArea: React.ReactNode;
 }
@@ -72,20 +82,14 @@ export function HeroShowcase({ downloadArea }: HeroShowcaseProps) {
     setTimerResetKey((prev) => prev + 1);
   }, []);
 
-  const handleTogglePause = useCallback(() => {
-    setUserPaused((prev) => {
-      const next = !prev;
-      if (!next) {
-        setTimerResetKey((key) => key + 1);
-      }
-      return next;
-    });
-  }, []);
+  function handleTogglePause() {
+    setUserPaused((prev) => !prev);
+  }
 
   const activeState =
     HERO_VISUAL_STATES.find((item) => item.id === selectedId) ?? HERO_VISUAL_STATES[0];
 
-  const playbackControl = (
+  const playbackControl = prefersReducedMotion ? null : (
     <button
       type="button"
       onClick={handleTogglePause}
@@ -124,7 +128,12 @@ export function HeroShowcase({ downloadArea }: HeroShowcaseProps) {
       className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-10 xl:gap-14"
       onMouseEnter={() => setIsHoverPaused(true)}
       onMouseLeave={() => setIsHoverPaused(false)}
-      onFocusCapture={() => setIsFocusPaused(true)}
+      onFocusCapture={(event) => setIsFocusPaused(hasFocusVisible(event.target))}
+      onClickCapture={(event) => {
+        if (event.detail > 0) {
+          setIsFocusPaused(false);
+        }
+      }}
       onBlurCapture={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
           setIsFocusPaused(false);
