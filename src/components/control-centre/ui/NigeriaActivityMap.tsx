@@ -358,7 +358,11 @@ export function NigeriaActivityMap({
                   <svg
                     viewBox={NIGERIA_MAP_VIEWBOX}
                     role="img"
-                    aria-label={`Nigeria geographic ${metricView} map for ${activeWindowMeta.label}`}
+                    aria-label={
+                      metricView === "errors" && isLive
+                        ? `Nigeria geographic errors map (2h, active-session states) for ${activeWindowMeta.label}`
+                        : `Nigeria geographic ${metricView} map for ${activeWindowMeta.label}`
+                    }
                     className="w-full h-auto block select-none"
                     onMouseLeave={() => setHoveredStateCode(null)}
                   >
@@ -541,7 +545,7 @@ export function NigeriaActivityMap({
                       </span>
                       {isLive && (
                         <span className="text-[10px] text-[var(--text-tertiary)]">
-                          (2h error context)
+                          (2h errors, active states)
                         </span>
                       )}
                     </div>
@@ -639,7 +643,7 @@ export function NigeriaActivityMap({
                     <h3 className="text-xs font-semibold text-[var(--text-primary)]">
                       {metricView === "errors"
                         ? isLive
-                          ? "Top States by Reported Errors (2h)"
+                          ? "Top Active States by Reported Errors (2h)"
                           : "Top States by Reported Errors"
                         : "Top States"}
                     </h3>
@@ -651,7 +655,9 @@ export function NigeriaActivityMap({
                   {!hasMappedStates ? (
                     <p className="text-[11px] text-[var(--text-tertiary)]">
                       {metricView === "errors"
-                        ? "No state-attributed errors reported in this window."
+                        ? isLive
+                          ? "No state-attributed errors reported among active states in this window."
+                          : "No state-attributed errors reported in this window."
                         : "No state-attributed activity recorded in this window."}
                     </p>
                   ) : (

@@ -11,6 +11,7 @@ import {
 } from "../control-centre/ei-metrics.ts";
 import { resolvePostedToOsCount } from "../control-centre/notifications.ts";
 import {
+  applyComplementarySuppression,
   formatCountOrNA,
   formatExperimentArmAbandonment,
   formatRateOrNA,
@@ -756,7 +757,11 @@ test("suppressed API/app-version breakdown rows mask sampleCount to null and zer
   const verRows = ov.playbackQuality?.byAppVersion ?? [];
   assert.equal(verRows[0].suppressed, true);
   assert.equal(verRows[0].sampleCount, null);
-  assert.equal(verRows[1].sampleCount, 28);
+  // Single suppressed row triggers complementary suppression on the companion row.
+  assert.equal(verRows[1].suppressed, false);
+  assert.equal(verRows[1].complementarySuppressed, true);
+  assert.equal(verRows[1].sampleCount, null);
+  assert.equal(verRows[1].successRate, 0.92);
 
   const catRows = ov.notificationEffectiveness?.byCategory ?? [];
   assert.equal(catRows[0].category, "inbox_helpful_tip");
@@ -767,4 +772,74 @@ test("suppressed API/app-version breakdown rows mask sampleCount to null and zer
   assert.equal(formatRateOrNA(0, 0), "N/A");
   assert.equal(catRows[1].openRate, 0.1);
   assert.equal(formatRateOrNA(catRows[1].openRate, catRows[1].postedToOs), "10.0%");
+});
+
+test("complementary suppression prevents recovering a single suppressed breakdown row by subtraction", () => {
+  // Single suppressed row (5 samples) among 3 API levels totaling 73 samples.
+  const ov = normalizeWatchRetentionOverview({
+    days: 30,
+    playbackQuality: {
+      firstFrame: { count: 73, p50Ms: 900, p95Ms: 2100 },
+      byApiLevel: [
+        { apiLevel: 32, sampleCount: 5, suppressed: false, successRate: 0.6 }, // auto-suppressed (<10)
+        { apiLevel: 33, sampleCount: 18, suppressed: false, successRate: 0.89, firstFrameP50Ms: 980, firstFrameP95Ms: 2200, earlyExitRate: 0.11 },
+        { apiLevel: 35, sampleCount: 50, suppressed: false, successRate: 0.96, firstFrameP50Ms: 850, firstFrameP95Ms: 1900, earlyExitRate: 0.04 },
+      ],
+      byAppVersion: [
+        { versionCode: 232, suppressed: true },
+        { versionCode: 233, sampleCount: 28, suppressed: false, successRate: 0.93 },
+      ],
+    },
+  });
+
+  const apiRows = ov.playbackQuality?.byApiLevel ?? [];
+  assert.equal(apiRows[0].suppressed, true);
+  assert.equal(apiRows[0].sampleCount, null);
+  assert.equal(apiRows[1].suppressed, false);
+  assert.equal(apiRows[1].complementarySuppressed, true);
+  assert.equal(apiRows[1].sampleCount, null);
+  // Non-identifying metrics stay visible on the complementary-suppressed row.
+  assert.equal(apiRows[1].successRate, 0.89);
+  assert.equal(apiRows[1].firstFrameP50Ms, 980);
+  assert.equal(apiRows[1].firstFrameP95Ms, 2200);
+  assert.equal(apiRows[1].earlyExitRate, 0.11);
+  assert.equal(apiRows[2].suppressed, false);
+  assert.equal(apiRows[2].complementarySuppressed, undefined);
+  assert.equal(apiRows[2].sampleCount, 50);
+
+  // Subtracting visible breakdown counts from total first-frame count does not reveal 5.
+  const totalSamples = ov.playbackQuality?.playerFirstFrameMs?.sampleCount ?? 0;
+  const visibleSum = apiRows.reduce((acc, r) => acc + (r.sampleCount ?? 0), 0);
+  assert.equal(totalSamples - visibleSum, 23);
+  assert.notEqual(totalSamples - visibleSum, 5);
+
+  // Idempotent: re-applying does not mask an additional unsuppressed row.
+  const reapplied = applyComplementarySuppression(apiRows);
+  assert.equal(reapplied[2].sampleCount, 50);
+  assert.equal(reapplied[2].complementarySuppressed, undefined);
+
+  // Two-row breakdown with one suppressed row hides both counts so visibleSum is 0.
+  const verRows = ov.playbackQuality?.byAppVersion ?? [];
+  assert.equal(verRows[0].suppressed, true);
+  assert.equal(verRows[1].complementarySuppressed, true);
+  assert.equal(verRows[1].sampleCount, null);
+  assert.equal(verRows.reduce((acc, r) => acc + (r.sampleCount ?? 0), 0), 0);
+
+  // Zero suppressed rows leave all counts visible.
+  const noneSuppressed = applyComplementarySuppression([
+    { key: "33", label: "API 33", sampleCount: 15, suppressed: false, successRate: 0.9, firstFrameP50Ms: null, firstFrameP95Ms: null, earlyExitRate: null },
+    { key: "35", label: "API 35", sampleCount: 40, suppressed: false, successRate: 0.95, firstFrameP50Ms: null, firstFrameP95Ms: null, earlyExitRate: null },
+  ]);
+  assert.deepEqual(noneSuppressed.map((r) => r.sampleCount), [15, 40]);
+
+  // Prefers masking the smallest positive unsuppressed row over a 0-count row.
+  const withZeroRow = applyComplementarySuppression([
+    { key: "32", label: "API 32", sampleCount: null, suppressed: true, successRate: null, firstFrameP50Ms: null, firstFrameP95Ms: null, earlyExitRate: null },
+    { key: "33", label: "API 33", sampleCount: 0, suppressed: false, successRate: null, firstFrameP50Ms: null, firstFrameP95Ms: null, earlyExitRate: null },
+    { key: "35", label: "API 35", sampleCount: 40, suppressed: false, successRate: 0.95, firstFrameP50Ms: null, firstFrameP95Ms: null, earlyExitRate: null },
+  ]);
+  assert.equal(withZeroRow[1].complementarySuppressed, undefined);
+  assert.equal(withZeroRow[1].sampleCount, 0);
+  assert.equal(withZeroRow[2].complementarySuppressed, true);
+  assert.equal(withZeroRow[2].sampleCount, null);
 });

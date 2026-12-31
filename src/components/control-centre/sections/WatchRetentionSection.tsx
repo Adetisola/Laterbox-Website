@@ -5,6 +5,7 @@ import { formatDateTime } from "@/lib/control-centre/format-datetime";
 import {
   DEFAULT_ATTENTION_NOTE,
   MIN_COHORT_SIZE_DEFAULT,
+  applyComplementarySuppression,
   formatCountOrNA,
   formatExperimentArmAbandonment,
   formatLatencyMs,
@@ -716,10 +717,14 @@ export function WatchRetentionSection({
             {(playback.byApiLevel.length > 0 || playback.byAppVersion.length > 0) && (
               <div className="grid gap-4 lg:grid-cols-2">
                 {[
-                  { title: "By Android API Level", rows: playback.byApiLevel },
-                  { title: "By App Version", rows: playback.byAppVersion },
-                ].map(({ title, rows }) =>
-                  rows.length > 0 ? (
+                  { title: "By Android API Level", rows: applyComplementarySuppression(playback.byApiLevel) },
+                  { title: "By App Version", rows: applyComplementarySuppression(playback.byAppVersion) },
+                ].map(({ title, rows }) => {
+                  if (rows.length === 0) return null;
+                  const hasComplementarySuppression = rows.some(
+                    (r) => !r.suppressed && r.complementarySuppressed
+                  );
+                  return (
                     <div
                       key={title}
                       className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-3.5 overflow-x-auto"
@@ -744,9 +749,20 @@ export function WatchRetentionSection({
                                 {r.label}
                               </td>
                               <td className="py-2 pr-3 font-mono-meta text-[var(--text-secondary)]">
-                                {r.suppressed || r.sampleCount == null
-                                  ? "—"
-                                  : r.sampleCount.toLocaleString("en-US")}
+                                {r.suppressed ? (
+                                  "—"
+                                ) : r.complementarySuppressed ? (
+                                  <span
+                                    className="text-[var(--text-tertiary)]"
+                                    title={`Sample count masked to prevent inferring the single suppressed (<${minCohortSize}) bucket from the total.`}
+                                  >
+                                    Masked
+                                  </span>
+                                ) : r.sampleCount == null ? (
+                                  "—"
+                                ) : (
+                                  r.sampleCount.toLocaleString("en-US")
+                                )}
                               </td>
                               <td className="py-2 pr-3">
                                 {r.suppressed ? (
@@ -769,9 +785,14 @@ export function WatchRetentionSection({
                           ))}
                         </tbody>
                       </table>
+                      {hasComplementarySuppression && (
+                        <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-tertiary)]">
+                          Sample count masked on one unsuppressed bucket to prevent inferring the single suppressed (&lt;{minCohortSize}) bucket from the total.
+                        </p>
+                      )}
                     </div>
-                  ) : null
-                )}
+                  );
+                })}
               </div>
             )}
           </div>
