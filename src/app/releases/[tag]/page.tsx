@@ -9,6 +9,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import {
   ANDROID_MIN_VERSION_LABEL,
   buildReleaseDetailMetadata,
+  buildReleaseDetailPath,
   canDownloadReleaseApks,
   fetchReleaseByTag,
   SIGNING_CERT_SHA256,
@@ -47,6 +48,7 @@ export default async function ReleaseDetailPage({
 
   const { release, latest } = result;
   const isLatest = canDownloadReleaseApks(release.tagName, latest?.tagName);
+  const latestDetailPath = latest ? buildReleaseDetailPath(latest.tagName) : null;
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -99,12 +101,14 @@ export default async function ReleaseDetailPage({
                         You are viewing an archived version ({release.tagName}). Direct APK
                         downloads are disabled for archived releases; only the latest stable
                         version is available to download.{" "}
-                        <Link
-                          href={`/releases/${latest.tagName}`}
-                          className="font-medium text-[var(--accent-primary)] hover:underline"
-                        >
-                          Switch to latest stable ({latest.tagName}) →
-                        </Link>
+                        {latestDetailPath && (
+                          <Link
+                            href={latestDetailPath}
+                            className="font-medium text-[var(--accent-primary)] hover:underline"
+                          >
+                            Switch to latest stable ({latest.tagName}) →
+                          </Link>
+                        )}
                       </div>
                     )}
                   </header>

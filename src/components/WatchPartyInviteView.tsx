@@ -121,7 +121,10 @@ export function WatchPartyInviteView({
               </Link>
             </div>
 
-            {isTransientError && debugDeepLink ? (
+            {isTransientError &&
+            debugDeepLink &&
+            (process.env.NODE_ENV !== "production" ||
+              process.env.NEXT_PUBLIC_SHOW_DEBUG_LINKS === "true") ? (
               <div className="mt-4">
                 <a
                   href={debugDeepLink}
@@ -265,14 +268,17 @@ export function WatchPartyInviteView({
                 </Link>
               </div>
 
-              <div className="mt-4">
-                <a
-                  href={debugDeepLink}
-                  className="font-mono-meta text-xs text-[var(--text-tertiary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:text-[var(--text-secondary)]"
-                >
-                  Open in Laterbox Debug
-                </a>
-              </div>
+              {process.env.NODE_ENV !== "production" ||
+              process.env.NEXT_PUBLIC_SHOW_DEBUG_LINKS === "true" ? (
+                <div className="mt-4">
+                  <a
+                    href={debugDeepLink}
+                    className="font-mono-meta text-xs text-[var(--text-tertiary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:text-[var(--text-secondary)]"
+                  >
+                    Open in Laterbox Debug
+                  </a>
+                </div>
+              ) : null}
 
               {canJoin ? (
                 <div className="surface-recessed mt-6 flex flex-col gap-3 rounded-2xl p-3.5 sm:flex-row sm:items-center sm:justify-between">

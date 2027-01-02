@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { parseInlineMarkdown, type InlineToken } from "./inline-markdown.ts";
 import { ANDROID_MIN_VERSION_LABEL } from "./release-constants.ts";
 
 export { ANDROID_MIN_VERSION_LABEL, SIGNING_CERT_SHA256, SUPPORT_EMAIL } from "./release-constants.ts";
@@ -439,18 +440,56 @@ function capSummaryPoint(text: string): string {
   return `${text.slice(0, MAX_SUMMARY_POINT_CHARS - 1).trimEnd()}…`;
 }
 
+export function stripInlineMarkdown(text: string): string {
+  const parts: string[] = [];
+  let pendingSpace = false;
+  const stack: Array<{ tokens: InlineToken[]; index: number }> = [
+    { tokens: parseInlineMarkdown(text), index: 0 },
+  ];
+
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (frame.index >= frame.tokens.length) {
+      stack.pop();
+      continue;
+    }
+    const token = frame.tokens[frame.index++];
+    if ("children" in token) {
+      stack.push({ tokens: token.children, index: 0 });
+    } else if (token.kind === "code") {
+      if (pendingSpace && parts.length > 0) parts.push(" ");
+      parts.push(token.value);
+      pendingSpace = false;
+    } else {
+      const content = token.value.trim().replace(/\s+/g, " ");
+      if (content) {
+        if ((pendingSpace || /^\s/.test(token.value)) && parts.length > 0) parts.push(" ");
+        parts.push(content);
+        pendingSpace = /\s$/.test(token.value);
+      } else if (token.value) {
+        pendingSpace = true;
+      }
+    }
+  }
+
+  return parts.join("");
+}
+
 export function extractSummaryPoints(markdown: string, maxPoints = 4): string[] {
   const points: string[] = [];
   for (const rawLine of markdown.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
     if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-      const clean = trimmed.slice(2).trim();
+      const clean = stripInlineMarkdown(trimmed.slice(2).trim());
       if (clean) {
         points.push(capSummaryPoint(clean));
       }
     } else if (!trimmed.startsWith("#") && points.length === 0) {
-      points.push(capSummaryPoint(trimmed));
+      const clean = stripInlineMarkdown(trimmed);
+      if (clean) {
+        points.push(capSummaryPoint(clean));
+      }
     }
     if (points.length >= maxPoints) break;
   }
@@ -1178,9 +1217,13 @@ function decodeEntities(input: string): string {
   );
 }
 
-function isValidReleaseTag(tag: string): boolean {
+export function isValidReleaseTag(tag: string): boolean {
   const trimmed = tag.trim();
   return Boolean(trimmed) && trimmed.length <= 128 && !/[\\/\s]|\.\./.test(trimmed);
+}
+
+export function buildReleaseDetailPath(tagName: string): string | null {
+  return isValidReleaseTag(tagName) ? `/releases/${encodeURIComponent(tagName.trim())}` : null;
 }
 
 function isLikelyPrereleaseOrDebugTag(tagName: string): boolean {
@@ -1564,7 +1607,9 @@ function parseReleasesAtomXml(xml: string, repo: string): AtomReleaseEntry[] | n
       : `Laterbox ${releaseInfo.tagName}`;
 
     const updatedMatch = block.match(/<updated\b[^>]*>([\s\S]*?)<\/updated>/i);
-    const publishedAt = updatedMatch ? decodeEntities(updatedMatch[1]).trim() : "";
+    const rawPublishedAt = updatedMatch ? decodeEntities(updatedMatch[1]).trim() : "";
+    const publishedAt =
+      rawPublishedAt && !Number.isNaN(Date.parse(rawPublishedAt)) ? rawPublishedAt : "";
 
     let bodyMarkdown = "";
     const contentMatch = block.match(/<content\b([^>]*)>([\s\S]*?)<\/content>/i);
@@ -2308,7 +2353,7 @@ async function loadReleaseWithFallback(
 export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseResult> {
   const repo = getDistributionRepo();
   const trimmed = rawTag.trim();
-  if (!trimmed || trimmed.length > 128 || /[\\/\s]|\.\./.test(trimmed)) {
+  if (!isValidReleaseTag(trimmed)) {
     return {
       ok: false,
       repo,
@@ -2322,12 +2367,13 @@ export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseRe
     : trimmed.startsWith("v")
       ? trimmed
       : `v${trimmed}`;
-  const exactTag = trimmed.startsWith("V") ? trimmed : normalizedTag;
-  const fallbackTag = exactTag !== normalizedTag ? normalizedTag : null;
+  const fallbackTag = trimmed !== normalizedTag && isValidReleaseTag(normalizedTag)
+    ? normalizedTag
+    : null;
 
   try {
     const [release, latestResult] = await Promise.all([
-      loadReleaseWithFallback(repo, exactTag, fallbackTag),
+      loadReleaseWithFallback(repo, trimmed, fallbackTag),
       fetchLatestRelease(),
     ]);
     return {
@@ -2351,7 +2397,7 @@ function buildChangelogPageFromRawList(
   const releases: LaterboxReleaseSummary[] = [];
   for (const item of rawList) {
     const summary = normalizeGitHubReleaseSummary(item);
-    if (summary) releases.push(summary);
+    if (summary && isValidReleaseTag(summary.tagName)) releases.push(summary);
   }
   releases.sort((a, b) => compareSemverDesc(a.tagName, b.tagName));
 
@@ -2460,7 +2506,7 @@ export async function fetchChangelogPage(
     }
 
     const releases = atomEntries
-      .filter((entry) => !isLikelyPrereleaseOrDebugTag(entry.tagName))
+      .filter((entry) => isValidReleaseTag(entry.tagName) && !isLikelyPrereleaseOrDebugTag(entry.tagName))
       .map(atomEntryToSummary)
       .sort((a, b) => compareSemverDesc(a.tagName, b.tagName))
       .slice(0, safePageSize);
@@ -2486,7 +2532,7 @@ function buildSitemapEntriesFromRawList(
   const entries: SitemapReleaseEntry[] = [];
   for (const item of rawList) {
     const summary = normalizeGitHubReleaseSummary(item);
-    if (summary) {
+    if (summary && isValidReleaseTag(summary.tagName)) {
       entries.push({
         tagName: summary.tagName,
         publishedAt: summary.publishedAt,

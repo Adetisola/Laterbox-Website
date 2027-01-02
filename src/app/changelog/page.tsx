@@ -3,6 +3,7 @@ import Link from "next/link";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import {
+  buildReleaseDetailPath,
   CHANGELOG_PAGE_SIZE,
   canDownloadReleaseApks,
   fetchChangelogPage,
@@ -29,7 +30,12 @@ export default async function ChangelogPage({
     fetchChangelogPage(requestedPage, CHANGELOG_PAGE_SIZE),
   ]);
   const latest = latestResult.ok ? latestResult.latest : null;
-  const releases = pageResult.ok ? pageResult.releases : [];
+  const releases = pageResult.ok
+    ? pageResult.releases.flatMap((release) => {
+        const href = buildReleaseDetailPath(release.tagName);
+        return href ? [{ release, href }] : [];
+      })
+    : [];
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -80,7 +86,7 @@ export default async function ChangelogPage({
           ) : (
             <>
               <div className="mt-8 space-y-5">
-                {releases.map((release) => {
+                {releases.map(({ release, href }) => {
                   const isLatest = canDownloadReleaseApks(release.tagName, latest?.tagName);
                   const latestPrimaryApk = isLatest ? latest?.primaryApk : null;
                   return (
@@ -93,7 +99,7 @@ export default async function ChangelogPage({
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-2.5">
                           <Link
-                            href={`/releases/${release.tagName}`}
+                            href={href}
                             className="font-editorial text-2xl font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-primary)]"
                           >
                             {release.title}
@@ -127,7 +133,7 @@ export default async function ChangelogPage({
 
                       <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-[var(--border-subtle)] pt-4">
                         <Link
-                          href={`/releases/${release.tagName}`}
+                          href={href}
                           className="btn-paper-secondary inline-flex min-h-[40px] items-center px-4 py-2 text-sm font-medium"
                         >
                           Release details &amp; hashes
