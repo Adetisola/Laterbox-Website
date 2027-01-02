@@ -35,9 +35,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const entriesList = await fetchSitemapReleaseEntries(50);
   for (const rel of entriesList) {
+    const parsedDate = rel.publishedAt ? new Date(rel.publishedAt) : null;
     entries.push({
       url: `${baseUrl}/releases/${rel.tagName}`,
-      lastModified: rel.publishedAt ? new Date(rel.publishedAt) : undefined,
+      lastModified:
+        parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : undefined,
       changeFrequency: "monthly",
       priority: 0.6,
     });

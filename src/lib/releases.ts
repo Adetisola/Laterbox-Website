@@ -439,18 +439,34 @@ function capSummaryPoint(text: string): string {
   return `${text.slice(0, MAX_SUMMARY_POINT_CHARS - 1).trimEnd()}…`;
 }
 
+export function stripInlineMarkdown(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/(^|[^\w*])\*([^*]+)\*(?=[^\w*]|$)/g, "$1$2")
+    .replace(/(^|[^\w_])_([^_]+)_(?=[^\w_]|$)/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function extractSummaryPoints(markdown: string, maxPoints = 4): string[] {
   const points: string[] = [];
   for (const rawLine of markdown.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
     if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-      const clean = trimmed.slice(2).trim();
+      const clean = stripInlineMarkdown(trimmed.slice(2).trim());
       if (clean) {
         points.push(capSummaryPoint(clean));
       }
     } else if (!trimmed.startsWith("#") && points.length === 0) {
-      points.push(capSummaryPoint(trimmed));
+      const clean = stripInlineMarkdown(trimmed);
+      if (clean) {
+        points.push(capSummaryPoint(clean));
+      }
     }
     if (points.length >= maxPoints) break;
   }
@@ -1564,7 +1580,9 @@ function parseReleasesAtomXml(xml: string, repo: string): AtomReleaseEntry[] | n
       : `Laterbox ${releaseInfo.tagName}`;
 
     const updatedMatch = block.match(/<updated\b[^>]*>([\s\S]*?)<\/updated>/i);
-    const publishedAt = updatedMatch ? decodeEntities(updatedMatch[1]).trim() : "";
+    const rawPublishedAt = updatedMatch ? decodeEntities(updatedMatch[1]).trim() : "";
+    const publishedAt =
+      rawPublishedAt && !Number.isNaN(Date.parse(rawPublishedAt)) ? rawPublishedAt : "";
 
     let bodyMarkdown = "";
     const contentMatch = block.match(/<content\b([^>]*)>([\s\S]*?)<\/content>/i);

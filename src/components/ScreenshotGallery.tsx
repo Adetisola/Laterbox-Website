@@ -304,6 +304,7 @@ export function ScreenshotGallery({
             return (
               <button
                 key={shot.id}
+                id={`hero-view-tab-${shot.id}`}
                 ref={(el) => {
                   buttonRefs.current[shot.id] = el;
                 }}
@@ -311,6 +312,7 @@ export function ScreenshotGallery({
                 role="tab"
                 tabIndex={active ? 0 : -1}
                 aria-selected={active}
+                aria-controls="hero-view-tabpanel"
                 onClick={() => handleSelect(shot.id)}
                 onKeyDown={(e) => {
                   if (e.key === "ArrowRight") {
@@ -342,7 +344,12 @@ export function ScreenshotGallery({
       </div>
 
       {/* Staged Android Device + Content-Hugging Micro-Chips */}
-      <div className="hero-depth-stage relative mt-8 flex w-full max-w-3xl items-center justify-center py-2">
+      <div
+        id="hero-view-tabpanel"
+        role="tabpanel"
+        aria-labelledby={`hero-view-tab-${selected.id}`}
+        className="hero-depth-stage relative mt-8 flex w-full max-w-3xl items-center justify-center py-2"
+      >
         <div
           aria-hidden="true"
           className="hero-sanctuary-halo pointer-events-none absolute left-1/2 top-1/2 h-[340px] w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-full"
