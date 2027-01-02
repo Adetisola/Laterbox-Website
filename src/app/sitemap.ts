@@ -3,7 +3,6 @@ import {
   buildReleaseDetailPath,
   fetchSitemapReleaseEntries,
   getSiteBaseUrl,
-  isValidReleaseTag,
 } from "../lib/releases.ts";
 
 export const revalidate = 3600;
@@ -40,10 +39,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const entriesList = await fetchSitemapReleaseEntries(50);
   for (const rel of entriesList) {
-    if (!isValidReleaseTag(rel.tagName)) continue;
+    const path = buildReleaseDetailPath(rel.tagName);
+    if (!path) continue;
     const parsedDate = rel.publishedAt ? new Date(rel.publishedAt) : null;
     entries.push({
-      url: `${baseUrl}${buildReleaseDetailPath(rel.tagName)}`,
+      url: `${baseUrl}${path}`,
       lastModified:
         parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : undefined,
       changeFrequency: "monthly",

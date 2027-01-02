@@ -1222,8 +1222,8 @@ export function isValidReleaseTag(tag: string): boolean {
   return Boolean(trimmed) && trimmed.length <= 128 && !/[\\/\s]|\.\./.test(trimmed);
 }
 
-export function buildReleaseDetailPath(tagName: string): string {
-  return `/releases/${encodeURIComponent(tagName.trim())}`;
+export function buildReleaseDetailPath(tagName: string): string | null {
+  return isValidReleaseTag(tagName) ? `/releases/${encodeURIComponent(tagName.trim())}` : null;
 }
 
 function isLikelyPrereleaseOrDebugTag(tagName: string): boolean {
@@ -2367,12 +2367,13 @@ export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseRe
     : trimmed.startsWith("v")
       ? trimmed
       : `v${trimmed}`;
-  const exactTag = trimmed.startsWith("V") ? trimmed : normalizedTag;
-  const fallbackTag = exactTag !== normalizedTag ? normalizedTag : null;
+  const fallbackTag = trimmed !== normalizedTag && isValidReleaseTag(normalizedTag)
+    ? normalizedTag
+    : null;
 
   try {
     const [release, latestResult] = await Promise.all([
-      loadReleaseWithFallback(repo, exactTag, fallbackTag),
+      loadReleaseWithFallback(repo, trimmed, fallbackTag),
       fetchLatestRelease(),
     ]);
     return {
@@ -2396,7 +2397,7 @@ function buildChangelogPageFromRawList(
   const releases: LaterboxReleaseSummary[] = [];
   for (const item of rawList) {
     const summary = normalizeGitHubReleaseSummary(item);
-    if (summary) releases.push(summary);
+    if (summary && isValidReleaseTag(summary.tagName)) releases.push(summary);
   }
   releases.sort((a, b) => compareSemverDesc(a.tagName, b.tagName));
 
@@ -2505,7 +2506,7 @@ export async function fetchChangelogPage(
     }
 
     const releases = atomEntries
-      .filter((entry) => !isLikelyPrereleaseOrDebugTag(entry.tagName))
+      .filter((entry) => isValidReleaseTag(entry.tagName) && !isLikelyPrereleaseOrDebugTag(entry.tagName))
       .map(atomEntryToSummary)
       .sort((a, b) => compareSemverDesc(a.tagName, b.tagName))
       .slice(0, safePageSize);

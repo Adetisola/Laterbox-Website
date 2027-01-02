@@ -59,7 +59,9 @@ function renderInlineTokens(
             ? getInlineTokensPlainText(token.children)
             : renderInlineTokens(token.children, false, depth + 1);
         const link = allowLinks ? getSafeInlineLink(token.destination) : null;
-        const hasVisibleLabel = getInlineTokensPlainText(token.children).trim().length > 0;
+        const hasVisibleLabel = getInlineTokensPlainText(token.children)
+          .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+          .trim().length > 0;
         return link && hasVisibleLabel ? (
           <a
             key={index}

@@ -17,6 +17,8 @@ import {
   __setCacheLoaderWrapperForTest,
   buildReleaseDetailPath,
   extractSummaryPoints,
+  fetchChangelogPage,
+  fetchReleaseByTag,
   fetchSitemapReleaseEntries,
   getDistributionRepo,
   getSiteBaseUrl,
@@ -317,10 +319,6 @@ test("deeply nested inline markdown caps depth and renders without stack overflo
       input: " ~~a".repeat(2000) + "deep" + "a~~ ".repeat(2000),
       expected: "a".repeat(2000) + "deep" + "a".repeat(2000),
     },
-    {
-      input: "[".repeat(2000) + "deep" + "](/installing)".repeat(2000),
-      expected: "deep",
-    },
   ];
   for (const { input, expected } of cases) {
     const tokens = parseInlineMarkdown(input);
@@ -330,6 +328,104 @@ test("deeply nested inline markdown caps depth and renders without stack overflo
     assert.equal(getInlineTokensPlainText(tokens).replace(/\s+/g, ""), expected);
     const html = renderToStaticMarkup(React.createElement(ReleaseNotesMarkdown, { markdown: input }));
     assert.ok(html.includes("deep"));
+  }
+});
+
+test("rule-of-3 emphasis matching stays fast as literal brackets close", () => {
+  const input = "[".repeat(10000) + " **a".repeat(10000) + "a*x]".repeat(10000);
+  const start = performance.now();
+  const tokens = parseInlineMarkdown(input);
+  const elapsedMs = performance.now() - start;
+
+  assert.ok(getInlineTokensPlainText(tokens).endsWith("x]"));
+  assert.ok(elapsedMs < 150, `Parsing ${input.length} characters took ${elapsedMs.toFixed(1)}ms`);
+});
+
+test("backtick lookup stays fast across many distinct unmatched run widths", () => {
+  const input = Array.from({ length: 1024 }, (_, index) => "`".repeat(index + 1)).join("x");
+  const start = performance.now();
+  const tokens = parseInlineMarkdown(input);
+  const elapsedMs = performance.now() - start;
+
+  assert.deepEqual(tokens, [{ kind: "text", value: input }]);
+  assert.ok(elapsedMs < 150, `Parsing ${input.length} characters took ${elapsedMs.toFixed(1)}ms`);
+
+  // The escaped first backtick leaves a shorter opening run. Closing runs
+  // inside code spans are still read literally, including after a backslash.
+  assert.deepEqual(parseInlineMarkdown("\\``code\\`"), [
+    { kind: "text", value: "`" },
+    { kind: "code", value: "code\\" },
+  ]);
+});
+
+test("CommonMark flanking handles punctuation and symbols around emphasis", () => {
+  const ReleaseNotesMarkdown = loadReleaseNotesMarkdownComponent();
+  for (const [markdown, expected] of [
+    ["*note**: details", "<em>note</em>*: details"],
+    ["(*note**: details)", "(<em>note</em>*: details)"],
+    ["(*beta** release)", "(<em>beta</em>* release)"],
+    ['"*quote**"', "&quot;<em>quote</em>*&quot;"],
+    ["(*emoji**😀)", "(<em>emoji</em>*😀)"],
+  ]) {
+    const html = renderToStaticMarkup(React.createElement(ReleaseNotesMarkdown, { markdown }));
+    assert.ok(html.includes(expected), html);
+  }
+  assert.equal(stripInlineMarkdown("😀_text_😀"), "😀text😀");
+});
+
+test("emphasis crosses literal brackets and stays scoped to committed link labels", () => {
+  const text = "Handle unmatched [ in regexes";
+  assert.deepEqual(parseInlineMarkdown(`**${text}**`), [
+    { kind: "strong", children: [{ kind: "text", value: text }] },
+  ]);
+  assert.equal(stripInlineMarkdown(`**${text}**`), text);
+
+  assert.deepEqual(parseInlineMarkdown("[*guide](/installing)* notes"), [
+    { kind: "link", destination: "/installing", children: [{ kind: "text", value: "*guide" }] },
+    { kind: "text", value: "* notes" },
+  ]);
+  assert.deepEqual(parseInlineMarkdown("**[guide](/installing)**"), [
+    {
+      kind: "strong",
+      children: [
+        { kind: "link", destination: "/installing", children: [{ kind: "text", value: "guide" }] },
+      ],
+    },
+  ]);
+  assert.deepEqual(parseInlineMarkdown("*[guide*](/installing)"), [
+    { kind: "text", value: "*" },
+    { kind: "link", destination: "/installing", children: [{ kind: "text", value: "guide*" }] },
+  ]);
+});
+
+test("nested link syntax keeps only the innermost link and preserves enclosing brackets", () => {
+  const input = "[[Install guide](/installing)](/changelog) [next](/next)";
+  assert.deepEqual(parseInlineMarkdown(input), [
+    { kind: "text", value: "[" },
+    { kind: "link", destination: "/installing", children: [{ kind: "text", value: "Install guide" }] },
+    { kind: "text", value: "](/changelog) " },
+    { kind: "link", destination: "/next", children: [{ kind: "text", value: "next" }] },
+  ]);
+  const deeplyNested = "[".repeat(2000) + "deep" + "](/installing)".repeat(2000);
+  assert.equal(measureMaxInlineDepth(parseInlineMarkdown(deeplyNested)), 1);
+  assert.equal(stripInlineMarkdown(deeplyNested), "[".repeat(1999) + "deep" + "](/installing)".repeat(1999));
+});
+
+test("escaped ASCII punctuation in a link destination is decoded before rendering", () => {
+  const ReleaseNotesMarkdown = loadReleaseNotesMarkdownComponent();
+  for (const [markdown, href] of [
+    [String.raw`[guide](/installing/Android\(TV\))`, "/installing/Android(TV)"],
+    [String.raw`[guide](/docs/a\)b\#section)`, "/docs/a)b#section"],
+    [String.raw`[guide](/docs/a\(b)`, "/docs/a(b"],
+  ]) {
+    const html = renderToStaticMarkup(React.createElement(ReleaseNotesMarkdown, { markdown }));
+    assert.ok(html.includes(`<a href="${href}"`), html);
+    assert.equal(stripInlineMarkdown(markdown), "guide");
+  }
+
+  for (const markdown of [String.raw`[guide](/\evil.com)`, String.raw`[guide](/\\evil.com)`]) {
+    const html = renderToStaticMarkup(React.createElement(ReleaseNotesMarkdown, { markdown }));
+    assert.ok(!html.includes("<a "), html);
   }
 });
 
@@ -395,22 +491,24 @@ test("getSafeInlineLink rejects ASCII C0 control characters and DEL", () => {
   }
 });
 
-test("ReleaseNotesMarkdown does not emit focusable anchors for empty or whitespace-only labels", () => {
+test("ReleaseNotesMarkdown suppresses focusable anchors for visually blank labels", () => {
   const ReleaseNotesMarkdown = loadReleaseNotesMarkdownComponent();
   for (const md of [
     "[](/installing)",
     "[   ](/installing)",
     "[` `](/installing)",
     "[**` `**](/installing)",
+    "[\u200B](/installing)",
+    "[\u034F \u115F\uFE0F\u{E0100}](/installing)",
   ]) {
     const html = renderToStaticMarkup(React.createElement(ReleaseNotesMarkdown, { markdown: md }));
     assert.ok(!html.includes("<a "), `expected no <a> for ${JSON.stringify(md)}, got: ${html}`);
   }
   const validHtml = renderToStaticMarkup(
-    React.createElement(ReleaseNotesMarkdown, { markdown: "[guide](/installing)" })
+    React.createElement(ReleaseNotesMarkdown, { markdown: "[gui\u200Bde](/installing)" })
   );
   assert.ok(validHtml.includes('<a href="/installing"'));
-  assert.ok(validHtml.includes(">guide</a>"));
+  assert.ok(validHtml.includes(">gui\u200Bde</a>"));
 });
 
 test("sitemap filters invalid release tags matching fetchReleaseByTag and encodes valid tags", async (t) => {
@@ -466,4 +564,83 @@ test("sitemap filters invalid release tags matching fetchReleaseByTag and encode
     `${baseUrl}/releases/v1.2.3%23stable`,
     `${baseUrl}/releases/v1.2.3%26stable`,
   ]);
+});
+
+function makeAuditRelease(tag: string) {
+  const repo = getDistributionRepo();
+  return {
+    tag_name: tag,
+    published_at: "2026-12-26T00:52:03Z",
+    assets: [{
+      name: "Laterbox-Universal.apk",
+      size: 1024,
+      digest: "sha256:" + "a".repeat(64),
+      browser_download_url: `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/Laterbox-Universal.apk`,
+    }],
+  };
+}
+
+test("bare release tags resolve exactly before trying a v prefix on upstream 404", async (t) => {
+  __resetReleaseFallbackCachesForTest();
+  __setCacheLoaderWrapperForTest((loader) => loader);
+  t.after(__resetReleaseFallbackCachesForTest);
+  const tagRequests: string[] = [];
+  const baseUrl = `https://api.github.com/repos/${getDistributionRepo()}/releases`;
+
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url === `${baseUrl}/latest`) return Response.json(makeAuditRelease("v1.2.3"));
+    assert.ok(url.startsWith(`${baseUrl}/tags/`), url);
+    const tag = url.slice(`${baseUrl}/tags/`.length);
+    tagRequests.push(tag);
+    if (tag === "1.2.4") return new Response(null, { status: 404 });
+    if (tag === "1.2.5") return Response.json({ ...makeAuditRelease(tag), draft: true });
+    return Response.json(makeAuditRelease(tag));
+  });
+
+  const exact = await fetchReleaseByTag("1.2.3");
+  assert.ok(exact.ok);
+  assert.equal(exact.release.tagName, "1.2.3");
+
+  const fallback = await fetchReleaseByTag("1.2.4");
+  assert.ok(fallback.ok);
+  assert.equal(fallback.release.tagName, "v1.2.4");
+
+  const draft = await fetchReleaseByTag("1.2.5");
+  assert.ok(!draft.ok);
+  assert.equal(draft.kind, "not_found");
+  assert.deepEqual(tagRequests, ["1.2.3", "1.2.4", "v1.2.4", "1.2.5"]);
+});
+
+test("changelog omits releases whose tags cannot be opened by the detail route", async (t) => {
+  __resetReleaseFallbackCachesForTest();
+  __setCacheLoaderWrapperForTest((loader) => loader);
+  t.after(__resetReleaseFallbackCachesForTest);
+  const invalidTag = "android/v1.2.3";
+  const validTag = "1.2.3";
+  const repo = getDistributionRepo();
+  let useAtom = false;
+
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url === `https://github.com/${repo}/releases.atom`) {
+      const entries = [invalidTag, validTag].map((tag) =>
+        `<entry><link rel="alternate" href="https://github.com/${repo}/releases/tag/${encodeURIComponent(tag)}"/></entry>`
+      );
+      return new Response(`<feed>${entries.join("")}</feed>`);
+    }
+    assert.ok(url.startsWith(`https://api.github.com/repos/${repo}/releases?per_page=`), url);
+    if (useAtom) return new Response(null, { status: 429 });
+    return Response.json([makeAuditRelease(invalidTag), makeAuditRelease(validTag)]);
+  });
+
+  assert.equal(buildReleaseDetailPath(invalidTag), null);
+  const primary = await fetchChangelogPage(1, 2);
+  assert.ok(primary.ok);
+  assert.deepEqual(primary.releases.map((release) => buildReleaseDetailPath(release.tagName)), [
+    "/releases/1.2.3",
+  ]);
+
+  useAtom = true;
+  const fallback = await fetchChangelogPage(1, 3);
+  assert.ok(fallback.ok);
+  assert.deepEqual(fallback.releases.map((release) => release.tagName), [validTag]);
 });

@@ -9,23 +9,27 @@ export type InlineToken =
   | { kind: "link"; destination: string; children: InlineToken[] };
 
 interface BracketOpener {
-  id: number;
   tokenIndex: number;
-  bottoms: Map<string, number> | null;
+  active: boolean;
 }
 
-interface EmphasisOpener {
-  id: number;
+interface EmphasisDelimiter {
+  kind: "delimiter";
   marker: EmphasisMarker;
   width: number;
-  originalWidth: number;
   canOpen: boolean;
   canClose: boolean;
+}
+
+type UnresolvedToken = InlineToken | EmphasisDelimiter;
+
+interface EmphasisOpener {
   tokenIndex: number;
+  width: number;
 }
 
 const WHITESPACE = /\s/;
-const WORD_CHARACTER = new RegExp("[\\p{L}\\p{N}_]", "u");
+const PUNCT = /[\p{P}\p{S}]/u;
 
 function isAsciiPunctuation(code: number): boolean {
   return (
@@ -42,18 +46,31 @@ function runEnd(source: string, start: number): number {
   return end;
 }
 
-function readCodeSpan(source: string, start: number, width: number) {
-  let close = source.indexOf("`", start);
-  while (close !== -1) {
-    const end = runEnd(source, close);
-    if (end - close === width) {
-      const content = source.slice(start, close);
-      const trimPadding = content.startsWith(" ") && content.endsWith(" ") && /[^ ]/.test(content);
-      return { end, value: trimPadding ? content.slice(1, -1) : content };
+function createCodeSpanReader(source: string) {
+  const runsByWidth = new Map<number, { starts: number[]; cursor: number }>();
+  for (let start = source.indexOf("`"); start !== -1;) {
+    const end = runEnd(source, start);
+    const width = end - start;
+    let runs = runsByWidth.get(width);
+    if (!runs) {
+      runs = { starts: [], cursor: 0 };
+      runsByWidth.set(width, runs);
     }
-    close = source.indexOf("`", end);
+    runs.starts.push(start);
+    start = source.indexOf("`", end);
   }
-  return null;
+
+  return function readCodeSpan(start: number, width: number) {
+    const runs = runsByWidth.get(width);
+    if (!runs) return null;
+    while (runs.starts[runs.cursor] < start) runs.cursor++;
+    const close = runs.starts[runs.cursor];
+    if (close === undefined) return null;
+
+    const content = source.slice(start, close);
+    const trimPadding = content.startsWith(" ") && content.endsWith(" ") && /[^ ]/.test(content);
+    return { end: close + width, value: trimPadding ? content.slice(1, -1) : content };
+  };
 }
 
 function createLinkDestinationReader(source: string) {
@@ -70,6 +87,10 @@ function createLinkDestinationReader(source: string) {
       while (cursor < source.length) {
         const char = source[cursor];
         if (WHITESPACE.test(char)) break;
+        if (char === "\\" && isAsciiPunctuation(source.charCodeAt(cursor + 1))) {
+          cursor += 2;
+          continue;
+        }
         if (char === "(") {
           parenStack.push(cursor);
         } else if (char === ")" && parenStack.length > 0) {
@@ -82,7 +103,10 @@ function createLinkDestinationReader(source: string) {
 
     const closeIndex = matchingClose.get(openParen);
     if (closeIndex === undefined) return null;
-    return { end: closeIndex + 1, value: source.slice(start, closeIndex) };
+    const value = source.slice(start, closeIndex).replace(/\\(.)/gu, (escape, char: string) =>
+      isAsciiPunctuation(char.charCodeAt(0)) ? char : escape
+    );
+    return { end: closeIndex + 1, value };
   };
 }
 
@@ -165,59 +189,88 @@ export function getInlineTokensPlainText(tokens: InlineToken[]): string {
   return parts.join("");
 }
 
-export function parseInlineMarkdown(source: string): InlineToken[] {
+function resolveEmphasis(unresolved: UnresolvedToken[]): InlineToken[] {
   const tokens: InlineToken[] = [];
-  // Keep openers as literal text until a matching closer can wrap their contents.
-  const bracketStack: BracketOpener[] = [];
-  const emStacks: Record<EmphasisMarker, EmphasisOpener[]> = {
-    "*": [],
-    "_": [],
-    "~": [],
+  const buckets: Record<EmphasisMarker, EmphasisOpener[][]> = {
+    "*": Array.from({ length: 6 }, () => []),
+    "_": Array.from({ length: 6 }, () => []),
+    "~": [[]],
   };
-  const rootBottoms = new Map<string, number>();
-  const unmatchedCodeWidths = new Set<number>();
+  const allBuckets = [...buckets["*"], ...buckets["_"], ...buckets["~"]];
+
+  for (const token of unresolved) {
+    if (token.kind !== "delimiter") {
+      tokens.push(token);
+      continue;
+    }
+
+    const { marker, width, canOpen, canClose } = token;
+    const markerBuckets = buckets[marker];
+    const remainder = width % 3;
+    let remainingWidth = width;
+
+    // A closing run can finish multiple nested spans, as in **bold *italic***.
+    while (canClose && remainingWidth > 0) {
+      let opener: EmphasisOpener | undefined;
+      let openerBucket: EmphasisOpener[] | undefined;
+      for (const [index, bucket] of markerBuckets.entries()) {
+        // Buckets 3–5 hold openers that can also close. The modulo uses the
+        // original run width, even when part of either run has been consumed.
+        if (
+          marker !== "~" &&
+          (index >= 3 || canOpen) &&
+          remainder !== 0 &&
+          (index % 3 + remainder) % 3 === 0
+        ) {
+          continue;
+        }
+        const candidate = bucket.at(-1);
+        if (candidate && (!opener || candidate.tokenIndex > opener.tokenIndex)) {
+          opener = candidate;
+          openerBucket = bucket;
+        }
+      }
+      if (!opener || !openerBucket) break;
+
+      const children = tokens.splice(opener.tokenIndex + 1);
+      const used = Math.min(opener.width, remainingWidth);
+      remainingWidth -= used;
+      opener.width -= used;
+      for (const bucket of allBuckets) {
+        while (bucket.length > 0 && bucket.at(-1)!.tokenIndex > opener.tokenIndex) {
+          bucket.pop();
+        }
+      }
+      if (opener.width > 0) {
+        tokens[opener.tokenIndex] = { kind: "text", value: marker.repeat(opener.width) };
+      } else {
+        openerBucket.pop();
+        tokens.pop();
+      }
+      tokens.push(wrapFormatting(used, marker, children));
+    }
+
+    if (remainingWidth > 0) {
+      if (canOpen) {
+        const bucket = marker === "~" ? 0 : (canClose ? 3 : 0) + remainder;
+        markerBuckets[bucket].push({ tokenIndex: tokens.length, width: remainingWidth });
+      }
+      tokens.push({ kind: "text", value: marker.repeat(remainingWidth) });
+    }
+  }
+
+  return tokens;
+}
+
+export function parseInlineMarkdown(source: string): InlineToken[] {
+  const tokens: UnresolvedToken[] = [];
+  const bracketStack: BracketOpener[] = [];
   const readLinkDestination = createLinkDestinationReader(source);
-  let nextOpenerId = 1;
+  let readCodeSpan: ReturnType<typeof createCodeSpanReader> | undefined;
   let textStart = 0;
 
-  function activeOpenerTokenIndex(): number {
-    let maxIndex = bracketStack.length > 0 ? bracketStack[bracketStack.length - 1].tokenIndex : -1;
-    for (const marker of ["*", "_", "~"] as const) {
-      const stack = emStacks[marker];
-      if (stack.length > 0) {
-        const idx = stack[stack.length - 1].tokenIndex;
-        if (idx > maxIndex) maxIndex = idx;
-      }
-    }
-    return maxIndex;
-  }
-
-  function appendText(value: string) {
-    if (!value) return;
-    const prev = tokens[tokens.length - 1];
-    if (prev && prev.kind === "text" && tokens.length - 1 > activeOpenerTokenIndex()) {
-      prev.value += value;
-    } else {
-      tokens.push({ kind: "text", value });
-    }
-  }
-
   function flushText(end: number) {
-    if (end > textStart) appendText(source.slice(textStart, end));
-  }
-
-  function popOpenersAfter(id: number, includeBrackets: boolean) {
-    if (includeBrackets) {
-      while (bracketStack.length > 0 && bracketStack[bracketStack.length - 1].id > id) {
-        bracketStack.pop();
-      }
-    }
-    for (const marker of ["*", "_", "~"] as const) {
-      const stack = emStacks[marker];
-      while (stack.length > 0 && stack[stack.length - 1].id > id) {
-        stack.pop();
-      }
-    }
+    if (end > textStart) tokens.push({ kind: "text", value: source.slice(textStart, end) });
   }
 
   for (let cursor = 0; cursor < source.length;) {
@@ -225,26 +278,20 @@ export function parseInlineMarkdown(source: string): InlineToken[] {
 
     if (marker === "`") {
       const end = runEnd(source, cursor);
-      const width = end - cursor;
-      const code = unmatchedCodeWidths.has(width) ? null : readCodeSpan(source, end, width);
+      readCodeSpan ??= createCodeSpanReader(source);
+      const code = readCodeSpan(end, end - cursor);
       if (code) {
         flushText(cursor);
         tokens.push({ kind: "code", value: code.value });
         textStart = code.end;
-      } else {
-        unmatchedCodeWidths.add(width);
       }
       cursor = code?.end ?? end;
       continue;
     }
 
-    if (
-      marker === "\\" &&
-      cursor + 1 < source.length &&
-      isAsciiPunctuation(source.charCodeAt(cursor + 1))
-    ) {
+    if (marker === "\\" && isAsciiPunctuation(source.charCodeAt(cursor + 1))) {
       flushText(cursor);
-      appendText(source[cursor + 1]);
+      tokens.push({ kind: "text", value: source[cursor + 1] });
       cursor += 2;
       textStart = cursor;
       continue;
@@ -252,111 +299,45 @@ export function parseInlineMarkdown(source: string): InlineToken[] {
 
     if (marker === "[") {
       flushText(cursor);
-      bracketStack.push({
-        id: nextOpenerId++,
-        tokenIndex: tokens.length,
-        bottoms: null,
-      });
+      bracketStack.push({ tokenIndex: tokens.length, active: true });
       tokens.push({ kind: "text", value: "[" });
       textStart = cursor + 1;
     } else if (marker === "]") {
-      if (bracketStack.length > 0) {
-        const bracket = bracketStack[bracketStack.length - 1];
-        const destination = source[cursor + 1] === "("
-          ? readLinkDestination(cursor + 2)
-          : null;
-        if (destination) {
-          flushText(cursor);
-          bracketStack.pop();
-          const children = tokens.splice(bracket.tokenIndex + 1);
-          tokens.pop();
-          tokens.push({ kind: "link", destination: destination.value, children });
-          popOpenersAfter(bracket.id, true);
-          cursor = textStart = destination.end;
-          continue;
+      const bracket = bracketStack.pop();
+      const destination = bracket?.active && source[cursor + 1] === "("
+        ? readLinkDestination(cursor + 2)
+        : null;
+      if (bracket && destination) {
+        flushText(cursor);
+        // Resolve delimiters in the committed label independently of the rest
+        // of the line. Literal brackets leave delimiters in the outer sequence.
+        const children = resolveEmphasis(tokens.splice(bracket.tokenIndex + 1));
+        tokens[bracket.tokenIndex] = { kind: "link", destination: destination.value, children };
+        for (let i = bracketStack.length - 1; i >= 0 && bracketStack[i].active; i--) {
+          bracketStack[i].active = false;
         }
-        bracketStack.pop();
+        cursor = textStart = destination.end;
+        continue;
       }
     } else if (marker === "*" || marker === "_" || marker === "~") {
       const end = runEnd(source, cursor);
-      const originalWidth = end - cursor;
-      if (marker === "~" ? originalWidth === 2 : originalWidth <= 3) {
-        const before = source[cursor - 1] ?? " ";
-        const after = source[end] ?? " ";
-        const canOpen = !WHITESPACE.test(after) && (marker !== "_" || !WORD_CHARACTER.test(before));
-        const canClose = !WHITESPACE.test(before) && (marker !== "_" || !WORD_CHARACTER.test(after));
-        const stack = emStacks[marker];
-        const bottomKey = `${marker}:${canOpen ? 1 : 0}:${originalWidth % 3}`;
-
-        // A closing run can finish multiple nested spans, as in **bold *italic***.
-        while (canClose && cursor < end) {
-          const topBracket = bracketStack.length > 0 ? bracketStack[bracketStack.length - 1] : null;
-          const minId = topBracket ? topBracket.id : 0;
-          const scopeBottoms = topBracket ? topBracket.bottoms : rootBottoms;
-          const bottomId = scopeBottoms?.get(bottomKey) ?? 0;
-          const stopId = minId > bottomId ? minId : bottomId;
-
-          let matchIndex = -1;
-          for (let i = stack.length - 1; i >= 0; i--) {
-            const opener = stack[i];
-            if (opener.id <= stopId) break;
-            if (
-              marker !== "~" &&
-              ((opener.canOpen && opener.canClose) || (canOpen && canClose)) &&
-              (opener.originalWidth + originalWidth) % 3 === 0 &&
-              (opener.originalWidth % 3 !== 0 || originalWidth % 3 !== 0)
-            ) {
-              continue;
-            }
-            matchIndex = i;
-            break;
-          }
-
-          if (matchIndex === -1) {
-            if (stack.length > 0) {
-              const targetBottoms = topBracket
-                ? (topBracket.bottoms ??= new Map<string, number>())
-                : rootBottoms;
-              const prevBottom = targetBottoms.get(bottomKey) ?? 0;
-              const topId = stack[stack.length - 1].id;
-              if (topId > prevBottom) {
-                targetBottoms.set(bottomKey, topId);
-              }
-            }
-            break;
-          }
-
-          const opener = stack[matchIndex];
-          const used = Math.min(opener.width, end - cursor);
-
+      const width = end - cursor;
+      if (marker === "~" ? width === 2 : width <= 3) {
+        // Include the complete code point on either side of the delimiter run.
+        const precedingPair = source.codePointAt(cursor - 2) ?? 0;
+        const before = precedingPair > 0xffff ? String.fromCodePoint(precedingPair) : source[cursor - 1] ?? " ";
+        const after = String.fromCodePoint(source.codePointAt(end) ?? 32);
+        const wsBefore = WHITESPACE.test(before);
+        const wsAfter = WHITESPACE.test(after);
+        const punctBefore = PUNCT.test(before);
+        const punctAfter = PUNCT.test(after);
+        const leftFlanking = !wsAfter && (!punctAfter || wsBefore || punctBefore);
+        const rightFlanking = !wsBefore && (!punctBefore || wsAfter || punctAfter);
+        const canOpen = leftFlanking && (marker !== "_" || !rightFlanking || punctBefore);
+        const canClose = rightFlanking && (marker !== "_" || !leftFlanking || punctAfter);
+        if (canOpen || canClose) {
           flushText(cursor);
-          const children = tokens.splice(opener.tokenIndex + 1);
-          opener.width -= used;
-          tokens[opener.tokenIndex] = { kind: "text", value: marker.repeat(opener.width) };
-          stack.length = matchIndex + 1;
-          popOpenersAfter(opener.id, false);
-          if (opener.width === 0) {
-            stack.pop();
-            tokens.pop();
-          }
-          tokens.push(wrapFormatting(used, marker, children));
-          cursor += used;
-          textStart = cursor;
-        }
-
-        if (canOpen && cursor < end) {
-          flushText(cursor);
-          const width = end - cursor;
-          stack.push({
-            id: nextOpenerId++,
-            marker,
-            width,
-            originalWidth,
-            canOpen,
-            canClose,
-            tokenIndex: tokens.length,
-          });
-          tokens.push({ kind: "text", value: source.slice(cursor, end) });
+          tokens.push({ kind: "delimiter", marker, width, canOpen, canClose });
           textStart = end;
         }
       }
@@ -367,7 +348,7 @@ export function parseInlineMarkdown(source: string): InlineToken[] {
   }
 
   flushText(source.length);
-  return normalizeInlineTokens(tokens, MAX_INLINE_NESTING_DEPTH);
+  return normalizeInlineTokens(resolveEmphasis(tokens), MAX_INLINE_NESTING_DEPTH);
 }
 
 export function getSafeInlineLink(destination: string): { href: string; external: boolean } | null {
