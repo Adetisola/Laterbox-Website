@@ -1,11 +1,21 @@
 import React from "react";
-import { getSafeInlineLink, parseInlineMarkdown, type InlineToken } from "../lib/inline-markdown.ts";
+import {
+  getInlineTokensPlainText,
+  getSafeInlineLink,
+  MAX_INLINE_NESTING_DEPTH,
+  parseInlineMarkdown,
+  type InlineToken,
+} from "../lib/inline-markdown.ts";
 
 interface ReleaseNotesMarkdownProps {
   markdown: string;
 }
 
-function renderInlineTokens(tokens: InlineToken[], allowLinks = true): React.ReactNode {
+function renderInlineTokens(
+  tokens: InlineToken[],
+  allowLinks = true,
+  depth = 0
+): React.ReactNode {
   return tokens.map((token, index) => {
     switch (token.kind) {
       case "text":
@@ -22,17 +32,35 @@ function renderInlineTokens(tokens: InlineToken[], allowLinks = true): React.Rea
       case "strong":
         return (
           <strong key={index} className="font-semibold text-[var(--text-primary)]">
-            {renderInlineTokens(token.children, allowLinks)}
+            {depth >= MAX_INLINE_NESTING_DEPTH
+              ? getInlineTokensPlainText(token.children)
+              : renderInlineTokens(token.children, allowLinks, depth + 1)}
           </strong>
         );
       case "em":
-        return <em key={index}>{renderInlineTokens(token.children, allowLinks)}</em>;
+        return (
+          <em key={index}>
+            {depth >= MAX_INLINE_NESTING_DEPTH
+              ? getInlineTokensPlainText(token.children)
+              : renderInlineTokens(token.children, allowLinks, depth + 1)}
+          </em>
+        );
       case "del":
-        return <del key={index}>{renderInlineTokens(token.children, allowLinks)}</del>;
+        return (
+          <del key={index}>
+            {depth >= MAX_INLINE_NESTING_DEPTH
+              ? getInlineTokensPlainText(token.children)
+              : renderInlineTokens(token.children, allowLinks, depth + 1)}
+          </del>
+        );
       case "link": {
-        const label = renderInlineTokens(token.children, false);
+        const label =
+          depth >= MAX_INLINE_NESTING_DEPTH
+            ? getInlineTokensPlainText(token.children)
+            : renderInlineTokens(token.children, false, depth + 1);
         const link = allowLinks ? getSafeInlineLink(token.destination) : null;
-        return link ? (
+        const hasVisibleLabel = getInlineTokensPlainText(token.children).trim().length > 0;
+        return link && hasVisibleLabel ? (
           <a
             key={index}
             href={link.href}

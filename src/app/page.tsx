@@ -9,6 +9,7 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import {
   ANDROID_MIN_VERSION_LABEL,
+  buildReleaseDetailPath,
   fetchLatestRelease,
   SIGNING_CERT_SHA256,
 } from "@/lib/releases";
@@ -98,7 +99,7 @@ export default async function HomePage() {
           </span>
           <span aria-hidden="true" className="text-[var(--border-strong)]">·</span>
           <Link
-            href={`/releases/${latest.tagName}`}
+            href={buildReleaseDetailPath(latest.tagName)}
             className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-primary)]"
           >
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)]" aria-hidden="true" />
@@ -288,7 +289,7 @@ export default async function HomePage() {
                     </a>
                   )}
                   <Link
-                    href={`/releases/${latest.tagName}`}
+                    href={buildReleaseDetailPath(latest.tagName)}
                     className="btn-paper-secondary inline-flex min-h-[44px] items-center px-5 py-2.5 text-sm font-medium"
                   >
                     Read release notes &amp; hashes

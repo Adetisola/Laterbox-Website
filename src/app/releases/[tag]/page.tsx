@@ -9,6 +9,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import {
   ANDROID_MIN_VERSION_LABEL,
   buildReleaseDetailMetadata,
+  buildReleaseDetailPath,
   canDownloadReleaseApks,
   fetchReleaseByTag,
   SIGNING_CERT_SHA256,
@@ -100,7 +101,7 @@ export default async function ReleaseDetailPage({
                         downloads are disabled for archived releases; only the latest stable
                         version is available to download.{" "}
                         <Link
-                          href={`/releases/${latest.tagName}`}
+                          href={buildReleaseDetailPath(latest.tagName)}
                           className="font-medium text-[var(--accent-primary)] hover:underline"
                         >
                           Switch to latest stable ({latest.tagName}) →

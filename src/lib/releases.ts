@@ -443,29 +443,35 @@ function capSummaryPoint(text: string): string {
 export function stripInlineMarkdown(text: string): string {
   const parts: string[] = [];
   let pendingSpace = false;
+  const stack: Array<{ tokens: InlineToken[]; index: number }> = [
+    { tokens: parseInlineMarkdown(text), index: 0 },
+  ];
 
-  function append(tokens: InlineToken[]) {
-    for (const token of tokens) {
-      if ("children" in token) {
-        append(token.children);
-      } else if (token.kind === "code") {
-        if (pendingSpace && parts.length > 0) parts.push(" ");
-        parts.push(token.value);
-        pendingSpace = false;
-      } else {
-        const content = token.value.trim().replace(/\s+/g, " ");
-        if (content) {
-          if ((pendingSpace || /^\s/.test(token.value)) && parts.length > 0) parts.push(" ");
-          parts.push(content);
-          pendingSpace = /\s$/.test(token.value);
-        } else if (token.value) {
-          pendingSpace = true;
-        }
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (frame.index >= frame.tokens.length) {
+      stack.pop();
+      continue;
+    }
+    const token = frame.tokens[frame.index++];
+    if ("children" in token) {
+      stack.push({ tokens: token.children, index: 0 });
+    } else if (token.kind === "code") {
+      if (pendingSpace && parts.length > 0) parts.push(" ");
+      parts.push(token.value);
+      pendingSpace = false;
+    } else {
+      const content = token.value.trim().replace(/\s+/g, " ");
+      if (content) {
+        if ((pendingSpace || /^\s/.test(token.value)) && parts.length > 0) parts.push(" ");
+        parts.push(content);
+        pendingSpace = /\s$/.test(token.value);
+      } else if (token.value) {
+        pendingSpace = true;
       }
     }
   }
 
-  append(parseInlineMarkdown(text));
   return parts.join("");
 }
 
@@ -1211,9 +1217,13 @@ function decodeEntities(input: string): string {
   );
 }
 
-function isValidReleaseTag(tag: string): boolean {
+export function isValidReleaseTag(tag: string): boolean {
   const trimmed = tag.trim();
   return Boolean(trimmed) && trimmed.length <= 128 && !/[\\/\s]|\.\./.test(trimmed);
+}
+
+export function buildReleaseDetailPath(tagName: string): string {
+  return `/releases/${encodeURIComponent(tagName.trim())}`;
 }
 
 function isLikelyPrereleaseOrDebugTag(tagName: string): boolean {
@@ -2343,7 +2353,7 @@ async function loadReleaseWithFallback(
 export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseResult> {
   const repo = getDistributionRepo();
   const trimmed = rawTag.trim();
-  if (!trimmed || trimmed.length > 128 || /[\\/\s]|\.\./.test(trimmed)) {
+  if (!isValidReleaseTag(trimmed)) {
     return {
       ok: false,
       repo,
@@ -2521,7 +2531,7 @@ function buildSitemapEntriesFromRawList(
   const entries: SitemapReleaseEntry[] = [];
   for (const item of rawList) {
     const summary = normalizeGitHubReleaseSummary(item);
-    if (summary) {
+    if (summary && isValidReleaseTag(summary.tagName)) {
       entries.push({
         tagName: summary.tagName,
         publishedAt: summary.publishedAt,

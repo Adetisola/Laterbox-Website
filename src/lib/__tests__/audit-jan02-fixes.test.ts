@@ -1,16 +1,26 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import sitemap from "../../app/sitemap.ts";
-import { getSafeInlineLink, parseInlineMarkdown } from "../inline-markdown.ts";
+import {
+  getInlineTokensPlainText,
+  getSafeInlineLink,
+  MAX_INLINE_NESTING_DEPTH,
+  parseInlineMarkdown,
+  type InlineToken,
+} from "../inline-markdown.ts";
 import {
   __resetReleaseFallbackCachesForTest,
   __setCacheLoaderWrapperForTest,
+  buildReleaseDetailPath,
   extractSummaryPoints,
   fetchSitemapReleaseEntries,
   getDistributionRepo,
   getSiteBaseUrl,
+  isValidReleaseTag,
   stripInlineMarkdown,
 } from "../releases.ts";
 
@@ -221,4 +231,239 @@ test("the screenshot tabpanel is focusable and contains the selected caption", (
       && child.openingElement.tagName.getText(source) === "p"
       && child.children.some((part) => ts.isJsxExpression(part) && part.expression?.getText(source) === "selected.caption")
   ));
+});
+
+function loadReleaseNotesMarkdownComponent(): React.ComponentType<{ markdown: string }> {
+  const url = new URL("../../components/ReleaseNotesMarkdown.tsx", import.meta.url);
+  const raw = readFileSync(url, "utf8");
+  const transpiled = ts.transpileModule(raw, {
+    fileName: url.pathname,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const mod = { exports: {} as { ReleaseNotesMarkdown?: React.ComponentType<{ markdown: string }> } };
+  const fakeRequire = (specifier: string) => {
+    if (specifier === "react") return React;
+    if (specifier === "../lib/inline-markdown.ts") {
+      return {
+        getInlineTokensPlainText,
+        getSafeInlineLink,
+        MAX_INLINE_NESTING_DEPTH,
+        parseInlineMarkdown,
+      };
+    }
+    throw new Error(`Unexpected require in ReleaseNotesMarkdown test: ${specifier}`);
+  };
+  new Function("require", "module", "exports", transpiled)(fakeRequire, mod, mod.exports);
+  assert.ok(mod.exports.ReleaseNotesMarkdown);
+  return mod.exports.ReleaseNotesMarkdown;
+}
+
+function measureMaxInlineDepth(tokens: InlineToken[]): number {
+  let maxDepth = 0;
+  const stack: Array<{ tokens: InlineToken[]; index: number; depth: number }> = [
+    { tokens, index: 0, depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (frame.index >= frame.tokens.length) {
+      stack.pop();
+      continue;
+    }
+    const token = frame.tokens[frame.index++];
+    if ("children" in token) {
+      const nextDepth = frame.depth + 1;
+      if (nextDepth > maxDepth) maxDepth = nextDepth;
+      stack.push({ tokens: token.children, index: 0, depth: nextDepth });
+    }
+  }
+  return maxDepth;
+}
+
+test("pathological unclosed link destinations and interleaved openers run in linear time", () => {
+  const cases = [
+    "[]((".repeat(8000),
+    "[".repeat(4000) + "*a ".repeat(4000) + "]".repeat(4000),
+    "[".repeat(100) + "**a*".repeat(4000),
+  ];
+  for (const input of cases) {
+    const start = performance.now();
+    const tokens = parseInlineMarkdown(input);
+    const elapsedMs = performance.now() - start;
+    assert.ok(tokens.length > 0);
+    assert.ok(
+      elapsedMs < 250,
+      `Expected linear-time parse (<250ms), took ${elapsedMs.toFixed(1)}ms for input length ${input.length}`
+    );
+  }
+});
+
+test("deeply nested inline markdown caps depth and renders without stack overflow", () => {
+  const ReleaseNotesMarkdown = loadReleaseNotesMarkdownComponent();
+  const cases = [
+    {
+      input: " *a".repeat(2000) + "deep" + "a* ".repeat(2000),
+      expected: "a".repeat(2000) + "deep" + "a".repeat(2000),
+    },
+    {
+      input: " **a".repeat(2000) + "deep" + "a** ".repeat(2000),
+      expected: "a".repeat(2000) + "deep" + "a".repeat(2000),
+    },
+    {
+      input: " ~~a".repeat(2000) + "deep" + "a~~ ".repeat(2000),
+      expected: "a".repeat(2000) + "deep" + "a".repeat(2000),
+    },
+    {
+      input: "[".repeat(2000) + "deep" + "](/installing)".repeat(2000),
+      expected: "deep",
+    },
+  ];
+  for (const { input, expected } of cases) {
+    const tokens = parseInlineMarkdown(input);
+    const depth = measureMaxInlineDepth(tokens);
+    assert.equal(depth, MAX_INLINE_NESTING_DEPTH, `Expected depth capped at ${MAX_INLINE_NESTING_DEPTH}, got ${depth}`);
+    assert.equal(stripInlineMarkdown(input).replace(/\s+/g, ""), expected);
+    assert.equal(getInlineTokensPlainText(tokens).replace(/\s+/g, ""), expected);
+    const html = renderToStaticMarkup(React.createElement(ReleaseNotesMarkdown, { markdown: input }));
+    assert.ok(html.includes("deep"));
+  }
+});
+
+test("CommonMark rule-of-3 handles intraword asterisk emphasis", () => {
+  assert.deepEqual(parseInlineMarkdown("**Fixed 2*3px layout**"), [
+    { kind: "strong", children: [{ kind: "text", value: "Fixed 2*3px layout" }] },
+  ]);
+  assert.equal(stripInlineMarkdown("**Fixed 2*3px layout**"), "Fixed 2*3px layout");
+
+  assert.deepEqual(parseInlineMarkdown("**a*b*c**"), [
+    {
+      kind: "strong",
+      children: [
+        { kind: "text", value: "a" },
+        { kind: "em", children: [{ kind: "text", value: "b" }] },
+        { kind: "text", value: "c" },
+      ],
+    },
+  ]);
+  assert.equal(stripInlineMarkdown("**a*b*c**"), "abc");
+
+  assert.deepEqual(parseInlineMarkdown("*a**b**c*"), [
+    {
+      kind: "em",
+      children: [
+        { kind: "text", value: "a" },
+        { kind: "strong", children: [{ kind: "text", value: "b" }] },
+        { kind: "text", value: "c" },
+      ],
+    },
+  ]);
+  assert.equal(stripInlineMarkdown("*a**b**c*"), "abc");
+});
+
+test("backslash escapes keep ASCII punctuation literal outside code spans only", () => {
+  assert.deepEqual(parseInlineMarkdown("\\[guide](/installing)"), [
+    { kind: "text", value: "[guide](/installing)" },
+  ]);
+  assert.deepEqual(parseInlineMarkdown("\\*not italic\\*"), [
+    { kind: "text", value: "*not italic*" },
+  ]);
+  assert.equal(stripInlineMarkdown("\\[guide](/installing) and \\*not italic\\*"), "[guide](/installing) and *not italic*");
+  assert.deepEqual(parseInlineMarkdown("`\\[a]`"), [
+    { kind: "code", value: "\\[a]" },
+  ]);
+  assert.equal(stripInlineMarkdown("`\\[a]`"), "\\[a]");
+  assert.deepEqual(parseInlineMarkdown("\\\\*em*"), [
+    { kind: "text", value: "\\" },
+    { kind: "em", children: [{ kind: "text", value: "em" }] },
+  ]);
+});
+
+test("getSafeInlineLink rejects ASCII C0 control characters and DEL", () => {
+  for (const destination of [
+    "/\x00/evil.com",
+    "/\x01/evil.com",
+    "/\x1f/evil.com",
+    "/\x7f/evil.com",
+    "https://example.com/\x01foo",
+    "https://example.com/\x7ffoo",
+  ]) {
+    assert.equal(getSafeInlineLink(destination), null, JSON.stringify(destination));
+  }
+});
+
+test("ReleaseNotesMarkdown does not emit focusable anchors for empty or whitespace-only labels", () => {
+  const ReleaseNotesMarkdown = loadReleaseNotesMarkdownComponent();
+  for (const md of [
+    "[](/installing)",
+    "[   ](/installing)",
+    "[` `](/installing)",
+    "[**` `**](/installing)",
+  ]) {
+    const html = renderToStaticMarkup(React.createElement(ReleaseNotesMarkdown, { markdown: md }));
+    assert.ok(!html.includes("<a "), `expected no <a> for ${JSON.stringify(md)}, got: ${html}`);
+  }
+  const validHtml = renderToStaticMarkup(
+    React.createElement(ReleaseNotesMarkdown, { markdown: "[guide](/installing)" })
+  );
+  assert.ok(validHtml.includes('<a href="/installing"'));
+  assert.ok(validHtml.includes(">guide</a>"));
+});
+
+test("sitemap filters invalid release tags matching fetchReleaseByTag and encodes valid tags", async (t) => {
+  __resetReleaseFallbackCachesForTest();
+  __setCacheLoaderWrapperForTest((loader) => loader);
+  t.after(__resetReleaseFallbackCachesForTest);
+  assert.equal(isValidReleaseTag("android/v1.2.3"), false);
+  assert.equal(isValidReleaseTag("v1.2.3#stable"), true);
+  assert.equal(buildReleaseDetailPath("v1.2.3#stable"), "/releases/v1.2.3%23stable");
+  assert.equal(buildReleaseDetailPath("v1.2.3&stable"), "/releases/v1.2.3%26stable");
+
+  const validDate = "2026-12-26T00:52:03Z";
+  const repo = getDistributionRepo();
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(url, `https://api.github.com/repos/${repo}/releases?per_page=50&page=1`);
+    return Response.json([
+      {
+        tag_name: "android/v1.2.3",
+        published_at: validDate,
+        assets: [{
+          name: "Laterbox-Universal.apk",
+          size: 1024,
+          browser_download_url: `https://github.com/${repo}/releases/download/android%2Fv1.2.3/Laterbox-Universal.apk`,
+        }],
+      },
+      {
+        tag_name: "v1.2.3#stable",
+        published_at: validDate,
+        assets: [{
+          name: "Laterbox-Universal.apk",
+          size: 1024,
+          browser_download_url: `https://github.com/${repo}/releases/download/v1.2.3%23stable/Laterbox-Universal.apk`,
+        }],
+      },
+      {
+        tag_name: "v1.2.3&stable",
+        published_at: validDate,
+        assets: [{
+          name: "Laterbox-Universal.apk",
+          size: 1024,
+          browser_download_url: `https://github.com/${repo}/releases/download/v1.2.3%26stable/Laterbox-Universal.apk`,
+        }],
+      },
+    ]);
+  });
+
+  const baseUrl = getSiteBaseUrl();
+  const entries = await sitemap();
+  const releaseUrls = entries
+    .map((entry) => entry.url)
+    .filter((url) => url.startsWith(`${baseUrl}/releases/`));
+  assert.deepEqual(releaseUrls, [
+    `${baseUrl}/releases/v1.2.3%23stable`,
+    `${baseUrl}/releases/v1.2.3%26stable`,
+  ]);
 });

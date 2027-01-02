@@ -3,6 +3,7 @@ import Link from "next/link";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import {
+  buildReleaseDetailPath,
   CHANGELOG_PAGE_SIZE,
   canDownloadReleaseApks,
   fetchChangelogPage,
@@ -93,7 +94,7 @@ export default async function ChangelogPage({
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-2.5">
                           <Link
-                            href={`/releases/${release.tagName}`}
+                            href={buildReleaseDetailPath(release.tagName)}
                             className="font-editorial text-2xl font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-primary)]"
                           >
                             {release.title}
@@ -127,7 +128,7 @@ export default async function ChangelogPage({
 
                       <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-[var(--border-subtle)] pt-4">
                         <Link
-                          href={`/releases/${release.tagName}`}
+                          href={buildReleaseDetailPath(release.tagName)}
                           className="btn-paper-secondary inline-flex min-h-[40px] items-center px-4 py-2 text-sm font-medium"
                         >
                           Release details &amp; hashes
