@@ -42,3 +42,38 @@ test("normalizeWatchRetentionOverview preserves coldVsWarm p95Ms and strategy/ra
   assert.equal(overview.recommendationQuality?.byStrategy[0]?.dismissals, 3);
   assert.equal(overview.recommendationQuality?.byRailPosition[0]?.dismissals, 2);
 });
+
+test("normalizeWatchRetentionOverview masks dismissals on suppressed cohorts and clamps/floors valid counts", () => {
+  const overview = normalizeWatchRetentionOverview({
+    recommendationQuality: {
+      byStrategy: [
+        { strategy: "small_cohort", impressions: 5, opens: 2, dismissals: 1 },
+        { strategy: "negative_count", impressions: 25, opens: 4, dismissals: -3 },
+        { strategy: "fractional_count", impressions: 25, opens: 4, dismissals: 2.9 },
+      ],
+      byRailPosition: [
+        { rail: "small_rail", positionBucket: 1, impressions: 5, opens: 2, dismissals: 1 },
+        { rail: "fractional_rail", positionBucket: 2, impressions: 25, opens: 5, dismissals: 3.7 },
+      ],
+    },
+  });
+
+  const smallStrategy = overview.recommendationQuality?.byStrategy.find((r) => r.strategy === "small_cohort");
+  assert.equal(smallStrategy?.suppressed, true);
+  assert.equal(smallStrategy?.dismissals, null);
+  assert.equal(smallStrategy?.ctr, null);
+
+  const negativeStrategy = overview.recommendationQuality?.byStrategy.find((r) => r.strategy === "negative_count");
+  assert.equal(negativeStrategy?.dismissals, 0);
+
+  const fractionalStrategy = overview.recommendationQuality?.byStrategy.find((r) => r.strategy === "fractional_count");
+  assert.equal(fractionalStrategy?.dismissals, 2);
+
+  const smallRail = overview.recommendationQuality?.byRailPosition.find((r) => r.railId === "small_rail");
+  assert.equal(smallRail?.suppressed, true);
+  assert.equal(smallRail?.dismissals, null);
+  assert.equal(smallRail?.ctr, null);
+
+  const fractionalRail = overview.recommendationQuality?.byRailPosition.find((r) => r.railId === "fractional_rail");
+  assert.equal(fractionalRail?.dismissals, 3);
+});

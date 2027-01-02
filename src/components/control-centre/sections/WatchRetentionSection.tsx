@@ -881,10 +881,10 @@ export function WatchRetentionSection({
             </div>
 
             {rec.byStrategy.length > 0 && (() => {
-              const showPlays = rec.byStrategy.some((s) => s.playbackStarts != null);
-              const showQualified = rec.byStrategy.some((s) => s.qualifiedWatches != null);
+              const showPlays = rec.byStrategy.some((s) => !s.suppressed && s.playbackStarts != null);
+              const showQualified = rec.byStrategy.some((s) => !s.suppressed && s.qualifiedWatches != null);
               const showQualifiedRate = rec.byStrategy.some((s) => !s.suppressed && s.qualifiedWatchRate != null);
-              const showDismissals = rec.byStrategy.some((s) => s.dismissals != null);
+              const showDismissals = rec.byStrategy.some((s) => !s.suppressed && s.dismissals != null);
               return (
                 <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-3.5">
                   <h3 className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
@@ -908,20 +908,22 @@ export function WatchRetentionSection({
                         <tr key={s.strategy} className="border-t border-[var(--border-subtle)]">
                           <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">{s.label}</td>
                           <td className="py-2 pr-3 font-mono-meta">{s.impressions.toLocaleString("en-US")}</td>
-                          <td className="py-2 pr-3 font-mono-meta">{s.opens.toLocaleString("en-US")}</td>
+                          <td className="py-2 pr-3 font-mono-meta">
+                            {s.suppressed ? "—" : s.opens.toLocaleString("en-US")}
+                          </td>
                           {showDismissals && (
                             <td className="py-2 pr-3 font-mono-meta">
-                              {s.dismissals != null ? s.dismissals.toLocaleString("en-US") : "—"}
+                              {s.suppressed || s.dismissals == null ? "—" : s.dismissals.toLocaleString("en-US")}
                             </td>
                           )}
                           {showPlays && (
                             <td className="py-2 pr-3 font-mono-meta">
-                              {s.playbackStarts != null ? s.playbackStarts.toLocaleString("en-US") : "—"}
+                              {s.suppressed || s.playbackStarts == null ? "—" : s.playbackStarts.toLocaleString("en-US")}
                             </td>
                           )}
                           {showQualified && (
                             <td className="py-2 pr-3 font-mono-meta">
-                              {s.qualifiedWatches != null ? s.qualifiedWatches.toLocaleString("en-US") : "—"}
+                              {s.suppressed || s.qualifiedWatches == null ? "—" : s.qualifiedWatches.toLocaleString("en-US")}
                             </td>
                           )}
                           <td className="py-2 pr-3 font-mono-meta">
@@ -945,10 +947,10 @@ export function WatchRetentionSection({
             })()}
 
             {rec.byRailPosition.length > 0 && (() => {
-              const showPlays = rec.byRailPosition.some((rl) => rl.playbackStarts != null);
-              const showQualified = rec.byRailPosition.some((rl) => rl.qualifiedWatches != null);
+              const showPlays = rec.byRailPosition.some((rl) => !rl.suppressed && rl.playbackStarts != null);
+              const showQualified = rec.byRailPosition.some((rl) => !rl.suppressed && rl.qualifiedWatches != null);
               const showQualifiedRate = rec.byRailPosition.some((rl) => !rl.suppressed && rl.qualifiedWatchRate != null);
-              const showDismissals = rec.byRailPosition.some((rl) => rl.dismissals != null);
+              const showDismissals = rec.byRailPosition.some((rl) => !rl.suppressed && rl.dismissals != null);
               return (
                 <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-3.5">
                   <h3 className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
@@ -983,20 +985,22 @@ export function WatchRetentionSection({
                               : "—"}
                           </td>
                           <td className="py-2 pr-3 font-mono-meta">{rl.impressions.toLocaleString("en-US")}</td>
-                          <td className="py-2 pr-3 font-mono-meta">{rl.opens.toLocaleString("en-US")}</td>
+                          <td className="py-2 pr-3 font-mono-meta">
+                            {rl.suppressed ? "—" : rl.opens.toLocaleString("en-US")}
+                          </td>
                           {showDismissals && (
                             <td className="py-2 pr-3 font-mono-meta">
-                              {rl.dismissals != null ? rl.dismissals.toLocaleString("en-US") : "—"}
+                              {rl.suppressed || rl.dismissals == null ? "—" : rl.dismissals.toLocaleString("en-US")}
                             </td>
                           )}
                           {showPlays && (
                             <td className="py-2 pr-3 font-mono-meta">
-                              {rl.playbackStarts != null ? rl.playbackStarts.toLocaleString("en-US") : "—"}
+                              {rl.suppressed || rl.playbackStarts == null ? "—" : rl.playbackStarts.toLocaleString("en-US")}
                             </td>
                           )}
                           {showQualified && (
                             <td className="py-2 pr-3 font-mono-meta">
-                              {rl.qualifiedWatches != null ? rl.qualifiedWatches.toLocaleString("en-US") : "—"}
+                              {rl.suppressed || rl.qualifiedWatches == null ? "—" : rl.qualifiedWatches.toLocaleString("en-US")}
                             </td>
                           )}
                           <td className="py-2 pr-3 font-mono-meta">
