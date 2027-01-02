@@ -49,6 +49,7 @@ export default async function ReleaseDetailPage({
   const { release, latest } = result;
   const latestUnavailable = result.latestStatus === "unavailable";
   const isLatest = !latestUnavailable && canDownloadReleaseApks(release.tagName, latest?.tagName);
+  const isConfirmedArchived = !latestUnavailable && !isLatest && latest !== null;
   const latestDetailPath = latest ? buildReleaseDetailPath(latest.tagName) : null;
 
   return (
@@ -74,13 +75,13 @@ export default async function ReleaseDetailPage({
                         <span className="rounded-full bg-[var(--accent-container)] px-3 py-1 font-mono-meta text-xs font-medium text-[var(--accent-primary)]">
                           Latest Stable Release
                         </span>
-                      ) : latestUnavailable ? (
+                      ) : isConfirmedArchived ? (
                         <span className="surface-recessed rounded-full px-3 py-1 font-mono-meta text-xs text-[var(--text-secondary)]">
-                          Release
+                          Archived Version
                         </span>
                       ) : (
                         <span className="surface-recessed rounded-full px-3 py-1 font-mono-meta text-xs text-[var(--text-secondary)]">
-                          Archived Version
+                          Release
                         </span>
                       )}
                       <time
@@ -107,7 +108,7 @@ export default async function ReleaseDetailPage({
                         and SHA-256 verification checksums remain available below; refresh in a
                         moment to check direct APK downloads.
                       </div>
-                    ) : !isLatest && latest ? (
+                    ) : isConfirmedArchived && latest ? (
                       <div className="surface-recessed mt-5 rounded-2xl px-4 py-3.5 text-sm text-[var(--text-secondary)]">
                         You are viewing an archived version ({release.tagName}). Direct APK
                         downloads are disabled for archived releases; only the latest stable
@@ -141,9 +142,9 @@ export default async function ReleaseDetailPage({
                       >
                         {isLatest
                           ? `APK Downloads (${release.tagName})`
-                          : latestUnavailable
-                            ? `Builds & Verification (${release.tagName})`
-                            : `Archived Builds & Verification (${release.tagName})`}
+                          : isConfirmedArchived
+                            ? `Archived Builds & Verification (${release.tagName})`
+                            : `Builds & Verification (${release.tagName})`}
                       </h2>
                       {release.checksumsUrl && (
                         <a
@@ -198,9 +199,13 @@ export default async function ReleaseDetailPage({
                               <span className="surface-recessed inline-flex h-9 shrink-0 items-center rounded-full px-3.5 font-mono-meta text-xs text-[var(--text-tertiary)]">
                                 Refresh to verify download
                               </span>
-                            ) : (
+                            ) : isConfirmedArchived ? (
                               <span className="surface-recessed inline-flex h-9 shrink-0 items-center rounded-full px-3.5 font-mono-meta text-xs text-[var(--text-tertiary)]">
                                 Archived · Download disabled
+                              </span>
+                            ) : (
+                              <span className="surface-recessed inline-flex h-9 shrink-0 items-center rounded-full px-3.5 font-mono-meta text-xs text-[var(--text-tertiary)]">
+                                Download unavailable
                               </span>
                             )}
                           </div>

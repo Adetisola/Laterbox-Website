@@ -2670,6 +2670,7 @@ export function buildReleaseDetailMetadata(
   }
 
   const latestUnavailable = result.latestStatus === "unavailable";
+  const isConfirmedArchived = !latestUnavailable && result.latest !== null;
   const allowDownload =
     !latestUnavailable &&
     canDownloadReleaseApks(result.release.tagName, result.latest?.tagName);
@@ -2679,8 +2680,8 @@ export function buildReleaseDetailMetadata(
       : `${result.release.title} — Release Notes & Checksums`,
     description: allowDownload
       ? `Download ${result.release.title} for Android (${ANDROID_MIN_VERSION_LABEL}), read release notes, and verify SHA-256 checksums.`
-      : latestUnavailable
-        ? `View release notes, build metadata, and SHA-256 checksums for ${result.release.title} (${ANDROID_MIN_VERSION_LABEL}).`
-        : `View release notes, build metadata, and SHA-256 checksums for archived ${result.release.title} (${ANDROID_MIN_VERSION_LABEL}).`,
+      : isConfirmedArchived
+        ? `View release notes, build metadata, and SHA-256 checksums for archived ${result.release.title} (${ANDROID_MIN_VERSION_LABEL}).`
+        : `View release notes, build metadata, and SHA-256 checksums for ${result.release.title} (${ANDROID_MIN_VERSION_LABEL}).`,
   };
 }

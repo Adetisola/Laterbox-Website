@@ -31,6 +31,7 @@ export default async function ChangelogPage({
   ]);
   const latest = latestResult.ok ? latestResult.latest : null;
   const latestStatusKnown = latestResult.ok;
+  const hasKnownLatest = latestStatusKnown && latest !== null;
   const releases = pageResult.ok
     ? pageResult.releases.flatMap((release) => {
         const href = buildReleaseDetailPath(release.tagName);
@@ -109,7 +110,7 @@ export default async function ChangelogPage({
                             <span className="rounded-full bg-[var(--accent-container)] px-3 py-0.5 font-mono-meta text-xs font-medium text-[var(--accent-primary)]">
                               Latest Stable
                             </span>
-                          ) : latestStatusKnown ? (
+                          ) : hasKnownLatest ? (
                             <span className="surface-recessed rounded-full px-3 py-0.5 font-mono-meta text-xs text-[var(--text-tertiary)]">
                               Archived
                             </span>
@@ -146,9 +147,13 @@ export default async function ChangelogPage({
                           >
                             Download {latestPrimaryApk.shortLabel} ({latestPrimaryApk.sizeFormatted})
                           </a>
-                        ) : latestStatusKnown ? (
+                        ) : hasKnownLatest ? (
                           <span className="font-mono-meta text-xs text-[var(--text-tertiary)]">
                             Archived release · downloads disabled
+                          </span>
+                        ) : latestStatusKnown ? (
+                          <span className="font-mono-meta text-xs text-[var(--text-tertiary)]">
+                            Downloads unavailable
                           </span>
                         ) : (
                           <span className="font-mono-meta text-xs text-[var(--text-tertiary)]">

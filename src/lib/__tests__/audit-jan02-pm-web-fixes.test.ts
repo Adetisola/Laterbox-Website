@@ -5,6 +5,7 @@ import {
   __setCacheLoaderWrapperForTest,
   buildReleaseDetailMetadata,
   buildReleaseDetailPath,
+  canDownloadReleaseApks,
   fetchReleaseByTag,
   fetchSitemapReleaseEntries,
   SITEMAP_PRIMARY_CACHE_REVALIDATE_SEC,
@@ -61,6 +62,50 @@ describe("Jan 2 PM public website audit fixes", () => {
     if (!result.ok) return;
     assert.equal(result.latest, null);
     assert.equal(result.latestStatus, "unavailable");
+
+    const metadata = buildReleaseDetailMetadata("v1.2.0", result);
+    assert.ok(typeof metadata.description === "string");
+    assert.equal(metadata.description.includes("archived"), false);
+  });
+
+  it("fetchReleaseByTag avoids archived metadata when /releases/latest returns 404 (latest: null)", async () => {
+    const releasePayload = {
+      tag_name: "v1.2.0",
+      name: "Laterbox v1.2.0",
+      published_at: "2027-01-01T12:00:00Z",
+      body: "## Highlights\n- Improved reliability",
+      draft: false,
+      prerelease: false,
+      assets: [
+        {
+          name: "laterbox-v1.2.0-arm64-v8a.apk",
+          size: 20_000_000,
+          browser_download_url: "https://github.com/Adetisola/Laterbox/releases/download/v1.2.0/laterbox-v1.2.0-arm64-v8a.apk",
+        },
+      ],
+    };
+
+    globalThis.fetch = (async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/releases/tags/v1.2.0")) {
+        return new Response(JSON.stringify(releasePayload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ message: "Not Found" }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const result = await fetchReleaseByTag("v1.2.0");
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const latestTag = result.latest?.tagName;
+    assert.equal(result.latest, null);
+    assert.equal(result.latestStatus, "ok");
+    assert.equal(canDownloadReleaseApks(result.release.tagName, latestTag), false);
 
     const metadata = buildReleaseDetailMetadata("v1.2.0", result);
     assert.ok(typeof metadata.description === "string");
