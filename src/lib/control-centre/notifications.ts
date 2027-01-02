@@ -1,5 +1,44 @@
 import type { NotificationSuppressionGroup } from "./types.ts";
 
+export const NOTIFICATION_DOMAIN_LABELS: Record<string, string> = {
+  movies_tv: "Watch Tab",
+  inbox: "Inbox & Links",
+  inbox_digest: "Inbox & Digest",
+  collections: "Collections",
+  downloads: "Downloads",
+  reminders: "Reminders",
+  system: "System & Alerts",
+};
+
+export const NOTIFICATION_SUPPRESSION_LABELS: Record<string, string> = {
+  fatigue_cap: "Fatigue limit",
+  daily_cap: "Daily cap reached",
+  category_daily_cap: "Category daily cap",
+  spacing_cooldown: "Too soon after last",
+  category_spacing_cooldown: "Category spacing cooldown",
+  global_anti_burst: "Global anti-burst limit",
+  entity_cooldown: "Title cooldown",
+  quiet_hours: "Quiet hours",
+  low_relevance: "Low relevance",
+  already_completed: "Already completed",
+  muted_or_hidden: "Muted or hidden",
+  permission_denied: "OS permission off",
+  os_permission_denied: "OS permission denied",
+  channel_disabled: "Channel disabled",
+  user_toggle_disabled: "User toggle off",
+  admin_disabled: "Admin disabled",
+  missing_push_token: "Missing push token",
+  global_paused: "Globally paused",
+  feature_disabled: "Feature disabled",
+  domain_disabled: "Domain disabled",
+  timing_deferred: "Deferred for better time",
+  candidate_expired: "Candidate expired",
+  duplicate_recent: "Duplicate recent",
+  stale_candidate: "Stale candidate",
+  unspecified: "Unspecified",
+  none: "Other",
+};
+
 export const NOTIFICATION_CATEGORY_LABELS: Record<string, string> = {
   inbox_helpful_tip: "Helpful tip",
   helpful_tip: "Helpful tip",
@@ -66,14 +105,49 @@ export function resolvePostedToOsCount(entry: {
   return 0;
 }
 
+function humanizeNotificationSlug(raw: string): string {
+  return raw
+    .trim()
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((part) => {
+      const upper = part.toUpperCase();
+      if (upper === "TV" || upper === "OS" || upper === "API" || upper === "EI" || upper === "ID") {
+        return upper;
+      }
+      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+    })
+    .join(" ");
+}
+
+export function formatNotificationDomainLabel(
+  domain: string,
+  domainLabelMap?: ReadonlyMap<string, string> | Record<string, string>
+): string {
+  const key = domain.trim();
+  if (!key) return "Unknown";
+  if (domainLabelMap) {
+    const dynamic =
+      domainLabelMap instanceof Map
+        ? domainLabelMap.get(key)
+        : (domainLabelMap as Record<string, string | undefined>)[key];
+    if (typeof dynamic === "string" && dynamic.trim()) {
+      return dynamic.trim();
+    }
+  }
+  return NOTIFICATION_DOMAIN_LABELS[key] ?? humanizeNotificationSlug(key);
+}
+
+export function formatNotificationSuppressionReasonLabel(reason: string): string {
+  const key = reason.trim();
+  if (!key) return "Other";
+  return NOTIFICATION_SUPPRESSION_LABELS[key] ?? humanizeNotificationSlug(key);
+}
+
 export function formatNotificationCategoryLabel(category: string): string {
   const mapped = NOTIFICATION_CATEGORY_LABELS[category];
   if (mapped) return mapped;
-  return category
-    .split("_")
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
+  return humanizeNotificationSlug(category);
 }
 
 export const SUPPRESSION_GROUP_META: ReadonlyArray<{

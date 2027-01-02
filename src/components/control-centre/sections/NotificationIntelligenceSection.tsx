@@ -6,6 +6,8 @@ import {
   POSTED_TO_OS_TOOLTIP,
   SUPPRESSION_GROUP_META,
   formatNotificationCategoryLabel,
+  formatNotificationDomainLabel,
+  formatNotificationSuppressionReasonLabel,
   getNotificationCategoryStatus,
   getNotificationDomainStatus,
   groupNotificationSuppressions,
@@ -158,6 +160,9 @@ export function NotificationIntelligenceSection({
       : data?.pausedReason ?? "";
   const pauseChanged = Boolean(cfg.globalPaused) !== Boolean(livePaused);
   const matchingData = data?.range === range ? data : null;
+  const domainLabelMap = new Map<string, string>(
+    (matchingData?.byDomain ?? []).map((d) => [d.domain, d.label])
+  );
 
   const patch = (partial: Partial<NotificationIntelligenceControlConfig>) =>
     onChange((prev) => ({
@@ -387,7 +392,9 @@ export function NotificationIntelligenceSection({
                         </div>
                         <StatusBadge tone="neutral">{pct(c.openRate, postedCount)} open</StatusBadge>
                       </div>
-                      <p className="text-[11px] text-[var(--text-tertiary)]">{c.domain}</p>
+                      <p className="text-[11px] text-[var(--text-tertiary)]">
+                        {formatNotificationDomainLabel(c.domain, domainLabelMap)}
+                      </p>
                       <div className="grid grid-cols-3 gap-2 text-[11px] text-[var(--text-secondary)]">
                         <div>
                           <span className="text-[var(--text-tertiary)] block">Posted to OS</span>
@@ -439,7 +446,9 @@ export function NotificationIntelligenceSection({
                                 )}
                               </span>
                             </td>
-                            <td className="py-2 pr-3 text-[var(--text-secondary)]">{c.domain}</td>
+                            <td className="py-2 pr-3 text-[var(--text-secondary)]">
+                              {formatNotificationDomainLabel(c.domain, domainLabelMap)}
+                            </td>
                             <td className="py-2 pr-3">{postedCount.toLocaleString("en-US")}</td>
                             <td className="py-2 pr-3">{pct(c.openRate, postedCount)}</td>
                             <td className="py-2 pr-3">{c.dismissed.toLocaleString("en-US")}</td>
@@ -489,7 +498,7 @@ export function NotificationIntelligenceSection({
                         <div className="flex flex-wrap gap-1.5">
                           {grp.reasons.map((s) => (
                             <StatusBadge key={s.reason}>
-                              {SUPPRESSION_LABELS[s.reason] ?? s.reason}: {s.count.toLocaleString("en-US")}
+                              {SUPPRESSION_LABELS[s.reason] ?? formatNotificationSuppressionReasonLabel(s.reason)}: {s.count.toLocaleString("en-US")}
                             </StatusBadge>
                           ))}
                         </div>
