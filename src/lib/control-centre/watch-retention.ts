@@ -181,12 +181,29 @@ export function formatFallbackSubtext(
   fallbackStats: { attempts: number | null; successes: number | null } | null | undefined
 ): string | undefined {
   if (!fallbackStats) return undefined;
-  const { attempts, successes } = fallbackStats;
-  if (attempts == null && successes == null) return undefined;
-  if (successes == null && attempts != null) {
-    return `${formatCountOrNA(attempts)} attempt${attempts === 1 ? "" : "s"} · success telemetry unavailable`;
+  const validAttempts =
+    typeof fallbackStats.attempts === "number" &&
+    Number.isFinite(fallbackStats.attempts) &&
+    fallbackStats.attempts >= 0
+      ? Math.round(fallbackStats.attempts)
+      : null;
+  const validSuccesses =
+    typeof fallbackStats.successes === "number" &&
+    Number.isFinite(fallbackStats.successes) &&
+    fallbackStats.successes >= 0
+      ? Math.round(fallbackStats.successes)
+      : null;
+  if (validAttempts == null && validSuccesses == null) return undefined;
+  if (validAttempts != null && validSuccesses == null) {
+    if (validAttempts === 0) {
+      return "0 fallback attempts";
+    }
+    return `${formatCountOrNA(validAttempts)} attempt${validAttempts === 1 ? "" : "s"} · success telemetry unavailable`;
   }
-  return `${formatCountOrNA(successes)} / ${formatCountOrNA(attempts)} succeeded`;
+  if (validAttempts == null && validSuccesses != null) {
+    return `${formatCountOrNA(validSuccesses)} succeeded · attempt telemetry unavailable`;
+  }
+  return `${formatCountOrNA(validSuccesses)} / ${formatCountOrNA(validAttempts)} succeeded`;
 }
 
 export function formatLatencyMs(ms: number | null | undefined): string {

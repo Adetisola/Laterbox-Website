@@ -1,12 +1,13 @@
 import type { NotificationSuppressionGroup } from "./types.ts";
 
 export const NOTIFICATION_DOMAIN_LABELS: Record<string, string> = {
-  movies_tv: "Movies & TV",
+  movies_tv: "Watch Tab",
+  inbox: "Inbox & Links",
   inbox_digest: "Inbox & Digest",
   collections: "Collections",
   downloads: "Downloads",
   reminders: "Reminders",
-  system: "System",
+  system: "System & Alerts",
 };
 
 export const NOTIFICATION_SUPPRESSION_LABELS: Record<string, string> = {

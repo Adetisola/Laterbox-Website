@@ -10,10 +10,16 @@ import {
 } from "../control-centre/watch-retention.ts";
 
 test("formatNotificationDomainLabel maps raw wire domain slugs and respects dynamic backend labels", () => {
-  assert.equal(formatNotificationDomainLabel("movies_tv"), "Movies & TV");
+  assert.equal(formatNotificationDomainLabel("movies_tv"), "Watch Tab");
+  assert.equal(formatNotificationDomainLabel("inbox"), "Inbox & Links");
   assert.equal(formatNotificationDomainLabel("inbox_digest"), "Inbox & Digest");
   assert.equal(formatNotificationDomainLabel("collections"), "Collections");
+  assert.equal(formatNotificationDomainLabel("system"), "System & Alerts");
   assert.equal(formatNotificationDomainLabel("custom_tv_alerts"), "Custom TV Alerts");
+  assert.equal(
+    formatNotificationDomainLabel("inbox", new Map([["inbox", "   "]])),
+    "Inbox & Links"
+  );
   assert.equal(
     formatNotificationDomainLabel("movies_tv", new Map([["movies_tv", "Watch & Movies"]])),
     "Watch & Movies"
@@ -29,7 +35,7 @@ test("formatNotificationSuppressionReasonLabel maps known reasons and humanizes 
   );
 });
 
-test("formatFallbackSubtext avoids garbled N/A / N text when fallbackSuccesses is null", () => {
+test("formatFallbackSubtext avoids garbled N/A / N text when fallback telemetry is partial or invalid", () => {
   assert.equal(
     formatFallbackSubtext({ attempts: 2, successes: null }),
     "2 attempts · success telemetry unavailable"
@@ -39,9 +45,27 @@ test("formatFallbackSubtext avoids garbled N/A / N text when fallbackSuccesses i
     "1 attempt · success telemetry unavailable"
   );
   assert.equal(
+    formatFallbackSubtext({ attempts: 1.4, successes: null }),
+    "1 attempt · success telemetry unavailable"
+  );
+  assert.equal(
+    formatFallbackSubtext({ attempts: 0, successes: null }),
+    "0 fallback attempts"
+  );
+  assert.equal(
+    formatFallbackSubtext({ attempts: null, successes: 3 }),
+    "3 succeeded · attempt telemetry unavailable"
+  );
+  assert.equal(
     formatFallbackSubtext({ attempts: 8, successes: 6 }),
     "6 / 8 succeeded"
   );
+  assert.equal(
+    formatFallbackSubtext({ attempts: 0, successes: 0 }),
+    "0 / 0 succeeded"
+  );
+  assert.equal(formatFallbackSubtext({ attempts: -1, successes: null }), undefined);
+  assert.equal(formatFallbackSubtext({ attempts: Number.NaN, successes: null }), undefined);
   assert.equal(formatFallbackSubtext({ attempts: null, successes: null }), undefined);
 });
 
