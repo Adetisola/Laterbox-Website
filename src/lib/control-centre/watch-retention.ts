@@ -177,6 +177,18 @@ export function formatCountOrNA(val: number | null | undefined): string {
   return Math.round(val).toLocaleString("en-US");
 }
 
+export function formatFallbackSubtext(
+  fallbackStats: { attempts: number | null; successes: number | null } | null | undefined
+): string | undefined {
+  if (!fallbackStats) return undefined;
+  const { attempts, successes } = fallbackStats;
+  if (attempts == null && successes == null) return undefined;
+  if (successes == null && attempts != null) {
+    return `${formatCountOrNA(attempts)} attempt${attempts === 1 ? "" : "s"} · success telemetry unavailable`;
+  }
+  return `${formatCountOrNA(successes)} / ${formatCountOrNA(attempts)} succeeded`;
+}
+
 export function formatLatencyMs(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return "N/A";
   if (ms < 1000) return `${Math.round(ms)} ms`;
@@ -346,14 +358,17 @@ function buildStagesFromFlatObject(
     (rawPlaybackStart != null && rawPlaybackStart > 0 ? rawPlaybackStart : 0);
   let prevVal: number | null = null;
   return specs.map((spec) => {
+    const isReturnDay = spec.id === "returnDay";
     const isSuppressed =
-      spec.id === "returnDay" && Boolean(obj.returnDaySuppressed);
+      isReturnDay && Boolean(obj.returnDaySuppressed);
     const count = isSuppressed ? null : asNullableNumber(obj[spec.id]);
+    // Return Day counts unique installations while upstream stages count playback/card events;
+    // avoid computing misleading cross-unit conversion ratios.
     const convPrev =
-      count != null && prevVal != null && prevVal > 0 ? count / prevVal : null;
+      !isReturnDay && count != null && prevVal != null && prevVal > 0 ? count / prevVal : null;
     const convStart =
-      count != null && startVal > 0 ? count / startVal : null;
-    if (count != null) {
+      !isReturnDay && count != null && startVal > 0 ? count / startVal : null;
+    if (!isReturnDay && count != null) {
       prevVal = count;
     }
     return {

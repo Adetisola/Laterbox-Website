@@ -8,6 +8,7 @@ import {
   applyComplementarySuppression,
   formatCountOrNA,
   formatExperimentArmAbandonment,
+  formatFallbackSubtext,
   formatLatencyMs,
   formatRateOrNA,
   formatSuppressedCohortCell,
@@ -454,13 +455,13 @@ export function WatchRetentionSection({
         <div className="grid gap-4 xl:grid-cols-2">
           <CohortTable
             title="Installation Cohorts"
-            description="Grouped by first installation date; measures return watching after onboarding."
+            description="Grouped by first-seen date; measures exact-day returning app activity (any active session on D+N, so D7 can exceed D1)."
             rows={matchingData?.cohorts.installationCohorts ?? []}
             minCohortSize={minCohortSize}
           />
           <CohortTable
             title="First Qualified-Watch Cohorts"
-            description="Grouped by first qualified watch date; isolates true playback retention."
+            description="Grouped by first qualified watch date; isolates exact-day returning playback retention on D+N."
             rows={matchingData?.cohorts.firstQualifiedWatchCohorts ?? []}
             minCohortSize={minCohortSize}
           />
@@ -470,7 +471,7 @@ export function WatchRetentionSection({
       {/* 3. Watch Journey Funnel */}
       <SectionCard
         title="Watch Journey Funnel"
-        description="Impression → Open → Playback Start → First Frame → Meaningful Watch → Qualified Watch → Return Day."
+        description="Impression → Open → Playback Start → First Frame → Meaningful Watch → Qualified Watch → Completion → Return Day (installations)."
         actions={
           matchingData?.watchFunnel && matchingData.watchFunnel.byEntryPoint.length > 0 ? (
             <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)]">
@@ -518,12 +519,22 @@ export function WatchRetentionSection({
                           <span className="font-semibold text-[var(--text-primary)]">
                             {formatCountOrNA(stage.count)}
                           </span>
-                          <span className="text-[var(--text-tertiary)]">
-                            prev {formatRateOrNA(stage.conversionFromPrevious)}
-                          </span>
-                          <span className="text-[var(--text-secondary)]">
-                            overall {formatRateOrNA(stage.conversionFromStart)}
-                          </span>
+                          {stage.id === "returnDay" &&
+                          stage.conversionFromPrevious == null &&
+                          stage.conversionFromStart == null ? (
+                            <span className="text-[var(--text-tertiary)]">
+                              unique returning installations
+                            </span>
+                          ) : (
+                            <>
+                              <span className="text-[var(--text-tertiary)]">
+                                prev {formatRateOrNA(stage.conversionFromPrevious)}
+                              </span>
+                              <span className="text-[var(--text-secondary)]">
+                                overall {formatRateOrNA(stage.conversionFromStart)}
+                              </span>
+                            </>
+                          )}
                         </>
                       )}
                     </div>
@@ -635,11 +646,7 @@ export function WatchRetentionSection({
                   playback.fallbackStats?.successRate,
                   playback.fallbackStats?.attempts
                 )}
-                subtext={
-                  playback.fallbackStats
-                    ? `${formatCountOrNA(playback.fallbackStats.successes)} / ${formatCountOrNA(playback.fallbackStats.attempts)}`
-                    : undefined
-                }
+                subtext={formatFallbackSubtext(playback.fallbackStats)}
               />
               <MetricTile
                 label="Failed Resumes"
