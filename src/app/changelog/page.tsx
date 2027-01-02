@@ -30,6 +30,7 @@ export default async function ChangelogPage({
     fetchChangelogPage(requestedPage, CHANGELOG_PAGE_SIZE),
   ]);
   const latest = latestResult.ok ? latestResult.latest : null;
+  const latestStatusKnown = latestResult.ok;
   const releases = pageResult.ok
     ? pageResult.releases.flatMap((release) => {
         const href = buildReleaseDetailPath(release.tagName);
@@ -108,11 +109,11 @@ export default async function ChangelogPage({
                             <span className="rounded-full bg-[var(--accent-container)] px-3 py-0.5 font-mono-meta text-xs font-medium text-[var(--accent-primary)]">
                               Latest Stable
                             </span>
-                          ) : (
+                          ) : latestStatusKnown ? (
                             <span className="surface-recessed rounded-full px-3 py-0.5 font-mono-meta text-xs text-[var(--text-tertiary)]">
                               Archived
                             </span>
-                          )}
+                          ) : null}
                         </div>
 
                         <time
@@ -145,9 +146,13 @@ export default async function ChangelogPage({
                           >
                             Download {latestPrimaryApk.shortLabel} ({latestPrimaryApk.sizeFormatted})
                           </a>
-                        ) : (
+                        ) : latestStatusKnown ? (
                           <span className="font-mono-meta text-xs text-[var(--text-tertiary)]">
                             Archived release · downloads disabled
+                          </span>
+                        ) : (
+                          <span className="font-mono-meta text-xs text-[var(--text-tertiary)]">
+                            Latest status temporarily unavailable
                           </span>
                         )}
                       </div>

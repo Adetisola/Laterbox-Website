@@ -15,6 +15,7 @@ const MAX_ATOM_FEED_BYTES = 1024 * 1024;
 const MAX_API_CACHE_ENTRIES = 64;
 const MAX_API_CACHE_GEN_ENTRIES = 256;
 const MAX_STALE_LKG_AGE_MS = 60 * 60 * 1000;
+export const SITEMAP_PRIMARY_CACHE_REVALIDATE_SEC = 1800;
 const WEB_FALLBACK_CACHE_TTL_MS = 45_000;
 const MAX_WEB_FALLBACK_CACHE_ENTRIES = 64;
 const WEB_FALLBACK_TIMEOUT_MS = 5000;
@@ -291,6 +292,7 @@ export type SingleReleaseResult =
       repo: string;
       release: LaterboxRelease;
       latest: LaterboxRelease | null;
+      latestStatus?: "ok" | "unavailable";
     }
   | ReleaseFetchError;
 
@@ -2381,6 +2383,7 @@ export async function fetchReleaseByTag(rawTag: string): Promise<SingleReleaseRe
       repo,
       release,
       latest: latestResult.ok ? latestResult.latest : null,
+      latestStatus: latestResult.ok ? "ok" : "unavailable",
     };
   } catch (err) {
     return toFailureResult(repo, err);
@@ -2574,7 +2577,7 @@ async function fetchSitemapReleaseEntriesPrimaryUncached(
 const getCachedSitemapEntries = createCachedLoader(
   fetchSitemapReleaseEntriesPrimaryUncached,
   ["laterbox-sitemap-releases-v1"],
-  3600,
+  SITEMAP_PRIMARY_CACHE_REVALIDATE_SEC,
   ["laterbox-releases"]
 );
 
@@ -2666,16 +2669,18 @@ export function buildReleaseDetailMetadata(
     };
   }
 
-  const allowDownload = canDownloadReleaseApks(
-    result.release.tagName,
-    result.latest?.tagName
-  );
+  const latestUnavailable = result.latestStatus === "unavailable";
+  const allowDownload =
+    !latestUnavailable &&
+    canDownloadReleaseApks(result.release.tagName, result.latest?.tagName);
   return {
     title: allowDownload
       ? `${result.release.title} — APK Download & Checksums`
       : `${result.release.title} — Release Notes & Checksums`,
     description: allowDownload
       ? `Download ${result.release.title} for Android (${ANDROID_MIN_VERSION_LABEL}), read release notes, and verify SHA-256 checksums.`
-      : `View release notes, build metadata, and SHA-256 checksums for archived ${result.release.title} (${ANDROID_MIN_VERSION_LABEL}).`,
+      : latestUnavailable
+        ? `View release notes, build metadata, and SHA-256 checksums for ${result.release.title} (${ANDROID_MIN_VERSION_LABEL}).`
+        : `View release notes, build metadata, and SHA-256 checksums for archived ${result.release.title} (${ANDROID_MIN_VERSION_LABEL}).`,
   };
 }

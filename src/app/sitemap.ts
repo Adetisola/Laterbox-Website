@@ -5,7 +5,7 @@ import {
   getSiteBaseUrl,
 } from "../lib/releases.ts";
 
-export const revalidate = 3600;
+export const revalidate = 1800;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = getSiteBaseUrl();
