@@ -644,6 +644,9 @@ function normalizeRecommendationQuality(
   const obj = asRecord(raw);
   if (!obj) return null;
 
+  const clampCount = (val: number | null): number | null =>
+    val == null ? null : Math.max(0, Math.floor(val));
+
   const byStrategy: WatchRetentionStrategyRow[] = [];
   for (const item of asArray(obj.byStrategy)) {
     const st = asRecord(item);
@@ -652,17 +655,16 @@ function normalizeRecommendationQuality(
     if (!strategy) continue;
     const impressions = Math.max(0, Math.floor(asNumber(st.impressions, 0)));
     const opens = Math.max(0, Math.floor(asNumber(st.opens, 0)));
-    const rawDismissals = asNullableNumber(st.dismissals);
-    const clampedDismissals = rawDismissals == null ? null : Math.max(0, Math.floor(rawDismissals));
-    const rawPlaybackStarts = asNullableNumber(st.playbackStarts);
-    const rawQualifiedWatches = asNullableNumber(st.qualifiedWatches);
-    const rawCompletions = asNullableNumber(st.completions);
+    const clampedDismissals = clampCount(asNullableNumber(st.dismissals));
+    const clampedPlaybackStarts = clampCount(asNullableNumber(st.playbackStarts));
+    const clampedQualifiedWatches = clampCount(asNullableNumber(st.qualifiedWatches));
+    const clampedCompletions = clampCount(asNullableNumber(st.completions));
     const fallbackActivity = Math.max(
       opens,
       clampedDismissals ?? 0,
-      Math.max(0, Math.floor(rawPlaybackStarts ?? 0)),
-      Math.max(0, Math.floor(rawQualifiedWatches ?? 0)),
-      Math.max(0, Math.floor(rawCompletions ?? 0))
+      clampedPlaybackStarts ?? 0,
+      clampedQualifiedWatches ?? 0,
+      clampedCompletions ?? 0
     );
     const suppressed =
       Boolean(st.suppressed) ||
@@ -672,12 +674,12 @@ function normalizeRecommendationQuality(
     byStrategy.push({
       strategy,
       label: asString(st.label) || humanizeSlug(strategy),
-      impressions,
-      opens,
+      impressions: suppressed ? null : impressions,
+      opens: suppressed ? null : opens,
       dismissals: suppressed ? null : clampedDismissals,
-      playbackStarts: suppressed ? null : rawPlaybackStarts,
-      qualifiedWatches: suppressed ? null : rawQualifiedWatches,
-      completions: suppressed ? null : rawCompletions,
+      playbackStarts: suppressed ? null : clampedPlaybackStarts,
+      qualifiedWatches: suppressed ? null : clampedQualifiedWatches,
+      completions: suppressed ? null : clampedCompletions,
       ctr: suppressed ? null : (asNullableNumber(st.ctr) ?? (impressions > 0 ? opens / impressions : null)),
       qualifiedWatchRate: suppressed ? null : asNullableNumber(st.qualifiedWatchRate),
       suppressed,
@@ -692,15 +694,14 @@ function normalizeRecommendationQuality(
     if (!railId) continue;
     const impressions = Math.max(0, Math.floor(asNumber(rl.impressions, 0)));
     const opens = Math.max(0, Math.floor(asNumber(rl.opens, 0)));
-    const rawDismissals = asNullableNumber(rl.dismissals);
-    const clampedDismissals = rawDismissals == null ? null : Math.max(0, Math.floor(rawDismissals));
-    const rawPlaybackStarts = asNullableNumber(rl.playbackStarts);
-    const rawQualifiedWatches = asNullableNumber(rl.qualifiedWatches);
+    const clampedDismissals = clampCount(asNullableNumber(rl.dismissals));
+    const clampedPlaybackStarts = clampCount(asNullableNumber(rl.playbackStarts));
+    const clampedQualifiedWatches = clampCount(asNullableNumber(rl.qualifiedWatches));
     const fallbackActivity = Math.max(
       opens,
       clampedDismissals ?? 0,
-      Math.max(0, Math.floor(rawPlaybackStarts ?? 0)),
-      Math.max(0, Math.floor(rawQualifiedWatches ?? 0))
+      clampedPlaybackStarts ?? 0,
+      clampedQualifiedWatches ?? 0
     );
     const suppressed =
       Boolean(rl.suppressed) ||
@@ -718,11 +719,11 @@ function normalizeRecommendationQuality(
       railId,
       label: asString(rl.label) || humanizeSlug(railId),
       position: posBucket,
-      impressions,
-      opens,
+      impressions: suppressed ? null : impressions,
+      opens: suppressed ? null : opens,
       dismissals: suppressed ? null : clampedDismissals,
-      playbackStarts: suppressed ? null : rawPlaybackStarts,
-      qualifiedWatches: suppressed ? null : rawQualifiedWatches,
+      playbackStarts: suppressed ? null : clampedPlaybackStarts,
+      qualifiedWatches: suppressed ? null : clampedQualifiedWatches,
       ctr: suppressed ? null : (asNullableNumber(rl.ctr) ?? (impressions > 0 ? opens / impressions : null)),
       qualifiedWatchRate: suppressed ? null : asNullableNumber(rl.qualifiedWatchRate),
       suppressed,

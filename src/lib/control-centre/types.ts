@@ -1231,8 +1231,8 @@ export interface WatchRetentionReactionCounts {
 export interface WatchRetentionStrategyRow {
   strategy: string;
   label: string;
-  impressions: number;
-  opens: number;
+  impressions: number | null;
+  opens: number | null;
   dismissals: number | null;
   playbackStarts: number | null;
   qualifiedWatches: number | null;
@@ -1246,8 +1246,8 @@ export interface WatchRetentionRailRow {
   railId: string;
   label: string;
   position: string | number | null;
-  impressions: number;
-  opens: number;
+  impressions: number | null;
+  opens: number | null;
   dismissals: number | null;
   playbackStarts: number | null;
   qualifiedWatches: number | null;

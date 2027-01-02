@@ -59,8 +59,24 @@ test("normalizeWatchRetentionOverview masks dismissals on suppressed cohorts and
         { strategy: "zero_imp_dismiss", impressions: 0, opens: 0, dismissals: 1 },
         { strategy: "zero_imp_open", impressions: 0, opens: 2, dismissals: 0 },
         { strategy: "all_zero", impressions: 0, opens: 0, dismissals: 0 },
-        { strategy: "negative_count", impressions: 25, opens: 4, dismissals: -3 },
-        { strategy: "fractional_count", impressions: 25, opens: 4, dismissals: 2.9 },
+        {
+          strategy: "negative_count",
+          impressions: 25,
+          opens: 4,
+          dismissals: -3,
+          playbackStarts: -2,
+          qualifiedWatches: -1,
+          completions: -4,
+        },
+        {
+          strategy: "fractional_count",
+          impressions: 25,
+          opens: 4,
+          dismissals: 2.9,
+          playbackStarts: 5.8,
+          qualifiedWatches: 3.4,
+          completions: 1.9,
+        },
       ],
       byRailPosition: [
         {
@@ -75,13 +91,32 @@ test("normalizeWatchRetentionOverview masks dismissals on suppressed cohorts and
         { rail: "zero_imp_dismiss_rail", positionBucket: 2, impressions: 0, opens: 0, dismissals: 1 },
         { rail: "zero_imp_open_rail", positionBucket: 3, impressions: 0, opens: 2, dismissals: 0 },
         { rail: "all_zero_rail", positionBucket: 4, impressions: 0, opens: 0, dismissals: 0 },
-        { rail: "fractional_rail", positionBucket: 5, impressions: 25, opens: 5, dismissals: 3.7 },
+        {
+          rail: "negative_rail",
+          positionBucket: 5,
+          impressions: 25,
+          opens: 5,
+          dismissals: -2,
+          playbackStarts: -3,
+          qualifiedWatches: -1,
+        },
+        {
+          rail: "fractional_rail",
+          positionBucket: 6,
+          impressions: 25,
+          opens: 5,
+          dismissals: 3.7,
+          playbackStarts: 4.9,
+          qualifiedWatches: 2.2,
+        },
       ],
     },
   });
 
   const smallStrategy = overview.recommendationQuality?.byStrategy.find((r) => r.strategy === "small_cohort");
   assert.equal(smallStrategy?.suppressed, true);
+  assert.equal(smallStrategy?.impressions, null);
+  assert.equal(smallStrategy?.opens, null);
   assert.equal(smallStrategy?.dismissals, null);
   assert.equal(smallStrategy?.playbackStarts, null);
   assert.equal(smallStrategy?.qualifiedWatches, null);
@@ -90,24 +125,38 @@ test("normalizeWatchRetentionOverview masks dismissals on suppressed cohorts and
 
   const zeroImpDismiss = overview.recommendationQuality?.byStrategy.find((r) => r.strategy === "zero_imp_dismiss");
   assert.equal(zeroImpDismiss?.suppressed, true);
+  assert.equal(zeroImpDismiss?.impressions, null);
+  assert.equal(zeroImpDismiss?.opens, null);
   assert.equal(zeroImpDismiss?.dismissals, null);
 
   const zeroImpOpen = overview.recommendationQuality?.byStrategy.find((r) => r.strategy === "zero_imp_open");
   assert.equal(zeroImpOpen?.suppressed, true);
+  assert.equal(zeroImpOpen?.impressions, null);
+  assert.equal(zeroImpOpen?.opens, null);
   assert.equal(zeroImpOpen?.dismissals, null);
 
   const allZero = overview.recommendationQuality?.byStrategy.find((r) => r.strategy === "all_zero");
   assert.equal(allZero?.suppressed, false);
+  assert.equal(allZero?.impressions, 0);
+  assert.equal(allZero?.opens, 0);
   assert.equal(allZero?.dismissals, 0);
 
   const negativeStrategy = overview.recommendationQuality?.byStrategy.find((r) => r.strategy === "negative_count");
   assert.equal(negativeStrategy?.dismissals, 0);
+  assert.equal(negativeStrategy?.playbackStarts, 0);
+  assert.equal(negativeStrategy?.qualifiedWatches, 0);
+  assert.equal(negativeStrategy?.completions, 0);
 
   const fractionalStrategy = overview.recommendationQuality?.byStrategy.find((r) => r.strategy === "fractional_count");
   assert.equal(fractionalStrategy?.dismissals, 2);
+  assert.equal(fractionalStrategy?.playbackStarts, 5);
+  assert.equal(fractionalStrategy?.qualifiedWatches, 3);
+  assert.equal(fractionalStrategy?.completions, 1);
 
   const smallRail = overview.recommendationQuality?.byRailPosition.find((r) => r.railId === "small_rail");
   assert.equal(smallRail?.suppressed, true);
+  assert.equal(smallRail?.impressions, null);
+  assert.equal(smallRail?.opens, null);
   assert.equal(smallRail?.dismissals, null);
   assert.equal(smallRail?.playbackStarts, null);
   assert.equal(smallRail?.qualifiedWatches, null);
@@ -115,16 +164,29 @@ test("normalizeWatchRetentionOverview masks dismissals on suppressed cohorts and
 
   const zeroImpDismissRail = overview.recommendationQuality?.byRailPosition.find((r) => r.railId === "zero_imp_dismiss_rail");
   assert.equal(zeroImpDismissRail?.suppressed, true);
+  assert.equal(zeroImpDismissRail?.impressions, null);
+  assert.equal(zeroImpDismissRail?.opens, null);
   assert.equal(zeroImpDismissRail?.dismissals, null);
 
   const zeroImpOpenRail = overview.recommendationQuality?.byRailPosition.find((r) => r.railId === "zero_imp_open_rail");
   assert.equal(zeroImpOpenRail?.suppressed, true);
+  assert.equal(zeroImpOpenRail?.impressions, null);
+  assert.equal(zeroImpOpenRail?.opens, null);
   assert.equal(zeroImpOpenRail?.dismissals, null);
 
   const allZeroRail = overview.recommendationQuality?.byRailPosition.find((r) => r.railId === "all_zero_rail");
   assert.equal(allZeroRail?.suppressed, false);
+  assert.equal(allZeroRail?.impressions, 0);
+  assert.equal(allZeroRail?.opens, 0);
   assert.equal(allZeroRail?.dismissals, 0);
+
+  const negativeRail = overview.recommendationQuality?.byRailPosition.find((r) => r.railId === "negative_rail");
+  assert.equal(negativeRail?.dismissals, 0);
+  assert.equal(negativeRail?.playbackStarts, 0);
+  assert.equal(negativeRail?.qualifiedWatches, 0);
 
   const fractionalRail = overview.recommendationQuality?.byRailPosition.find((r) => r.railId === "fractional_rail");
   assert.equal(fractionalRail?.dismissals, 3);
+  assert.equal(fractionalRail?.playbackStarts, 4);
+  assert.equal(fractionalRail?.qualifiedWatches, 2);
 });

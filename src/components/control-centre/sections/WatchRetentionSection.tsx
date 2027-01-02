@@ -907,9 +907,11 @@ export function WatchRetentionSection({
                       {rec.byStrategy.map((s) => (
                         <tr key={s.strategy} className="border-t border-[var(--border-subtle)]">
                           <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">{s.label}</td>
-                          <td className="py-2 pr-3 font-mono-meta">{s.impressions.toLocaleString("en-US")}</td>
                           <td className="py-2 pr-3 font-mono-meta">
-                            {s.suppressed ? "—" : s.opens.toLocaleString("en-US")}
+                            {s.suppressed || s.impressions == null ? "—" : s.impressions.toLocaleString("en-US")}
+                          </td>
+                          <td className="py-2 pr-3 font-mono-meta">
+                            {s.suppressed || s.opens == null ? "—" : s.opens.toLocaleString("en-US")}
                           </td>
                           {showDismissals && (
                             <td className="py-2 pr-3 font-mono-meta">
@@ -984,9 +986,11 @@ export function WatchRetentionSection({
                                 : rl.position
                               : "—"}
                           </td>
-                          <td className="py-2 pr-3 font-mono-meta">{rl.impressions.toLocaleString("en-US")}</td>
                           <td className="py-2 pr-3 font-mono-meta">
-                            {rl.suppressed ? "—" : rl.opens.toLocaleString("en-US")}
+                            {rl.suppressed || rl.impressions == null ? "—" : rl.impressions.toLocaleString("en-US")}
+                          </td>
+                          <td className="py-2 pr-3 font-mono-meta">
+                            {rl.suppressed || rl.opens == null ? "—" : rl.opens.toLocaleString("en-US")}
                           </td>
                           {showDismissals && (
                             <td className="py-2 pr-3 font-mono-meta">
