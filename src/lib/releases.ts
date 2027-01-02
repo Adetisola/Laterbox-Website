@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { parseInlineMarkdown, type InlineToken } from "./inline-markdown.ts";
 import { ANDROID_MIN_VERSION_LABEL } from "./release-constants.ts";
 
 export { ANDROID_MIN_VERSION_LABEL, SIGNING_CERT_SHA256, SUPPORT_EMAIL } from "./release-constants.ts";
@@ -440,16 +441,32 @@ function capSummaryPoint(text: string): string {
 }
 
 export function stripInlineMarkdown(text: string): string {
-  return text
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/~~([^~]+)~~/g, "$1")
-    .replace(/(^|[^\w*])\*([^*]+)\*(?=[^\w*]|$)/g, "$1$2")
-    .replace(/(^|[^\w_])_([^_]+)_(?=[^\w_]|$)/g, "$1$2")
-    .replace(/\s+/g, " ")
-    .trim();
+  const parts: string[] = [];
+  let pendingSpace = false;
+
+  function append(tokens: InlineToken[]) {
+    for (const token of tokens) {
+      if ("children" in token) {
+        append(token.children);
+      } else if (token.kind === "code") {
+        if (pendingSpace && parts.length > 0) parts.push(" ");
+        parts.push(token.value);
+        pendingSpace = false;
+      } else {
+        const content = token.value.trim().replace(/\s+/g, " ");
+        if (content) {
+          if ((pendingSpace || /^\s/.test(token.value)) && parts.length > 0) parts.push(" ");
+          parts.push(content);
+          pendingSpace = /\s$/.test(token.value);
+        } else if (token.value) {
+          pendingSpace = true;
+        }
+      }
+    }
+  }
+
+  append(parseInlineMarkdown(text));
+  return parts.join("");
 }
 
 export function extractSummaryPoints(markdown: string, maxPoints = 4): string[] {

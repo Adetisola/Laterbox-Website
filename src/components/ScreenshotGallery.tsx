@@ -343,82 +343,85 @@ export function ScreenshotGallery({
         {playbackControl}
       </div>
 
-      {/* Staged Android Device + Content-Hugging Micro-Chips */}
       <div
         id="hero-view-tabpanel"
         role="tabpanel"
+        tabIndex={0}
         aria-labelledby={`hero-view-tab-${selected.id}`}
-        className="hero-depth-stage relative mt-8 flex w-full max-w-3xl items-center justify-center py-2"
+        className="mt-8 flex w-full max-w-3xl flex-col items-center"
       >
-        <div
-          aria-hidden="true"
-          className="hero-sanctuary-halo pointer-events-none absolute left-1/2 top-1/2 h-[340px] w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-full"
-        />
+        {/* Staged Android Device + Content-Hugging Micro-Chips */}
+        <div className="hero-depth-stage relative flex w-full items-center justify-center py-2">
+          <div
+            aria-hidden="true"
+            className="hero-sanctuary-halo pointer-events-none absolute left-1/2 top-1/2 h-[340px] w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-full"
+          />
 
-        {CHIP_POSITIONS.map((desktopClassName, slotIndex) => {
-          const chip = selected.chips[slotIndex];
-          return (
-            <div
-              key={`${slotIndex}-${chip.id}`}
-              style={{ animationDelay: `${slotIndex * 55}ms` }}
-              className={`surface-elevated hero-depth-chip hero-enter absolute z-20 hidden w-max max-w-[272px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 md:flex ${desktopClassName}`}
-            >
-              <span
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
+          {CHIP_POSITIONS.map((desktopClassName, slotIndex) => {
+            const chip = selected.chips[slotIndex];
+            return (
+              <div
+                key={`${slotIndex}-${chip.id}`}
+                style={{ animationDelay: `${slotIndex * 55}ms` }}
+                className={`surface-elevated hero-depth-chip hero-enter absolute z-20 hidden w-max max-w-[272px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 md:flex ${desktopClassName}`}
               >
-                {chip.icon}
-              </span>
-              <div className="text-left">
-                <p className="whitespace-nowrap text-xs font-medium text-[var(--text-primary)]">
-                  {chip.title}
-                </p>
-                <p className="whitespace-nowrap text-[11px] text-[var(--text-secondary)]">
-                  {chip.subtitle}
-                </p>
-              </div>
-            </div>
-          );
-        })}
-
-        {/* Android Device Bezel */}
-        <div className="device-bezel hero-depth-device relative z-10 w-[264px] sm:w-[278px]">
-          <div className="device-screen relative aspect-[720/1530] w-full">
-            {HERO_VISUAL_STATES.map((shot) => {
-              const isActive = shot.id === selected.id;
-              return (
-                <div
-                  key={shot.id}
-                  aria-hidden={!isActive}
-                  className={`absolute inset-0 transition-opacity duration-400 ease-out ${
-                    isActive ? "opacity-100" : "pointer-events-none opacity-0"
-                  }`}
+                <span
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${chip.iconBgClassName}`}
                 >
-                  <Image
-                    src={shot.src}
-                    alt={shot.alt}
-                    width={720}
-                    height={1530}
-                    sizes="(max-width: 640px) 264px, 278px"
-                    {...(shot.id === "inbox"
-                      ? { preload: true }
-                      : { loading: isActive ? "eager" : "lazy" })}
-                    className="h-full w-full object-cover"
-                  />
+                  {chip.icon}
+                </span>
+                <div className="text-left">
+                  <p className="whitespace-nowrap text-xs font-medium text-[var(--text-primary)]">
+                    {chip.title}
+                  </p>
+                  <p className="whitespace-nowrap text-[11px] text-[var(--text-secondary)]">
+                    {chip.subtitle}
+                  </p>
                 </div>
-              );
-            })}
+              </div>
+            );
+          })}
+
+          {/* Android Device Bezel */}
+          <div className="device-bezel hero-depth-device relative z-10 w-[264px] sm:w-[278px]">
+            <div className="device-screen relative aspect-[720/1530] w-full">
+              {HERO_VISUAL_STATES.map((shot) => {
+                const isActive = shot.id === selected.id;
+                return (
+                  <div
+                    key={shot.id}
+                    aria-hidden={!isActive}
+                    className={`absolute inset-0 transition-opacity duration-400 ease-out ${
+                      isActive ? "opacity-100" : "pointer-events-none opacity-0"
+                    }`}
+                  >
+                    <Image
+                      src={shot.src}
+                      alt={shot.alt}
+                      width={720}
+                      height={1530}
+                      sizes="(max-width: 640px) 264px, 278px"
+                      {...(shot.id === "inbox"
+                        ? { preload: true }
+                        : { loading: isActive ? "eager" : "lazy" })}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Caption synced with active view */}
-      <p
-        key={selected.id}
-        className="hero-enter mt-4 max-w-md text-center text-sm leading-relaxed text-[var(--text-secondary)]"
-      >
-        <strong className="font-medium text-[var(--text-primary)]">{selected.title}:</strong>{" "}
-        {selected.caption}
-      </p>
+        {/* Caption synced with active view */}
+        <p
+          key={selected.id}
+          className="hero-enter mt-4 max-w-md text-center text-sm leading-relaxed text-[var(--text-secondary)]"
+        >
+          <strong className="font-medium text-[var(--text-primary)]">{selected.title}:</strong>{" "}
+          {selected.caption}
+        </p>
+      </div>
 
       {/* Mobile seamless marquee of core pillar chip cards */}
       <div

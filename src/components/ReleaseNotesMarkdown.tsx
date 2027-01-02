@@ -1,55 +1,57 @@
 import React from "react";
+import { getSafeInlineLink, parseInlineMarkdown, type InlineToken } from "../lib/inline-markdown.ts";
 
 interface ReleaseNotesMarkdownProps {
   markdown: string;
 }
 
-const INLINE_TOKEN_RE =
-  /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|(?<![\w*])\*[^*\n]+\*(?![\w*]))/g;
+function renderInlineTokens(tokens: InlineToken[], allowLinks = true): React.ReactNode {
+  return tokens.map((token, index) => {
+    switch (token.kind) {
+      case "text":
+        return token.value;
+      case "code":
+        return (
+          <code
+            key={index}
+            className="rounded bg-[var(--surface-recessed)] px-1.5 py-0.5 font-mono-meta text-[0.9em] text-[var(--text-primary)]"
+          >
+            {token.value}
+          </code>
+        );
+      case "strong":
+        return (
+          <strong key={index} className="font-semibold text-[var(--text-primary)]">
+            {renderInlineTokens(token.children, allowLinks)}
+          </strong>
+        );
+      case "em":
+        return <em key={index}>{renderInlineTokens(token.children, allowLinks)}</em>;
+      case "del":
+        return <del key={index}>{renderInlineTokens(token.children, allowLinks)}</del>;
+      case "link": {
+        const label = renderInlineTokens(token.children, false);
+        const link = allowLinks ? getSafeInlineLink(token.destination) : null;
+        return link ? (
+          <a
+            key={index}
+            href={link.href}
+            rel="noopener noreferrer"
+            target={link.external ? "_blank" : undefined}
+            className="underline underline-offset-2"
+          >
+            {label}
+          </a>
+        ) : (
+          <React.Fragment key={index}>{label}</React.Fragment>
+        );
+      }
+    }
+  });
+}
 
 function renderInlineMarkdown(text: string): React.ReactNode {
-  const nodes: React.ReactNode[] = [];
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  let tokenIdx = 0;
-  INLINE_TOKEN_RE.lastIndex = 0;
-
-  while ((match = INLINE_TOKEN_RE.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
-    }
-    const token = match[0];
-    if (
-      (token.startsWith("**") && token.endsWith("**")) ||
-      (token.startsWith("__") && token.endsWith("__"))
-    ) {
-      nodes.push(
-        <strong key={`b-${tokenIdx++}`} className="font-semibold text-[var(--text-primary)]">
-          {token.slice(2, -2)}
-        </strong>
-      );
-    } else if (token.startsWith("`") && token.endsWith("`")) {
-      nodes.push(
-        <code
-          key={`c-${tokenIdx++}`}
-          className="rounded bg-[var(--surface-recessed)] px-1.5 py-0.5 font-mono-meta text-[0.9em] text-[var(--text-primary)]"
-        >
-          {token.slice(1, -1)}
-        </code>
-      );
-    } else if (token.startsWith("*") && token.endsWith("*")) {
-      nodes.push(<em key={`i-${tokenIdx++}`}>{token.slice(1, -1)}</em>);
-    } else {
-      nodes.push(token);
-    }
-    lastIndex = match.index + token.length;
-  }
-
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
-  }
-
-  return nodes.length === 1 ? nodes[0] : nodes;
+  return renderInlineTokens(parseInlineMarkdown(text));
 }
 
 export function ReleaseNotesMarkdown({ markdown }: ReleaseNotesMarkdownProps) {

@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import { fetchSitemapReleaseEntries, getSiteBaseUrl } from "@/lib/releases";
+import { fetchSitemapReleaseEntries, getSiteBaseUrl } from "../lib/releases.ts";
 
 export const revalidate = 3600;
 
@@ -37,7 +37,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   for (const rel of entriesList) {
     const parsedDate = rel.publishedAt ? new Date(rel.publishedAt) : null;
     entries.push({
-      url: `${baseUrl}/releases/${rel.tagName}`,
+      url: `${baseUrl}/releases/${encodeURIComponent(rel.tagName)}`,
       lastModified:
         parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : undefined,
       changeFrequency: "monthly",
