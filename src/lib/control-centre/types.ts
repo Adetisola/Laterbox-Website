@@ -1183,6 +1183,7 @@ export interface WatchRetentionColdVsWarmBucket {
   suppressed: boolean;
   streamResolveP50Ms: number | null;
   playerFirstFrameP50Ms: number | null;
+  playerFirstFrameP95Ms: number | null;
   successRate: number | null;
 }
 
@@ -1232,6 +1233,7 @@ export interface WatchRetentionStrategyRow {
   label: string;
   impressions: number;
   opens: number;
+  dismissals: number | null;
   playbackStarts: number | null;
   qualifiedWatches: number | null;
   completions: number | null;
@@ -1246,6 +1248,7 @@ export interface WatchRetentionRailRow {
   position: string | number | null;
   impressions: number;
   opens: number;
+  dismissals: number | null;
   playbackStarts: number | null;
   qualifiedWatches: number | null;
   ctr: number | null;

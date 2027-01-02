@@ -12,6 +12,7 @@ import {
   formatRateOrNA,
   formatSuppressedCohortCell,
   getExperimentConfidenceBadge,
+  humanizeWatchRetentionSlug,
   isCohortCellSuppressed,
 } from "@/lib/control-centre/watch-retention";
 import type {
@@ -672,13 +673,7 @@ export function WatchRetentionSection({
                           </StatusBadge>
                         )}
                       </div>
-                      <div className="grid grid-cols-3 gap-2 text-[11px]">
-                        <div>
-                          <span className="block text-[var(--text-tertiary)]">Resolve p50</span>
-                          <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
-                            {bucket.suppressed ? "—" : formatLatencyMs(bucket.streamResolveP50Ms)}
-                          </span>
-                        </div>
+                      <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-3">
                         <div>
                           <span className="block text-[var(--text-tertiary)]">First Frame p50</span>
                           <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
@@ -686,11 +681,27 @@ export function WatchRetentionSection({
                           </span>
                         </div>
                         <div>
-                          <span className="block text-[var(--text-tertiary)]">Success</span>
+                          <span className="block text-[var(--text-tertiary)]">First Frame p95</span>
                           <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
-                            {bucket.suppressed ? "—" : formatRateOrNA(bucket.successRate)}
+                            {bucket.suppressed ? "—" : formatLatencyMs(bucket.playerFirstFrameP95Ms)}
                           </span>
                         </div>
+                        {bucket.streamResolveP50Ms != null && (
+                          <div>
+                            <span className="block text-[var(--text-tertiary)]">Resolve p50</span>
+                            <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
+                              {bucket.suppressed ? "—" : formatLatencyMs(bucket.streamResolveP50Ms)}
+                            </span>
+                          </div>
+                        )}
+                        {bucket.successRate != null && (
+                          <div>
+                            <span className="block text-[var(--text-tertiary)]">Success</span>
+                            <span className="font-mono-meta font-semibold text-[var(--text-primary)]">
+                              {bucket.suppressed ? "—" : formatRateOrNA(bucket.successRate)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ) : null
@@ -724,6 +735,9 @@ export function WatchRetentionSection({
                   const hasComplementarySuppression = rows.some(
                     (r) => !r.suppressed && r.complementarySuppressed
                   );
+                  const hasEarlyExit = rows.some(
+                    (r) => !r.suppressed && r.earlyExitRate != null
+                  );
                   return (
                     <div
                       key={title}
@@ -739,7 +753,7 @@ export function WatchRetentionSection({
                             <th className="py-1.5 pr-3 font-medium">Samples</th>
                             <th className="py-1.5 pr-3 font-medium">Success</th>
                             <th className="py-1.5 pr-3 font-medium">FF p50/p95</th>
-                            <th className="py-1.5 font-medium">Early exit</th>
+                            {hasEarlyExit && <th className="py-1.5 font-medium">Early exit</th>}
                           </tr>
                         </thead>
                         <tbody>
@@ -778,9 +792,11 @@ export function WatchRetentionSection({
                                   ? "—"
                                   : `${formatLatencyMs(r.firstFrameP50Ms)} / ${formatLatencyMs(r.firstFrameP95Ms)}`}
                               </td>
-                              <td className="py-2 font-mono-meta">
-                                {r.suppressed ? "—" : formatRateOrNA(r.earlyExitRate)}
-                              </td>
+                              {hasEarlyExit && (
+                                <td className="py-2 font-mono-meta">
+                                  {r.suppressed ? "—" : formatRateOrNA(r.earlyExitRate)}
+                                </td>
+                              )}
                             </tr>
                           ))}
                         </tbody>
@@ -851,10 +867,12 @@ export function WatchRetentionSection({
                 label="Dismissals"
                 value={formatCountOrNA(rec.dismissals ?? rec.reactionCounts?.dismissals)}
               />
-              <MetricTile
-                label="Hides"
-                value={formatCountOrNA(rec.reactionCounts?.hides)}
-              />
+              {rec.reactionCounts?.hides != null && (
+                <MetricTile
+                  label="Hides"
+                  value={formatCountOrNA(rec.reactionCounts.hides)}
+                />
+              )}
               <MetricTile
                 label="Repeat Exposure Rate"
                 value={formatRateOrNA(rec.repeatExposureRate)}
@@ -862,106 +880,144 @@ export function WatchRetentionSection({
               />
             </div>
 
-            {rec.byStrategy.length > 0 && (
-              <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-3.5">
-                <h3 className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
-                  By Strategy
-                </h3>
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="text-left text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
-                      <th className="py-1.5 pr-3 font-medium">Strategy</th>
-                      <th className="py-1.5 pr-3 font-medium">Impressions</th>
-                      <th className="py-1.5 pr-3 font-medium">Opens</th>
-                      <th className="py-1.5 pr-3 font-medium">Plays</th>
-                      <th className="py-1.5 pr-3 font-medium">Qualified</th>
-                      <th className="py-1.5 pr-3 font-medium">CTR</th>
-                      <th className="py-1.5 font-medium">Qualified Rate</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rec.byStrategy.map((s) => (
-                      <tr key={s.strategy} className="border-t border-[var(--border-subtle)]">
-                        <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">{s.label}</td>
-                        <td className="py-2 pr-3 font-mono-meta">{s.impressions.toLocaleString("en-US")}</td>
-                        <td className="py-2 pr-3 font-mono-meta">{s.opens.toLocaleString("en-US")}</td>
-                        <td className="py-2 pr-3 font-mono-meta">
-                          {s.playbackStarts != null ? s.playbackStarts.toLocaleString("en-US") : "—"}
-                        </td>
-                        <td className="py-2 pr-3 font-mono-meta">
-                          {s.qualifiedWatches != null ? s.qualifiedWatches.toLocaleString("en-US") : "—"}
-                        </td>
-                        <td className="py-2 pr-3 font-mono-meta">
-                          {s.suppressed ? (
-                            <StatusBadge tone="warning">Suppressed (&lt;{minCohortSize})</StatusBadge>
-                          ) : (
-                            formatRateOrNA(s.ctr)
-                          )}
-                        </td>
-                        <td className="py-2 font-mono-meta">
-                          {s.suppressed ? "—" : formatRateOrNA(s.qualifiedWatchRate)}
-                        </td>
+            {rec.byStrategy.length > 0 && (() => {
+              const showPlays = rec.byStrategy.some((s) => s.playbackStarts != null);
+              const showQualified = rec.byStrategy.some((s) => s.qualifiedWatches != null);
+              const showQualifiedRate = rec.byStrategy.some((s) => !s.suppressed && s.qualifiedWatchRate != null);
+              const showDismissals = rec.byStrategy.some((s) => s.dismissals != null);
+              return (
+                <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-3.5">
+                  <h3 className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
+                    By Strategy
+                  </h3>
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="text-left text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
+                        <th className="py-1.5 pr-3 font-medium">Strategy</th>
+                        <th className="py-1.5 pr-3 font-medium">Impressions</th>
+                        <th className="py-1.5 pr-3 font-medium">Opens</th>
+                        {showDismissals && <th className="py-1.5 pr-3 font-medium">Dismissals</th>}
+                        {showPlays && <th className="py-1.5 pr-3 font-medium">Plays</th>}
+                        {showQualified && <th className="py-1.5 pr-3 font-medium">Qualified</th>}
+                        <th className="py-1.5 pr-3 font-medium">CTR</th>
+                        {showQualifiedRate && <th className="py-1.5 font-medium">Qualified Rate</th>}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    </thead>
+                    <tbody>
+                      {rec.byStrategy.map((s) => (
+                        <tr key={s.strategy} className="border-t border-[var(--border-subtle)]">
+                          <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">{s.label}</td>
+                          <td className="py-2 pr-3 font-mono-meta">{s.impressions.toLocaleString("en-US")}</td>
+                          <td className="py-2 pr-3 font-mono-meta">{s.opens.toLocaleString("en-US")}</td>
+                          {showDismissals && (
+                            <td className="py-2 pr-3 font-mono-meta">
+                              {s.dismissals != null ? s.dismissals.toLocaleString("en-US") : "—"}
+                            </td>
+                          )}
+                          {showPlays && (
+                            <td className="py-2 pr-3 font-mono-meta">
+                              {s.playbackStarts != null ? s.playbackStarts.toLocaleString("en-US") : "—"}
+                            </td>
+                          )}
+                          {showQualified && (
+                            <td className="py-2 pr-3 font-mono-meta">
+                              {s.qualifiedWatches != null ? s.qualifiedWatches.toLocaleString("en-US") : "—"}
+                            </td>
+                          )}
+                          <td className="py-2 pr-3 font-mono-meta">
+                            {s.suppressed ? (
+                              <StatusBadge tone="warning">Suppressed (&lt;{minCohortSize})</StatusBadge>
+                            ) : (
+                              formatRateOrNA(s.ctr)
+                            )}
+                          </td>
+                          {showQualifiedRate && (
+                            <td className="py-2 font-mono-meta">
+                              {s.suppressed ? "—" : formatRateOrNA(s.qualifiedWatchRate)}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
 
-            {rec.byRailPosition.length > 0 && (
-              <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-3.5">
-                <h3 className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
-                  By Rail &amp; Position
-                </h3>
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="text-left text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
-                      <th className="py-1.5 pr-3 font-medium">Rail</th>
-                      <th className="py-1.5 pr-3 font-medium">Pos</th>
-                      <th className="py-1.5 pr-3 font-medium">Impressions</th>
-                      <th className="py-1.5 pr-3 font-medium">Plays</th>
-                      <th className="py-1.5 pr-3 font-medium">Qualified</th>
-                      <th className="py-1.5 pr-3 font-medium">CTR</th>
-                      <th className="py-1.5 font-medium">Qualified Rate</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rec.byRailPosition.map((rl) => (
-                      <tr
-                        key={`${rl.railId}-${rl.position ?? "na"}`}
-                        className="border-t border-[var(--border-subtle)]"
-                      >
-                        <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">{rl.label}</td>
-                        <td className="py-2 pr-3 font-mono-meta text-[var(--text-secondary)]">
-                          {rl.position != null
-                            ? typeof rl.position === "number"
-                              ? `#${rl.position}`
-                              : rl.position
-                            : "—"}
-                        </td>
-                        <td className="py-2 pr-3 font-mono-meta">{rl.impressions.toLocaleString("en-US")}</td>
-                        <td className="py-2 pr-3 font-mono-meta">
-                          {rl.playbackStarts != null ? rl.playbackStarts.toLocaleString("en-US") : "—"}
-                        </td>
-                        <td className="py-2 pr-3 font-mono-meta">
-                          {rl.qualifiedWatches != null ? rl.qualifiedWatches.toLocaleString("en-US") : "—"}
-                        </td>
-                        <td className="py-2 pr-3 font-mono-meta">
-                          {rl.suppressed ? (
-                            <StatusBadge tone="warning">Suppressed (&lt;{minCohortSize})</StatusBadge>
-                          ) : (
-                            formatRateOrNA(rl.ctr)
-                          )}
-                        </td>
-                        <td className="py-2 font-mono-meta">
-                          {rl.suppressed ? "—" : formatRateOrNA(rl.qualifiedWatchRate)}
-                        </td>
+            {rec.byRailPosition.length > 0 && (() => {
+              const showPlays = rec.byRailPosition.some((rl) => rl.playbackStarts != null);
+              const showQualified = rec.byRailPosition.some((rl) => rl.qualifiedWatches != null);
+              const showQualifiedRate = rec.byRailPosition.some((rl) => !rl.suppressed && rl.qualifiedWatchRate != null);
+              const showDismissals = rec.byRailPosition.some((rl) => rl.dismissals != null);
+              return (
+                <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-secondary)]/35 p-3.5">
+                  <h3 className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
+                    By Rail &amp; Position
+                  </h3>
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="text-left text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
+                        <th className="py-1.5 pr-3 font-medium">Rail</th>
+                        <th className="py-1.5 pr-3 font-medium">Pos</th>
+                        <th className="py-1.5 pr-3 font-medium">Impressions</th>
+                        <th className="py-1.5 pr-3 font-medium">Opens</th>
+                        {showDismissals && <th className="py-1.5 pr-3 font-medium">Dismissals</th>}
+                        {showPlays && <th className="py-1.5 pr-3 font-medium">Plays</th>}
+                        {showQualified && <th className="py-1.5 pr-3 font-medium">Qualified</th>}
+                        <th className="py-1.5 pr-3 font-medium">CTR</th>
+                        {showQualifiedRate && <th className="py-1.5 font-medium">Qualified Rate</th>}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    </thead>
+                    <tbody>
+                      {rec.byRailPosition.map((rl) => (
+                        <tr
+                          key={`${rl.railId}-${rl.position ?? "na"}`}
+                          className="border-t border-[var(--border-subtle)]"
+                        >
+                          <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">{rl.label}</td>
+                          <td className="py-2 pr-3 font-mono-meta text-[var(--text-secondary)]">
+                            {rl.position != null
+                              ? typeof rl.position === "number"
+                                ? `#${rl.position}`
+                                : rl.position
+                              : "—"}
+                          </td>
+                          <td className="py-2 pr-3 font-mono-meta">{rl.impressions.toLocaleString("en-US")}</td>
+                          <td className="py-2 pr-3 font-mono-meta">{rl.opens.toLocaleString("en-US")}</td>
+                          {showDismissals && (
+                            <td className="py-2 pr-3 font-mono-meta">
+                              {rl.dismissals != null ? rl.dismissals.toLocaleString("en-US") : "—"}
+                            </td>
+                          )}
+                          {showPlays && (
+                            <td className="py-2 pr-3 font-mono-meta">
+                              {rl.playbackStarts != null ? rl.playbackStarts.toLocaleString("en-US") : "—"}
+                            </td>
+                          )}
+                          {showQualified && (
+                            <td className="py-2 pr-3 font-mono-meta">
+                              {rl.qualifiedWatches != null ? rl.qualifiedWatches.toLocaleString("en-US") : "—"}
+                            </td>
+                          )}
+                          <td className="py-2 pr-3 font-mono-meta">
+                            {rl.suppressed ? (
+                              <StatusBadge tone="warning">Suppressed (&lt;{minCohortSize})</StatusBadge>
+                            ) : (
+                              formatRateOrNA(rl.ctr)
+                            )}
+                          </td>
+                          {showQualifiedRate && (
+                            <td className="py-2 font-mono-meta">
+                              {rl.suppressed ? "—" : formatRateOrNA(rl.qualifiedWatchRate)}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
           </div>
         )}
       </SectionCard>
@@ -1018,7 +1074,7 @@ export function WatchRetentionSection({
                 <div className="flex flex-wrap gap-1.5">
                   {notif.suppressedByReason.map((item) => (
                     <StatusBadge key={item.reason} tone="neutral">
-                      {item.reason}: {item.count.toLocaleString("en-US")}
+                      {humanizeWatchRetentionSlug(item.reason)}: {item.count.toLocaleString("en-US")}
                     </StatusBadge>
                   ))}
                 </div>

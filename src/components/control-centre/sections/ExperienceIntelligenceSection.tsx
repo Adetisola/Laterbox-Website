@@ -433,7 +433,7 @@ export function ExperienceIntelligenceSection({
                     {formatUsd(gateway?.monthlyCostUsd ?? 0)}
                   </p>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Est. spend (UTC){" "}
+                    Monthly est. spend ({gateway?.monthKey || "UTC"}){" "}
                     {liveMonthlyBudget > 0 ? `/ $${liveMonthlyBudget.toFixed(0)}` : "/ Unlimited"}
                   </p>
                 </div>

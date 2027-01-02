@@ -63,12 +63,46 @@ function asNullableString(val: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function humanizeSlug(raw: string): string {
+const SLUG_UPPERCASE_ACRONYMS = new Set([
+  "http",
+  "https",
+  "io",
+  "api",
+  "os",
+  "dns",
+  "ssl",
+  "tls",
+  "cdn",
+  "url",
+  "ui",
+  "ai",
+  "ei",
+  "ttl",
+  "apk",
+  "sql",
+]);
+
+const SLUG_LOWERCASE_CONNECTORS = new Set(["or", "and", "of", "to", "in", "by", "on"]);
+
+export function humanizeWatchRetentionSlug(raw: string): string {
   return raw
     .split(/[_\s-]+/)
     .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .map((part, idx) => {
+      const lower = part.toLowerCase();
+      if (SLUG_UPPERCASE_ACRONYMS.has(lower)) {
+        return lower.toUpperCase();
+      }
+      if (idx > 0 && SLUG_LOWERCASE_CONNECTORS.has(lower)) {
+        return lower;
+      }
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
     .join(" ");
+}
+
+function humanizeSlug(raw: string): string {
+  return humanizeWatchRetentionSlug(raw);
 }
 
 function normalizeRatePercent(rate: number): string {
@@ -471,6 +505,7 @@ function normalizeColdVsWarmBucket(
     suppressed,
     streamResolveP50Ms: suppressed ? null : asNullableNumber(obj.streamResolveP50Ms),
     playerFirstFrameP50Ms: suppressed ? null : asNullableNumber(obj.playerFirstFrameP50Ms ?? obj.p50Ms),
+    playerFirstFrameP95Ms: suppressed ? null : asNullableNumber(obj.playerFirstFrameP95Ms ?? obj.p95Ms),
     successRate: suppressed ? null : asNullableNumber(obj.successRate),
   };
 }
@@ -623,6 +658,7 @@ function normalizeRecommendationQuality(
       label: asString(st.label) || humanizeSlug(strategy),
       impressions,
       opens,
+      dismissals: asNullableNumber(st.dismissals),
       playbackStarts: asNullableNumber(st.playbackStarts),
       qualifiedWatches: asNullableNumber(st.qualifiedWatches),
       completions: asNullableNumber(st.completions),
@@ -654,6 +690,7 @@ function normalizeRecommendationQuality(
       position: posBucket,
       impressions,
       opens,
+      dismissals: asNullableNumber(rl.dismissals),
       playbackStarts: asNullableNumber(rl.playbackStarts),
       qualifiedWatches: asNullableNumber(rl.qualifiedWatches),
       ctr: suppressed ? null : (asNullableNumber(rl.ctr) ?? (impressions > 0 ? opens / impressions : null)),
