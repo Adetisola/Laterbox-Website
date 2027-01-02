@@ -652,17 +652,32 @@ function normalizeRecommendationQuality(
     if (!strategy) continue;
     const impressions = Math.max(0, Math.floor(asNumber(st.impressions, 0)));
     const opens = Math.max(0, Math.floor(asNumber(st.opens, 0)));
-    const suppressed = Boolean(st.suppressed) || (impressions > 0 && impressions < minCohortSize);
     const rawDismissals = asNullableNumber(st.dismissals);
+    const clampedDismissals = rawDismissals == null ? null : Math.max(0, Math.floor(rawDismissals));
+    const rawPlaybackStarts = asNullableNumber(st.playbackStarts);
+    const rawQualifiedWatches = asNullableNumber(st.qualifiedWatches);
+    const rawCompletions = asNullableNumber(st.completions);
+    const fallbackActivity = Math.max(
+      opens,
+      clampedDismissals ?? 0,
+      Math.max(0, Math.floor(rawPlaybackStarts ?? 0)),
+      Math.max(0, Math.floor(rawQualifiedWatches ?? 0)),
+      Math.max(0, Math.floor(rawCompletions ?? 0))
+    );
+    const suppressed =
+      Boolean(st.suppressed) ||
+      (impressions > 0
+        ? impressions < minCohortSize
+        : fallbackActivity > 0 && fallbackActivity < minCohortSize);
     byStrategy.push({
       strategy,
       label: asString(st.label) || humanizeSlug(strategy),
       impressions,
       opens,
-      dismissals: suppressed || rawDismissals == null ? null : Math.max(0, Math.floor(rawDismissals)),
-      playbackStarts: asNullableNumber(st.playbackStarts),
-      qualifiedWatches: asNullableNumber(st.qualifiedWatches),
-      completions: asNullableNumber(st.completions),
+      dismissals: suppressed ? null : clampedDismissals,
+      playbackStarts: suppressed ? null : rawPlaybackStarts,
+      qualifiedWatches: suppressed ? null : rawQualifiedWatches,
+      completions: suppressed ? null : rawCompletions,
       ctr: suppressed ? null : (asNullableNumber(st.ctr) ?? (impressions > 0 ? opens / impressions : null)),
       qualifiedWatchRate: suppressed ? null : asNullableNumber(st.qualifiedWatchRate),
       suppressed,
@@ -677,8 +692,21 @@ function normalizeRecommendationQuality(
     if (!railId) continue;
     const impressions = Math.max(0, Math.floor(asNumber(rl.impressions, 0)));
     const opens = Math.max(0, Math.floor(asNumber(rl.opens, 0)));
-    const suppressed = Boolean(rl.suppressed) || (impressions > 0 && impressions < minCohortSize);
     const rawDismissals = asNullableNumber(rl.dismissals);
+    const clampedDismissals = rawDismissals == null ? null : Math.max(0, Math.floor(rawDismissals));
+    const rawPlaybackStarts = asNullableNumber(rl.playbackStarts);
+    const rawQualifiedWatches = asNullableNumber(rl.qualifiedWatches);
+    const fallbackActivity = Math.max(
+      opens,
+      clampedDismissals ?? 0,
+      Math.max(0, Math.floor(rawPlaybackStarts ?? 0)),
+      Math.max(0, Math.floor(rawQualifiedWatches ?? 0))
+    );
+    const suppressed =
+      Boolean(rl.suppressed) ||
+      (impressions > 0
+        ? impressions < minCohortSize
+        : fallbackActivity > 0 && fallbackActivity < minCohortSize);
     const rawPos = rl.position ?? rl.positionBucket;
     const posBucket: string | number | null =
       typeof rawPos === "number" && Number.isFinite(rawPos)
@@ -692,9 +720,9 @@ function normalizeRecommendationQuality(
       position: posBucket,
       impressions,
       opens,
-      dismissals: suppressed || rawDismissals == null ? null : Math.max(0, Math.floor(rawDismissals)),
-      playbackStarts: asNullableNumber(rl.playbackStarts),
-      qualifiedWatches: asNullableNumber(rl.qualifiedWatches),
+      dismissals: suppressed ? null : clampedDismissals,
+      playbackStarts: suppressed ? null : rawPlaybackStarts,
+      qualifiedWatches: suppressed ? null : rawQualifiedWatches,
       ctr: suppressed ? null : (asNullableNumber(rl.ctr) ?? (impressions > 0 ? opens / impressions : null)),
       qualifiedWatchRate: suppressed ? null : asNullableNumber(rl.qualifiedWatchRate),
       suppressed,
